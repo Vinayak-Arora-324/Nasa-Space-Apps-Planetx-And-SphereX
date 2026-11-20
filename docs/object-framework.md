@@ -1,6 +1,6 @@
 # Object framework for the 3D view (Phase 0)
 
-Status: **approved 2026-11-18** (with the decisions in §14). Phase 0 is implemented; see §15 for what changed during implementation. **Phase 1 (exoplanets, clusters) is designed in §16, approved and implemented 2026-11-18 (decisions in §16.18, implementation notes in §16.19). Phase 2 (nebulae, black holes) is designed in §17, approved and implemented 2026-11-19 (conditions in §17.16, implementation notes in §17.18). Phase 3 (the `cosmos` frame, galaxies, the Milky Way, supermassive black holes) is designed in §18, approved 2026-11-19 (decisions in §18.18) and implemented (§18.19). Phase 4 (fixes and data quality) is designed in §19, approved 2026-11-20 (decisions in §19.14) and implemented (§19.15). Phase 5 (time and behaviour: orbit animation, the general evidence rule for hosted kinds, the cluster member highlight) is designed in §20, approved 2026-11-20 (decisions in §20.17) and implemented (§20.18). Phase 6 ("Turn back the sky" on the shared catalogues, and star motion) is designed in §21, awaiting approval (open questions in §21.17).**
+Status: **approved 2026-11-18** (with the decisions in §14). Phase 0 is implemented; see §15 for what changed during implementation. **Phase 1 (exoplanets, clusters) is designed in §16, approved and implemented 2026-11-18 (decisions in §16.18, implementation notes in §16.19). Phase 2 (nebulae, black holes) is designed in §17, approved and implemented 2026-11-19 (conditions in §17.16, implementation notes in §17.18). Phase 3 (the `cosmos` frame, galaxies, the Milky Way, supermassive black holes) is designed in §18, approved 2026-11-19 (decisions in §18.18) and implemented (§18.19). Phase 4 (fixes and data quality) is designed in §19, approved 2026-11-20 (decisions in §19.14) and implemented (§19.15). Phase 5 (time and behaviour: orbit animation, the general evidence rule for hosted kinds, the cluster member highlight) is designed in §20, approved 2026-11-20 (decisions in §20.17) and implemented (§20.18). Phase 6 ("Turn back the sky" on the shared catalogues, and star motion) is designed in §21, approved 2026-11-20 (decisions in §21.18).**
 
 This document defines how every kind of object gets into the 3D fly-through (`frontend/scene3d.html`): one record
 schema shared by backend and frontend, one endpoint that merges live and prebuilt sources, a frontend registry that
@@ -4760,7 +4760,7 @@ a headed Chromium on the real Wayland display, foreground tab, real-time rAF; 12
 
 ## 21. Phase 6: "Turn back the sky" on the shared catalogues, and star motion (design)
 
-Status: **designed 2026-11-20, awaiting approval** (open questions in §21.17). Sections of §1–§20 that Phase 6 changes
+Status: **designed and approved 2026-11-20** (decisions at approval in §21.18). Sections of §1–§20 that Phase 6 changes
 will carry a "Phase 6 change" note pointing here. Where this section and an earlier one disagree, this one wins.
 
 Phase 6 is the third follow-up phase of §18.16. It has two checklist items:
@@ -5494,3 +5494,45 @@ unless stated; the old build is `e4b6943` on its own port, sharing the cache onl
    - *Recommendation:* none (§21.11).
    - Alternative: the five dwarf planets and the brightest asteroids from fixed osculating elements near the present,
      greyed beyond a window: new scope, not designed here.
+
+### 21.18 Decisions at approval (2026-11-20)
+
+The open questions of §21.17 were answered as follows; everything else in §21 was approved as written. Where an
+earlier part of §21 says otherwise, this section wins.
+
+1. **The ephemeris's valid range: approved, measured from the kernel.** The valid range is **13,201 BCE – 15,000 CE**
+   in both views. Inside it bodies stay `measured`, with the envelope on the card; there is no hollow `derived` look.
+   - The kernel stays out of the repository: `de441.bsp` is downloaded to a scratch directory outside the repository
+     (after checking the free space), its URL, size, SHA-256 and the date are recorded in `SOURCE.json`, and it is
+     deleted afterwards. Only the sampled vectors (gzipped) and the envelope are committed.
+   - `jplephem` is a measurement-time tool, run with `uv run --with jplephem`; it is not added to `pyproject.toml` or
+     the lock file.
+   - Horizons is used for 9999 BCE – 9999 CE as designed, and the kernel only for the tails (13,201–9999 BCE and
+     9999–15,000 CE). At about 5 dates where both exist, the kernel and Horizons are compared; the kernel tails' light
+     time is computed by the script; the size of any disagreement is reported. A disagreement larger than the rounding
+     of the envelope bins stops the work.
+   - `--check` reproduces the envelope from the committed snapshot alone. `--refresh` of the tails takes the kernel's
+     path as an argument and fails with a clear message when it is missing.
+   - The Moon's envelope row also gives the error in Moon widths wherever the envelope passes 0.5° ("about 4 Moon
+     widths").
+   - Fallback: if the download or the kernel read fails and cannot be fixed quickly, the Horizons span (9999 BCE –
+     9999 CE) ships, the notes say so, and the kernel step goes on §18.16. The phase is not blocked on it.
+2. **The 3D clock range: approved.** It stays 1900–2100, with moving stars.
+3. **The deep-sky mapping: approved as written** (hand-list names; 47 Tucanae as a label without a record at OpenNGC's
+   position; the Double Cluster on NGC 869 with NGC 884 on its card; the Eagle on IC 4703; the Galactic centre on
+   Sgr A*; the HR24 centroids; the Pleiades and the Hyades riding with their member stars).
+   - The Coalsack moves 67.7′: the browser checks confirm on the map that its label sits on the dark patch at several
+     dates. If it clearly does not, the label keeps the hand-list position (label only), and its card says so.
+   - No re-snapshot of HR24 in this phase; "HR24 mean cluster motions" goes on §18.16 as a later item.
+4. **Cards and the footer in the rewind: approved.** A click-or-tap card for deep-sky objects, the Sun, the Moon and
+   the planets, built from the registry's card model.
+   - The card closes when a whirl starts; Esc closes it; at 375 px it does not cover the rewind's controls.
+   - The footer uses **the same credit function as the 3D view**, fed with what the rewind draws: the Gaia credit while
+     a Gaia-derived record is drawn, plus whatever the XHIP and OpenNGC records need. The 3D view's "payload, not
+     drawn" credits issue (§19.15) is not fixed here.
+5. **One Earth and the two conventions: approved.** The rewind sees from Earth rather than the Earth–Moon barycentre
+   and keeps light time; the 3D view stays geometric; each card names its convention.
+   - **Order:** this change is made, and recorded as an intended parity difference, **before** the dense DE441
+     measurement, so the envelope is measured once, on the final `ephem.js`.
+6. **Small bodies in the rewind: approved, not shown.** The dwarf-planet alternative goes on §18.16 as a possible later
+   item, not designed.

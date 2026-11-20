@@ -216,7 +216,7 @@ test('a body card: ephemerisRows first (the extrapolated row leads when greyed),
   assert.ok(m.rows.every((r) => r[2]), 'every row has a tier');
   const jd2 = S.ttFromUt(T.jdFromCalendar(-14999, 11, 20)), jup = ss.planets.find((p) => p.name === 'Jupiter');
   const j = C.bodyCardModel({ kind: 'planet', name: 'Jupiter', b: { ...jup, alt: 40, az: 200 }, jdTt: jd2, validity: ephemValidity(jd2, 'jupiter'), where: { place: 'Giza, Egypt', alt: 40, az: 200, dir: 'S' } });
-  assert.equal(j.rows[0][0], 'Position'); assert.match(j.rows[0][1], /extrapolated beyond its valid range/); assert.match(j.rows[0][1], /before 13,20[01] BCE/);   // the registry words the lo date itself (its fmtYearBce drops the astronomical-year shift: 13,200) assert.equal(j.rows[0][2], 'illustrative');
+  assert.equal(j.rows[0][0], 'Position'); assert.match(j.rows[0][1], /extrapolated beyond its valid range/); assert.match(j.rows[0][1], /before 13,201 BCE/);   // DE441's start, JD -3100015.5, is astronomical year -13200 assert.equal(j.rows[0][2], 'illustrative');
   assert.ok(!j.rows.some((r) => r[0] === 'Accuracy'), 'no envelope outside the measured range');
   assert.ok(j.rows.some((r) => r[0] === 'Magnitude'));
 });

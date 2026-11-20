@@ -163,6 +163,7 @@
 import { KM_PER_AU } from './scene3d-math.js';
 import { AU_PER_PC } from './scene3d-frames.js';
 import { fmtNum, fmtQuantity, fmtDrawnDate, fmtSpan } from './scene3d-format.js';
+import { calendarFromJd } from './skytime.js';
 
 export const SCHEMA_MAJOR = 1;
 export const MAX_BODY_LABELS = 12;
@@ -672,6 +673,16 @@ export function starMotionRow(meta, { clockYear = null, epoch = null } = {}) {
 const yearOf = (v) => (Math.abs(v) >= 1e5 ? 2000 + (v - 2451545) / 365.25 : v);
 /** A calendar year (astronomical numbering, truncated toward zero) as '10,000 BCE' / '2,100 CE' with thousands separators. */
 const fmtYearBce = (v) => { const y = Math.trunc(yearOf(v)); return y <= 0 ? `${(1 - y).toLocaleString('en-US')} BCE` : `${y.toLocaleString('en-US')} CE`; };
+/**
+ * The calendar year of a valid-range boundary: a JD goes through the calendar (Julian before 1582), so DE441's start, JD -3100015.5 (astronomical
+ * year -13200), reads '13,201 BCE'; an exclusive end (hi, the first day after the range) reads as the year of its last day ('15,000 CE').
+ * A value below 1e5 is taken as an astronomical year, as fmtYearBce does.
+ */
+const fmtBoundaryYear = (v, end) => {
+  if (Math.abs(v) < 1e5) return fmtYearBce(v);
+  const y = calendarFromJd(end ? v - 1 : v).year;
+  return y <= 0 ? `${(1 - y).toLocaleString('en-US')} BCE` : `${y.toLocaleString('en-US')} CE`;
+};
 /** '10,000–9,500 BCE' (one era word when both ends share it), else '1,000 BCE–1,000 CE'. */
 const fmtYearSpan = (a, b) => { const x = fmtYearBce(a), y = fmtYearBce(b), ex = x.split(' ').pop(); return ex === y.split(' ').pop() ? `${x.slice(0, -ex.length - 1)}–${y}` : `${x}–${y}`; };
 const degText = (v) => (v >= 0.1 ? String(Number(v.toFixed(2))) : fmtNum(v, 2));
@@ -686,7 +697,7 @@ export function ephemerisRows({ body, jd, validity, convention = 'geometric', mo
   const v = validity || {}, rows = [], notes = [], apparent = convention === 'apparent';
   const compared = v.source || 'JPL DE441';
   if (validity && !v.ok) {
-    const side = Number.isFinite(jd) && Number.isFinite(v.hi) && jd > v.hi ? `after ${fmtYearBce(v.hi)}` : Number.isFinite(v.lo) ? `before ${fmtYearBce(v.lo)}` : null;
+    const side = Number.isFinite(jd) && Number.isFinite(v.hi) && jd > v.hi ? `after ${fmtBoundaryYear(v.hi, true)}` : Number.isFinite(v.lo) ? `before ${fmtBoundaryYear(v.lo, false)}` : null;
     rows.push(rangeRow(side ? `no comparison with JPL DE441 ${side}` : 'no comparison with JPL DE441', compared));
   }
   rows.push(['Ephemeris', EPHEM_NAME(body, convention), 'catalogue', 'ephem.js (ERFA plan94 and moon98)']);

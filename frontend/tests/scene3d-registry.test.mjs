@@ -919,7 +919,8 @@ test('ephemerisRows: inside and outside the valid range, both conventions, Moon 
   assert.equal(rowOf2(R.ephemerisRows({ body: 'Moon', jd: 0, validity: val({ errKm: 190000 }), convention: 'geometric', moonDiameterDeg: 0.517 }), 'Accuracy')[1].includes('Moon width'), false);
   const bin = (b) => rowOf2(R.ephemerisRows({ body: 'Venus', jd: 0, validity: val({ bin: b }), convention: 'apparent' }), 'Accuracy')[1];
   assert.match(bin([-1.2, 999.9]), /dates in 2 BCE–999 CE /);
-  const jdLo = 2451545 + (-13200 - 2000) * 365.25, before = R.ephemerisRows({ body: 'Sun', jd: jdLo - 3650, validity: { ok: false, lo: jdLo, hi: 5e6 }, convention: 'apparent' });
+  const jdLo = -3100015.5,   // DE441's start, astronomical year -13200 (13,201 BCE)
+  before = R.ephemerisRows({ body: 'Sun', jd: jdLo - 3650, validity: { ok: false, lo: jdLo, hi: 5e6 }, convention: 'apparent' });
   assert.deepEqual(before.rows[0].slice(0, 3), ['Position', 'extrapolated beyond its valid range (no comparison with JPL DE441 before 13,201 BCE), illustrative', 'illustrative']);
   assert.deepEqual(before.rows.map((r) => r[0]), ['Position', 'Ephemeris', 'Convention']);
   assert.match(R.ephemerisRows({ body: 'Mars', jd: 9e6, validity: { ok: false, lo: 1e6, hi: 5e6 } }).rows[0][1], /after 8,977 CE\)/);
@@ -954,4 +955,11 @@ test('creditsFor: Gaia cluster, OpenNGC galaxy, non-Gaia nebula, XHIP; same item
   const sources = [{ id: 'static:nebulae', status: 'ok', count: 1, provenance: { dataset: 'nebulae', credit: 'C', licence_name: 'L' } }];
   assert.equal(R.creditsLine(sources, { nebulae: 1 }, [R.starCreditItem(true)]), 'C · L | Stars: Gaia DR3 · Credit: ESA/Gaia/DPAC · CC BY-NC 3.0 IGO');
   assert.equal(R.creditsText(R.creditsFor([], { manifests: sources, counts: { nebulae: 1 }, extra: [R.starCreditItem(true)] })), R.creditsLine(sources, { nebulae: 1 }, [R.starCreditItem(true)]));
+});
+
+test('ephemerisRows: valid-range boundaries given as JDs read as calendar years (DE441 start 13,201 BCE; the end of 15,000 CE)', async () => {
+  const R = await import('../js/blink/scene3d-registry.js');
+  const v = { ok: false, lo: -3100015.5, hi: 7200062.5, bin: null, errDeg: null, errKm: null, checked: '2026-11-20', source: 'JPL DE441 (kernel)' };
+  assert.match(R.ephemerisRows({ body: 'Moon', jd: -3200000, validity: v, convention: 'apparent' }).rows[0][1], /before 13,201 BCE/);
+  assert.match(R.ephemerisRows({ body: 'Moon', jd: 7300000, validity: v, convention: 'apparent' }).rows[0][1], /after 15,000 CE/);
 });

@@ -40,6 +40,10 @@ project; see "Before any commercial use" below.
      frontend/data/objects/galaxies/         backend/data/sources/galaxies/
      frontend/data/objects/smbh-curated/     (black holes placed at their
                                               OpenNGC galaxies' centres)
+     frontend/data/rewind-dso.json           (the 32 deep-sky records of
+                                              "Turn back the sky", copied from
+                                              the folders above; see
+                                              frontend/data/rewind-dso.LICENSE.md)
 
 2. Gaia values, distributed by ESA under CC BY-NC 3.0 IGO
    (https://creativecommons.org/licenses/by-nc/3.0/igo/), "Credit:
@@ -63,6 +67,9 @@ project; see "Before any commercial use" below.
        lists (frontend/data/objects/hr23-clusters/members/ and
        backend/data/sources/hr23-clusters/members-hr24-*.csv.gz: Gaia DR3
        source ids and membership probabilities, Hunt & Reffert 2024 table 2);
+     - frontend/data/rewind-dso.json, which copies records of the folders
+       above (Hunt & Reffert's Gaia-derived cluster values, the Gaia-based
+       nebula distances, Sgr A*'s curated values);
      - the live star layer of the 3D view, queried from Gaia archives at run
        time (not stored in this repository).
 
@@ -70,7 +77,8 @@ project; see "Before any commercial use" below.
    Extragalactic Distance Database's terms (https://edd.ifa.hawaii.edu/terms.php:
    use and sharing for research and education, with citation of Tully et al.
    2009, AJ 138, 323 and of the catalogue; changed values must say so). They are
-   in the galaxies and smbh-curated folders, converted from distance moduli by
+   in the galaxies and smbh-curated folders (and in frontend/data/rewind-dso.json,
+   which copies records from galaxies), converted from distance moduli by
    Space Maps.
 
 4. Tables served by VizieR (CDS, Strasbourg) are used under VizieR's terms of
@@ -92,6 +100,9 @@ These would have to be removed, replaced or cleared first:
   - hr23-clusters, including its members/ folder (Gaia DR3 source ids and
     membership probabilities): whether Hunt & Reffert's Gaia-derived values
     fall under Gaia's non-commercial term;
+  - frontend/data/rewind-dso.json: it copies records of hr23-clusters, nebulae,
+    galaxies and bh-curated, so the items above apply to it; it would be
+    rebuilt without them or removed;
   - galaxies and smbh-curated: the Cosmicflows-4 distances (EDD's "research and
     education" terms), to be cleared with their authors or replaced;
   - frontend/data/milkyway.webp, built from NASA SVS "Deep Star Maps 2020"

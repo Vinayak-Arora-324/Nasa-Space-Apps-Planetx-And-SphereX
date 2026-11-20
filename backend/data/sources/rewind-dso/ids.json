@@ -1,0 +1,424 @@
+{
+ "format": "space-maps.rewind-dso-ids/1",
+ "entries": [
+  {
+   "key": "lmc",
+   "label": "Large Magellanic Cloud",
+   "type": "g",
+   "prio": 1,
+   "ids": [
+    "ongc:ESO056-115"
+   ],
+   "hand": [
+    80.894,
+    -69.756
+   ]
+  },
+  {
+   "key": "M45",
+   "label": "Pleiades",
+   "type": "oc",
+   "prio": 1,
+   "ids": [
+    "hr23:Melotte_22"
+   ],
+   "anchor_hip": 17702,
+   "hand": [
+    56.75,
+    24.1167
+   ]
+  },
+  {
+   "key": "smc",
+   "label": "Small Magellanic Cloud",
+   "type": "g",
+   "prio": 1,
+   "ids": [
+    "ongc:NGC0292"
+   ],
+   "hand": [
+    13.187,
+    -72.829
+   ]
+  },
+  {
+   "key": "M31",
+   "label": "Andromeda Galaxy",
+   "type": "s",
+   "prio": 1,
+   "ids": [
+    "ongc:NGC0224"
+   ],
+   "hand": [
+    10.6751,
+    41.2667
+   ]
+  },
+  {
+   "key": "M42",
+   "label": "Orion Nebula",
+   "type": "sfr",
+   "prio": 1,
+   "ids": [
+    "ongc:NGC1976"
+   ],
+   "hand": [
+    83.85,
+    -5.45
+   ]
+  },
+  {
+   "key": "gc",
+   "label": "Galactic centre",
+   "type": "gc0",
+   "prio": 1,
+   "ids": [
+    "bh:Sgr A*"
+   ],
+   "hand": [
+    266.41683,
+    -29.00781
+   ]
+  },
+  {
+   "key": "hyades",
+   "label": "Hyades",
+   "type": "oc",
+   "prio": 2,
+   "ids": [
+    "hr23:Melotte_25"
+   ],
+   "anchor_hip": 20894,
+   "hand": [
+    66.75,
+    15.87
+   ]
+  },
+  {
+   "key": "carina",
+   "label": "Carina Nebula",
+   "type": "sfr",
+   "prio": 2,
+   "ids": [
+    "ongc:NGC3372"
+   ],
+   "hand": [
+    161.265,
+    -59.867
+   ]
+  },
+  {
+   "key": "M44",
+   "label": "Beehive Cluster",
+   "type": "oc",
+   "prio": 2,
+   "ids": [
+    "hr23:NGC_2632"
+   ],
+   "hand": [
+    130.025,
+    19.9833
+   ]
+  },
+  {
+   "key": "M7",
+   "label": "Ptolemy's Cluster",
+   "type": "oc",
+   "prio": 2,
+   "ids": [
+    "hr23:NGC_6475"
+   ],
+   "hand": [
+    268.475,
+    -34.8167
+   ]
+  },
+  {
+   "key": "omegacen",
+   "label": "Omega Centauri",
+   "type": "gc",
+   "prio": 2,
+   "ids": [
+    "hr23:NGC_5139"
+   ],
+   "hand": [
+    201.697,
+    -47.4795
+   ]
+  },
+  {
+   "key": "47tuc",
+   "label": "47 Tucanae",
+   "type": "gc",
+   "prio": 2,
+   "ids": [],
+   "direction_from": "NGC0104",
+   "note": "In none of Space Maps' catalogues: HR24 has no row for NGC 104, and OpenNGC's globular clusters are in no dataset. Drawn as a label at OpenNGC's NGC0104 position.",
+   "hand": [
+    6.0236,
+    -72.0813
+   ]
+  },
+  {
+   "key": "doublecl",
+   "label": "Double Cluster",
+   "type": "oc",
+   "prio": 2,
+   "ids": [
+    "hr23:NGC_869",
+    "hr23:NGC_884"
+   ],
+   "hand": [
+    34.75,
+    57.13
+   ]
+  },
+  {
+   "key": "M33",
+   "label": "Triangulum Galaxy",
+   "type": "s",
+   "prio": 2,
+   "ids": [
+    "ongc:NGC0598"
+   ],
+   "hand": [
+    23.475,
+    30.65
+   ]
+  },
+  {
+   "key": "M8",
+   "label": "Lagoon Nebula",
+   "type": "sfr",
+   "prio": 2,
+   "ids": [
+    "ongc:NGC6523"
+   ],
+   "hand": [
+    270.95,
+    -24.3833
+   ]
+  },
+  {
+   "key": "M13",
+   "label": "Hercules Cluster",
+   "type": "gc",
+   "prio": 2,
+   "ids": [
+    "hr23:NGC_6205"
+   ],
+   "hand": [
+    250.425,
+    36.4667
+   ]
+  },
+  {
+   "key": "coalsack",
+   "label": "Coalsack",
+   "type": "dn",
+   "prio": 2,
+   "ids": [
+    "ongc:C099"
+   ],
+   "hand": [
+    189.5,
+    -62.9
+   ]
+  },
+  {
+   "key": "M6",
+   "label": "Butterfly Cluster",
+   "type": "oc",
+   "prio": 3,
+   "ids": [
+    "hr23:NGC_6405"
+   ],
+   "hand": [
+    265.0249,
+    -32.2167
+   ]
+  },
+  {
+   "key": "M11",
+   "label": "Wild Duck Cluster",
+   "type": "oc",
+   "prio": 3,
+   "ids": [
+    "hr23:NGC_6705"
+   ],
+   "hand": [
+    282.775,
+    -6.2667
+   ]
+  },
+  {
+   "key": "M16",
+   "label": "Eagle Nebula",
+   "type": "sfr",
+   "prio": 3,
+   "ids": [
+    "ongc:IC4703"
+   ],
+   "hand": [
+    274.7,
+    -13.7833
+   ]
+  },
+  {
+   "key": "M81",
+   "label": "Bode's Galaxy",
+   "type": "s",
+   "prio": 3,
+   "ids": [
+    "ongc:NGC3031"
+   ],
+   "hand": [
+    148.8996,
+    69.0667
+   ]
+  },
+  {
+   "key": "M17",
+   "label": "Omega Nebula",
+   "type": "sfr",
+   "prio": 3,
+   "ids": [
+    "ongc:NGC6618"
+   ],
+   "hand": [
+    275.2,
+    -16.1833
+   ]
+  },
+  {
+   "key": "M83",
+   "label": "Southern Pinwheel",
+   "type": "s",
+   "prio": 3,
+   "ids": [
+    "ongc:NGC5236"
+   ],
+   "hand": [
+    204.25,
+    -29.8667
+   ]
+  },
+  {
+   "key": "M101",
+   "label": "Pinwheel Galaxy",
+   "type": "s",
+   "prio": 3,
+   "ids": [
+    "ongc:NGC5457"
+   ],
+   "hand": [
+    210.8,
+    54.35
+   ]
+  },
+  {
+   "key": "M27",
+   "label": "Dumbbell Nebula",
+   "type": "pn",
+   "prio": 3,
+   "ids": [
+    "ongc:NGC6853"
+   ],
+   "hand": [
+    299.8999,
+    22.7167
+   ]
+  },
+  {
+   "key": "M51",
+   "label": "Whirlpool Galaxy",
+   "type": "s",
+   "prio": 3,
+   "ids": [
+    "ongc:NGC5194"
+   ],
+   "hand": [
+    202.4749,
+    47.2
+   ]
+  },
+  {
+   "key": "M104",
+   "label": "Sombrero Galaxy",
+   "type": "s",
+   "prio": 3,
+   "ids": [
+    "ongc:NGC4594"
+   ],
+   "hand": [
+    190.0,
+    -11.6167
+   ]
+  },
+  {
+   "key": "M1",
+   "label": "Crab Nebula",
+   "type": "snr",
+   "prio": 3,
+   "ids": [
+    "ongc:NGC1952"
+   ],
+   "hand": [
+    83.625,
+    22.0167
+   ]
+  },
+  {
+   "key": "M82",
+   "label": "Cigar Galaxy",
+   "type": "i",
+   "prio": 3,
+   "ids": [
+    "ongc:NGC3034"
+   ],
+   "hand": [
+    148.9496,
+    69.6833
+   ]
+  },
+  {
+   "key": "M20",
+   "label": "Trifid Nebula",
+   "type": "sfr",
+   "prio": 3,
+   "ids": [
+    "ongc:NGC6514"
+   ],
+   "hand": [
+    270.6499,
+    -23.0333
+   ]
+  },
+  {
+   "key": "M87",
+   "label": "Virgo A",
+   "type": "e",
+   "prio": 3,
+   "ids": [
+    "ongc:NGC4486"
+   ],
+   "hand": [
+    187.7,
+    12.4
+   ]
+  },
+  {
+   "key": "M57",
+   "label": "Ring Nebula",
+   "type": "pn",
+   "prio": 3,
+   "ids": [
+    "ongc:NGC6720"
+   ],
+   "hand": [
+    283.3999,
+    33.0333
+   ]
+  }
+ ]
+}

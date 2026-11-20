@@ -13,7 +13,8 @@
 // long as they keep them. Rewind members the harness reads (later slices must keep them, or update this list):
 //   constructor({ sphere, input, hud, onChange }); start(place, when); frame(dt, ctx, W, H, dpr); mode;
 //   stars[] (each with .hip) and _at(star)       -> star ICRS unit vectors at the shown epoch;
-//   sky.dsos[] (each with .id) and _drift(o)     -> deep-sky label/marker directions;
+//   dso.objs[] (each with .id; R1: the rewind's deep-sky objects, which moved out of sky.dsos when rewind-dso.json became its own file;
+//   the baseline run, at e4b6943, read sky.dsos) and _drift(o) -> deep-sky label/marker directions;
 //   b1 { sun{v,alt,az,lon,radius,eclipse}, moon{v,alt,az,k,radius,waxing,sig,arc}, planets[{name,v,alt,mag}], light }
 //                                                 and the exported skyLines(b1);
 //   washL (landed: the skyLight result: wash, zen, hor, mlim, lineA, dsoA, glow);
@@ -112,6 +113,9 @@ function bodiesOf(b, mod) {
   };
 }
 
+// the rewind's deep-sky objects: dso.objs since R1 (section 21.5), sky.dsos before; same ids and the same _drift(o) semantics
+const dsoList = (rw) => (rw.dso ? rw.dso.objs : rw.sky.dsos);
+
 async function runCase(mod, c, wantStars) {
   env.reduce = true;
   const { rw, sphere, hud, ctx } = await makeRewind(mod);
@@ -122,14 +126,14 @@ async function runCase(mod, c, wantStars) {
   const out = {
     mode: rw.mode, epj: qd(rw.epj, 9), jd: qd(rw.jd, 7),
     bodies: bodiesOf(rw.b1, mod),
-    dso: Object.fromEntries(rw.sky.dsos.map((o) => [o.id, proj(sphere, rw._drift(o))])),
+    dso: Object.fromEntries(dsoList(rw).map((o) => [o.id, proj(sphere, rw._drift(o))])),
     labels: sum.labels, draw: sum.draws,
     sky: { light: light(rw.washL), washA: qd(rw.washA, 9), gradients: sum.grads },
     hud: hudOf(hud),
   };
   const extra = wantStars ? {
     stars: { epj: out.epj, hip: rw.stars.map((s) => s.hip), v: rw.stars.map((s) => qv(rw._at(s))) },
-    dsoV: Object.fromEntries(rw.sky.dsos.map((o) => [o.id, qv(rw._drift(o))])),
+    dsoV: Object.fromEntries(dsoList(rw).map((o) => [o.id, qv(rw._drift(o))])),
   } : null;
   return { out, extra };
 }

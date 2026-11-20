@@ -1,5 +1,530 @@
 [
  {
+  "item": "dso",
+  "key": "^b15000\\|giza\\|22:00\\|M44$",
+  "unit": "px",
+  "reason": "§21.5.2, §21.9.4 item 1: deep-sky position from the shared record hr23:NGC_2632 (hr23-clusters), 19.38′ from the hand-listed point; the record's point projects outside the stub's sphere where the hand-listed one did not (screen point [-192.719,-688.233] -> null)"
+ },
+ {
+  "item": "dso",
+  "key": "^b3000\\|giza\\|17:30\\|coalsack$",
+  "unit": "px",
+  "reason": "§21.5.2, §21.9.4 item 1: deep-sky position from the shared record ongc:C099 (nebulae), 67.70′ from the hand-listed point; the record's point projects outside the stub's sphere where the hand-listed one did not (screen point [276.834,1718.013] -> null)"
+ },
+ {
+  "item": "dso",
+  "key": "\\|lmc$",
+  "max": 0.00000246,
+  "unit": "rad",
+  "reason": "§21.5.2, §21.9.4 item 1: deep-sky position from the shared record ongc:ESO056-115 (galaxies), 0.01′ from the hand-listed point"
+ },
+ {
+  "item": "dso",
+  "key": "\\|smc$",
+  "max": 0.00000712,
+  "unit": "rad",
+  "reason": "§21.5.2, §21.9.4 item 1: deep-sky position from the shared record ongc:NGC0292 (galaxies), 0.02′ from the hand-listed point"
+ },
+ {
+  "item": "dso",
+  "key": "\\|gc$",
+  "max": 1.09e-7,
+  "unit": "rad",
+  "reason": "§21.5.2, §21.9.4 item 1: deep-sky position from the shared record bh:Sgr A* (bh-curated), 0.00′ from the hand-listed point"
+ },
+ {
+  "item": "dso",
+  "key": "\\|M31$",
+  "max": 0.000134,
+  "unit": "rad",
+  "reason": "§21.5.2, §21.9.4 item 1: deep-sky position from the shared record ongc:NGC0224 (galaxies), 0.46′ from the hand-listed point"
+ },
+ {
+  "item": "dso",
+  "key": "\\|M33$",
+  "max": 0.000265,
+  "unit": "rad",
+  "reason": "§21.5.2, §21.9.4 item 1: deep-sky position from the shared record ongc:NGC0598 (galaxies), 0.91′ from the hand-listed point"
+ },
+ {
+  "item": "dso",
+  "key": "\\|M51$",
+  "max": 0.000106,
+  "unit": "rad",
+  "reason": "§21.5.2, §21.9.4 item 1: deep-sky position from the shared record ongc:NGC5194 (galaxies), 0.36′ from the hand-listed point"
+ },
+ {
+  "item": "dso",
+  "key": "\\|M81$",
+  "max": 0.0000751,
+  "unit": "rad",
+  "reason": "§21.5.2, §21.9.4 item 1: deep-sky position from the shared record ongc:NGC3031 (galaxies), 0.26′ from the hand-listed point"
+ },
+ {
+  "item": "dso",
+  "key": "\\|M82$",
+  "max": 0.00014,
+  "unit": "rad",
+  "reason": "§21.5.2, §21.9.4 item 1: deep-sky position from the shared record ongc:NGC3034 (galaxies), 0.48′ from the hand-listed point"
+ },
+ {
+  "item": "dso",
+  "key": "\\|M83$",
+  "max": 0.000064,
+  "unit": "rad",
+  "reason": "§21.5.2, §21.9.4 item 1: deep-sky position from the shared record ongc:NGC5236 (galaxies), 0.22′ from the hand-listed point"
+ },
+ {
+  "item": "dso",
+  "key": "\\|M87$",
+  "max": 0.000186,
+  "unit": "rad",
+  "reason": "§21.5.2, §21.9.4 item 1: deep-sky position from the shared record ongc:NGC4486 (galaxies), 0.64′ from the hand-listed point"
+ },
+ {
+  "item": "dso",
+  "key": "\\|M101$",
+  "max": 0.0000294,
+  "unit": "rad",
+  "reason": "§21.5.2, §21.9.4 item 1: deep-sky position from the shared record ongc:NGC5457 (galaxies), 0.10′ from the hand-listed point"
+ },
+ {
+  "item": "dso",
+  "key": "\\|M104$",
+  "max": 0.000119,
+  "unit": "rad",
+  "reason": "§21.5.2, §21.9.4 item 1: deep-sky position from the shared record ongc:NGC4594 (galaxies), 0.41′ from the hand-listed point"
+ },
+ {
+  "item": "dso",
+  "key": "\\|M42$",
+  "max": 0.00119,
+  "unit": "rad",
+  "reason": "§21.5.2, §21.9.4 item 1: deep-sky position from the shared record ongc:NGC1976 (nebulae), 4.08′ from the hand-listed point"
+ },
+ {
+  "item": "dso",
+  "key": "\\|M42\\.[xy]$",
+  "max": 1.54,
+  "unit": "px",
+  "reason": "§21.5.2, §21.9.4 item 1: deep-sky position from the shared record ongc:NGC1976 (nebulae), 4.08′ from the hand-listed point: the screen point it moves (zenithal stub, 1280 x 800)"
+ },
+ {
+  "item": "dso",
+  "key": "\\|carina$",
+  "max": 0.000181,
+  "unit": "rad",
+  "reason": "§21.5.2, §21.9.4 item 1: deep-sky position from the shared record ongc:NGC3372 (nebulae), 0.62′ from the hand-listed point"
+ },
+ {
+  "item": "dso",
+  "key": "\\|M8$",
+  "max": 0.00045,
+  "unit": "rad",
+  "reason": "§21.5.2, §21.9.4 item 1: deep-sky position from the shared record ongc:NGC6523 (nebulae), 1.54′ from the hand-listed point"
+ },
+ {
+  "item": "dso",
+  "key": "\\|M8\\.[xy]$",
+  "max": 0.602,
+  "unit": "px",
+  "reason": "§21.5.2, §21.9.4 item 1: deep-sky position from the shared record ongc:NGC6523 (nebulae), 1.54′ from the hand-listed point: the screen point it moves (zenithal stub, 1280 x 800)"
+ },
+ {
+  "item": "dso",
+  "key": "\\|M16$",
+  "max": 0.00123,
+  "unit": "rad",
+  "reason": "§21.5.2, §21.9.4 item 1: deep-sky position from the shared record ongc:IC4703 (nebulae), 4.23′ from the hand-listed point"
+ },
+ {
+  "item": "dso",
+  "key": "\\|M16\\.[xy]$",
+  "max": 1.04,
+  "unit": "px",
+  "reason": "§21.5.2, §21.9.4 item 1: deep-sky position from the shared record ongc:IC4703 (nebulae), 4.23′ from the hand-listed point: the screen point it moves (zenithal stub, 1280 x 800)"
+ },
+ {
+  "item": "dso",
+  "key": "\\|M17$",
+  "max": 0.000215,
+  "unit": "rad",
+  "reason": "§21.5.2, §21.9.4 item 1: deep-sky position from the shared record ongc:NGC6618 (nebulae), 0.74′ from the hand-listed point"
+ },
+ {
+  "item": "dso",
+  "key": "\\|M20$",
+  "max": 0.00115,
+  "unit": "rad",
+  "reason": "§21.5.2, §21.9.4 item 1: deep-sky position from the shared record ongc:NGC6514 (nebulae), 3.95′ from the hand-listed point"
+ },
+ {
+  "item": "dso",
+  "key": "\\|M20\\.[xy]$",
+  "max": 1.07,
+  "unit": "px",
+  "reason": "§21.5.2, §21.9.4 item 1: deep-sky position from the shared record ongc:NGC6514 (nebulae), 3.95′ from the hand-listed point: the screen point it moves (zenithal stub, 1280 x 800)"
+ },
+ {
+  "item": "dso",
+  "key": "\\|M27$",
+  "max": 0.0000803,
+  "unit": "rad",
+  "reason": "§21.5.2, §21.9.4 item 1: deep-sky position from the shared record ongc:NGC6853 (nebulae), 0.28′ from the hand-listed point"
+ },
+ {
+  "item": "dso",
+  "key": "\\|M57$",
+  "max": 0.000102,
+  "unit": "rad",
+  "reason": "§21.5.2, §21.9.4 item 1: deep-sky position from the shared record ongc:NGC6720 (nebulae), 0.35′ from the hand-listed point"
+ },
+ {
+  "item": "dso",
+  "key": "\\|M1$",
+  "max": 0.000139,
+  "unit": "rad",
+  "reason": "§21.5.2, §21.9.4 item 1: deep-sky position from the shared record ongc:NGC1952 (nebulae), 0.48′ from the hand-listed point"
+ },
+ {
+  "item": "dso",
+  "key": "\\|coalsack$",
+  "max": 0.0197,
+  "unit": "rad",
+  "reason": "§21.5.2, §21.9.4 item 1: deep-sky position from the shared record ongc:C099 (nebulae), 67.70′ from the hand-listed point"
+ },
+ {
+  "item": "dso",
+  "key": "\\|coalsack\\.[xy]$",
+  "max": 19.6,
+  "unit": "px",
+  "reason": "§21.5.2, §21.9.4 item 1: deep-sky position from the shared record ongc:C099 (nebulae), 67.70′ from the hand-listed point: the screen point it moves (zenithal stub, 1280 x 800)"
+ },
+ {
+  "item": "dso",
+  "key": "\\|M45$",
+  "max": 0.00113,
+  "unit": "rad",
+  "reason": "§21.5.2, §21.9.4 item 1: deep-sky position from the shared record hr23:Melotte_22 (hr23-clusters), 3.88′ from the hand-listed point (the record has no motion: the anchor member star carries it from the record epoch 2016.0, so the offset also holds that star's 2000-2016 motion, §21.5.2)"
+ },
+ {
+  "item": "dso",
+  "key": "\\|M45\\.[xy]$",
+  "max": 1.7,
+  "unit": "px",
+  "reason": "§21.5.2, §21.9.4 item 1: deep-sky position from the shared record hr23:Melotte_22 (hr23-clusters), 3.88′ from the hand-listed point (the record has no motion: the anchor member star carries it from the record epoch 2016.0, so the offset also holds that star's 2000-2016 motion, §21.5.2): the screen point it moves (zenithal stub, 1280 x 800)"
+ },
+ {
+  "item": "dso",
+  "key": "\\|hyades$",
+  "max": 0.00375,
+  "unit": "rad",
+  "reason": "§21.5.2, §21.9.4 item 1: deep-sky position from the shared record hr23:Melotte_25 (hr23-clusters), 12.87′ from the hand-listed point (the record has no motion: the anchor member star carries it from the record epoch 2016.0, so the offset also holds that star's 2000-2016 motion, §21.5.2)"
+ },
+ {
+  "item": "dso",
+  "key": "\\|hyades\\.[xy]$",
+  "max": 3.79,
+  "unit": "px",
+  "reason": "§21.5.2, §21.9.4 item 1: deep-sky position from the shared record hr23:Melotte_25 (hr23-clusters), 12.87′ from the hand-listed point (the record has no motion: the anchor member star carries it from the record epoch 2016.0, so the offset also holds that star's 2000-2016 motion, §21.5.2): the screen point it moves (zenithal stub, 1280 x 800)"
+ },
+ {
+  "item": "dso",
+  "key": "\\|M44$",
+  "max": 0.00564,
+  "unit": "rad",
+  "reason": "§21.5.2, §21.9.4 item 1: deep-sky position from the shared record hr23:NGC_2632 (hr23-clusters), 19.38′ from the hand-listed point"
+ },
+ {
+  "item": "dso",
+  "key": "\\|M44\\.[xy]$",
+  "max": 6.37,
+  "unit": "px",
+  "reason": "§21.5.2, §21.9.4 item 1: deep-sky position from the shared record hr23:NGC_2632 (hr23-clusters), 19.38′ from the hand-listed point: the screen point it moves (zenithal stub, 1280 x 800)"
+ },
+ {
+  "item": "dso",
+  "key": "\\|M7$",
+  "max": 0.000204,
+  "unit": "rad",
+  "reason": "§21.5.2, §21.9.4 item 1: deep-sky position from the shared record hr23:NGC_6475 (hr23-clusters), 0.70′ from the hand-listed point"
+ },
+ {
+  "item": "dso",
+  "key": "\\|M6$",
+  "max": 0.000657,
+  "unit": "rad",
+  "reason": "§21.5.2, §21.9.4 item 1: deep-sky position from the shared record hr23:NGC_6405 (hr23-clusters), 2.26′ from the hand-listed point"
+ },
+ {
+  "item": "dso",
+  "key": "\\|M6\\.[xy]$",
+  "max": 0.941,
+  "unit": "px",
+  "reason": "§21.5.2, §21.9.4 item 1: deep-sky position from the shared record hr23:NGC_6405 (hr23-clusters), 2.26′ from the hand-listed point: the screen point it moves (zenithal stub, 1280 x 800)"
+ },
+ {
+  "item": "dso",
+  "key": "\\|M11$",
+  "max": 0.000217,
+  "unit": "rad",
+  "reason": "§21.5.2, §21.9.4 item 1: deep-sky position from the shared record hr23:NGC_6705 (hr23-clusters), 0.74′ from the hand-listed point"
+ },
+ {
+  "item": "dso",
+  "key": "\\|omegacen$",
+  "max": 0.00306,
+  "unit": "rad",
+  "reason": "§21.5.2, §21.9.4 item 1: deep-sky position from the shared record hr23:NGC_5139 (hr23-clusters), 10.49′ from the hand-listed point"
+ },
+ {
+  "item": "dso",
+  "key": "\\|omegacen\\.[xy]$",
+  "max": 3.12,
+  "unit": "px",
+  "reason": "§21.5.2, §21.9.4 item 1: deep-sky position from the shared record hr23:NGC_5139 (hr23-clusters), 10.49′ from the hand-listed point: the screen point it moves (zenithal stub, 1280 x 800)"
+ },
+ {
+  "item": "dso",
+  "key": "\\|M13$",
+  "max": 0.00103,
+  "unit": "rad",
+  "reason": "§21.5.2, §21.9.4 item 1: deep-sky position from the shared record hr23:NGC_6205 (hr23-clusters), 3.53′ from the hand-listed point"
+ },
+ {
+  "item": "dso",
+  "key": "\\|M13\\.[xy]$",
+  "max": 1.27,
+  "unit": "px",
+  "reason": "§21.5.2, §21.9.4 item 1: deep-sky position from the shared record hr23:NGC_6205 (hr23-clusters), 3.53′ from the hand-listed point: the screen point it moves (zenithal stub, 1280 x 800)"
+ },
+ {
+  "item": "dso",
+  "key": "\\|doublecl$",
+  "max": 0.00023,
+  "unit": "rad",
+  "reason": "§21.9.4 item 2: the Double Cluster's marker moves 0.79′ to NGC 869's HR24 centre (record hr23:NGC_869, hr23-clusters); NGC 884 is named on the card"
+ },
+ {
+  "item": "dso",
+  "key": "\\|47tuc$",
+  "max": 0.00000726,
+  "unit": "rad",
+  "reason": "§21.5.2, §21.9.4 item 1: 47 Tucanae has no record; drawn at OpenNGC's NGC0104 position, 0.02′ from the hand-listed point"
+ },
+ {
+  "item": "hud",
+  "key": "^b15000\\|giza\\|22:00\\|legend$",
+  "reason": "§21.7.3, §21.9.4 item 4: the legend gains the extrapolation note \"Before 13,201 BCE the Sun, Moon and planets are extrapolated beyond any comparison with JPL DE441 (greyed).\" (15,000 BCE is before DE441 begins)"
+ },
+ {
+  "item": "hud",
+  "key": "^b15000\\|sydney\\|22:00\\|legend$",
+  "reason": "§21.7.3, §21.9.4 item 4: the legend gains the extrapolation note \"Before 13,201 BCE the Sun, Moon and planets are extrapolated beyond any comparison with JPL DE441 (greyed).\" (15,000 BCE is before DE441 begins)"
+ },
+ {
+  "item": "labels",
+  "key": "^b15000\\|sydney\\|22:00$",
+  "text": "^Orion Nebula$",
+  "change": "moved",
+  "max": 0.782,
+  "unit": "px",
+  "reason": "§21.5.2, §21.9.4 item 1: deep-sky position from the shared record ongc:NGC1976 (nebulae), 4.08′ from the hand-listed point: its label moves with the marker; no label is dropped or gained"
+ },
+ {
+  "item": "draw",
+  "key": "^b15000\\|sydney\\|22:00\\|stroke#5$",
+  "max": 0.776,
+  "unit": "px",
+  "reason": "§21.5.2, §21.9.4 item 1: deep-sky position from the shared record ongc:NGC1976 (nebulae), 4.08′ from the hand-listed point: the Orion Nebula marker moves with its object"
+ },
+ {
+  "item": "hud",
+  "key": "^b15000\\|alaska\\|22:00\\|legend$",
+  "reason": "§21.7.3, §21.9.4 item 4: the legend gains the extrapolation note \"Before 13,201 BCE the Sun, Moon and planets are extrapolated beyond any comparison with JPL DE441 (greyed).\" (15,000 BCE is before DE441 begins)"
+ },
+ {
+  "item": "hud",
+  "key": "^b15000\\|mcmurdo\\|22:00\\|legend$",
+  "reason": "§21.7.3, §21.9.4 item 4: the legend gains the extrapolation note \"Before 13,201 BCE the Sun, Moon and planets are extrapolated beyond any comparison with JPL DE441 (greyed).\" (15,000 BCE is before DE441 begins)"
+ },
+ {
+  "item": "draw",
+  "key": "^b15000\\|mcmurdo\\|22:00\\|stroke#6$",
+  "max": 0.786,
+  "unit": "px",
+  "reason": "§21.5.2, §21.9.4 item 1: deep-sky position from the shared record ongc:NGC1976 (nebulae), 4.08′ from the hand-listed point: the Orion Nebula marker moves with its object"
+ },
+ {
+  "item": "hud",
+  "key": "^b15000\\|giza\\|05:30\\|legend$",
+  "reason": "§21.7.3, §21.9.4 item 4: the legend gains the extrapolation note \"Before 13,201 BCE the Sun, Moon and planets are extrapolated beyond any comparison with JPL DE441 (greyed).\" (15,000 BCE is before DE441 begins)"
+ },
+ {
+  "item": "hud",
+  "key": "^b15000\\|giza\\|17:30\\|legend$",
+  "reason": "§21.7.3, §21.9.4 item 4: the legend gains the extrapolation note \"Before 13,201 BCE the Sun, Moon and planets are extrapolated beyond any comparison with JPL DE441 (greyed).\" (15,000 BCE is before DE441 begins)"
+ },
+ {
+  "item": "draw",
+  "key": "^b3000\\|sydney\\|22:00\\|stroke#6$",
+  "max": 0.762,
+  "unit": "px",
+  "reason": "§21.5.2, §21.9.4 item 1: deep-sky position from the shared record ongc:NGC1976 (nebulae), 4.08′ from the hand-listed point: the Orion Nebula marker moves with its object"
+ },
+ {
+  "item": "draw",
+  "key": "^ce1\\|giza\\|17:30\\|stroke#5$",
+  "max": 0.978,
+  "unit": "px",
+  "reason": "§21.5.2, §21.9.4 item 1: deep-sky position from the shared record hr23:Melotte_22 (hr23-clusters), 3.88′ from the hand-listed point (the record has no motion: the anchor member star carries it from the record epoch 2016.0, so the offset also holds that star's 2000-2016 motion, §21.5.2): rgba(200,214,255,0) moves with its object"
+ },
+ {
+  "item": "draw",
+  "key": "^ce1900\\|giza\\|22:00\\|stroke#5$",
+  "max": 0.823,
+  "unit": "px",
+  "reason": "§21.5.2, §21.9.4 item 1: deep-sky position from the shared record hr23:Melotte_22 (hr23-clusters), 3.88′ from the hand-listed point (the record has no motion: the anchor member star carries it from the record epoch 2016.0, so the offset also holds that star's 2000-2016 motion, §21.5.2): the Pleiades marker moves with its object"
+ },
+ {
+  "item": "draw",
+  "key": "^ce1900\\|giza\\|17:30\\|stroke#5$",
+  "max": 0.895,
+  "unit": "px",
+  "reason": "§21.5.2, §21.9.4 item 1: deep-sky position from the shared record hr23:Melotte_22 (hr23-clusters), 3.88′ from the hand-listed point (the record has no motion: the anchor member star carries it from the record epoch 2016.0, so the offset also holds that star's 2000-2016 motion, §21.5.2): rgba(200,214,255,0) moves with its object"
+ },
+ {
+  "item": "draw",
+  "key": "^now2026\\|giza\\|17:30\\|stroke#4$",
+  "max": 0.889,
+  "unit": "px",
+  "reason": "§21.5.2, §21.9.4 item 1: deep-sky position from the shared record hr23:Melotte_22 (hr23-clusters), 3.88′ from the hand-listed point (the record has no motion: the anchor member star carries it from the record epoch 2016.0, so the offset also holds that star's 2000-2016 motion, §21.5.2): rgba(200,214,255,0) moves with its object"
+ },
+ {
+  "item": "draw",
+  "key": "^ce2100\\|giza\\|17:30\\|stroke#5$",
+  "max": 0.885,
+  "unit": "px",
+  "reason": "§21.5.2, §21.9.4 item 1: deep-sky position from the shared record hr23:Melotte_22 (hr23-clusters), 3.88′ from the hand-listed point (the record has no motion: the anchor member star carries it from the record epoch 2016.0, so the offset also holds that star's 2000-2016 motion, §21.5.2): rgba(200,214,255,0) moves with its object"
+ },
+ {
+  "item": "labels",
+  "key": "^ce15000\\|sydney\\|22:00$",
+  "text": "^Orion Nebula$",
+  "change": "moved",
+  "max": 0.792,
+  "unit": "px",
+  "reason": "§21.5.2, §21.9.4 item 1: deep-sky position from the shared record ongc:NGC1976 (nebulae), 4.08′ from the hand-listed point: its label moves with the marker; no label is dropped or gained"
+ },
+ {
+  "item": "draw",
+  "key": "^ce15000\\|mcmurdo\\|22:00\\|stroke#5$",
+  "max": 0.693,
+  "unit": "px",
+  "reason": "§21.5.2, §21.9.4 item 1: deep-sky position from the shared record hr23:Melotte_22 (hr23-clusters), 3.88′ from the hand-listed point (the record has no motion: the anchor member star carries it from the record epoch 2016.0, so the offset also holds that star's 2000-2016 motion, §21.5.2): rgba(200,214,255,0) moves with its object"
+ },
+ {
+  "item": "draw",
+  "key": "^ce15000\\|mcmurdo\\|22:00\\|stroke#7$",
+  "max": 0.803,
+  "unit": "px",
+  "reason": "§21.5.2, §21.9.4 item 1: deep-sky position from the shared record hr23:Melotte_22 (hr23-clusters), 3.88′ from the hand-listed point (the record has no motion: the anchor member star carries it from the record epoch 2016.0, so the offset also holds that star's 2000-2016 motion, §21.5.2): rgba(160,236,210,0) moves with its object"
+ },
+ {
+  "item": "whirl",
+  "key": "^now>b15000\\|f745$",
+  "text": "^Andromeda Galaxy$",
+  "change": "moved",
+  "max": 0.0918,
+  "unit": "px",
+  "reason": "§21.5.2, §21.9.4 item 1: deep-sky position from the shared record ongc:NGC0224 (galaxies), 0.46′ from the hand-listed point: the landed frame's label"
+ },
+ {
+  "item": "whirl",
+  "key": "^now>ce15000\\|f440\\|year$",
+  "reason": "§21.4, §21.9.4 item 6: the whirl runs in TT now; mid-whirl its UT date differs from the old UT lerp by up to 0.03 yr, which here crosses the end of year 12,178 CE (HUD year 12,178 -> 12,179 CE in one sampled frame)"
+ },
+ {
+  "item": "draw",
+  "key": "^b15000\\|sydney\\|22:00\\|fill#71$",
+  "reason": "§21.7.3, §21.9.4 item 4: before 13,201 BCE (DE441's start) the Sun, Moon and planets are extrapolated: drawn at 35 % alpha, desaturated (the Sun and planets' colour, the Moon's disc, glow and arc)"
+ },
+ {
+  "item": "draw",
+  "key": "^b15000\\|sydney\\|22:00\\|fill#73$",
+  "reason": "§21.7.3, §21.9.4 item 4: before 13,201 BCE (DE441's start) the Sun, Moon and planets are extrapolated: drawn at 35 % alpha, desaturated (the Sun and planets' colour, the Moon's disc, glow and arc)"
+ },
+ {
+  "item": "skycolour",
+  "key": "^b15000\\|sydney\\|22:00\\|gradient#0$",
+  "reason": "§21.7.3, §21.9.4 item 4: before 13,201 BCE (DE441's start) the Sun, Moon and planets are extrapolated: drawn at 35 % alpha, desaturated (the Sun and planets' colour, the Moon's disc, glow and arc)"
+ },
+ {
+  "item": "skycolour",
+  "key": "^b15000\\|sydney\\|22:00\\|gradient#1$",
+  "reason": "§21.7.3, §21.9.4 item 4: before 13,201 BCE (DE441's start) the Sun, Moon and planets are extrapolated: drawn at 35 % alpha, desaturated (the Sun and planets' colour, the Moon's disc, glow and arc)"
+ },
+ {
+  "item": "draw",
+  "key": "^b15000\\|alaska\\|22:00\\|stroke#15$",
+  "reason": "§21.7.3, §21.9.4 item 4: before 13,201 BCE (DE441's start) the Sun, Moon and planets are extrapolated: drawn at 35 % alpha, desaturated (the Sun and planets' colour, the Moon's disc, glow and arc)"
+ },
+ {
+  "item": "draw",
+  "key": "^b15000\\|alaska\\|22:00\\|fill#16$",
+  "reason": "§21.7.3, §21.9.4 item 4: before 13,201 BCE (DE441's start) the Sun, Moon and planets are extrapolated: drawn at 35 % alpha, desaturated (the Sun and planets' colour, the Moon's disc, glow and arc)"
+ },
+ {
+  "item": "draw",
+  "key": "^b15000\\|alaska\\|22:00\\|fill#17$",
+  "reason": "§21.7.3, §21.9.4 item 4: before 13,201 BCE (DE441's start) the Sun, Moon and planets are extrapolated: drawn at 35 % alpha, desaturated (the Sun and planets' colour, the Moon's disc, glow and arc)"
+ },
+ {
+  "item": "skycolour",
+  "key": "^b15000\\|alaska\\|22:00\\|gradient#2$",
+  "reason": "§21.7.3, §21.9.4 item 4: before 13,201 BCE (DE441's start) the Sun, Moon and planets are extrapolated: drawn at 35 % alpha, desaturated (the Sun and planets' colour, the Moon's disc, glow and arc)"
+ },
+ {
+  "item": "draw",
+  "key": "^b15000\\|giza\\|05:30\\|stroke#4$",
+  "reason": "§21.7.3, §21.9.4 item 4: before 13,201 BCE (DE441's start) the Sun, Moon and planets are extrapolated: drawn at 35 % alpha, desaturated (the Sun and planets' colour, the Moon's disc, glow and arc)"
+ },
+ {
+  "item": "draw",
+  "key": "^b15000\\|giza\\|05:30\\|fill#10$",
+  "reason": "§21.7.3, §21.9.4 item 4: before 13,201 BCE (DE441's start) the Sun, Moon and planets are extrapolated: drawn at 35 % alpha, desaturated (the Sun and planets' colour, the Moon's disc, glow and arc)"
+ },
+ {
+  "item": "draw",
+  "key": "^b15000\\|giza\\|05:30\\|fill#11$",
+  "reason": "§21.7.3, §21.9.4 item 4: before 13,201 BCE (DE441's start) the Sun, Moon and planets are extrapolated: drawn at 35 % alpha, desaturated (the Sun and planets' colour, the Moon's disc, glow and arc)"
+ },
+ {
+  "item": "draw",
+  "key": "^b15000\\|giza\\|05:30\\|fill#13$",
+  "reason": "§21.7.3, §21.9.4 item 4: before 13,201 BCE (DE441's start) the Sun, Moon and planets are extrapolated: drawn at 35 % alpha, desaturated (the Sun and planets' colour, the Moon's disc, glow and arc)"
+ },
+ {
+  "item": "skycolour",
+  "key": "^b15000\\|giza\\|05:30\\|gradient#2$",
+  "reason": "§21.7.3, §21.9.4 item 4: before 13,201 BCE (DE441's start) the Sun, Moon and planets are extrapolated: drawn at 35 % alpha, desaturated (the Sun and planets' colour, the Moon's disc, glow and arc)"
+ },
+ {
+  "item": "skycolour",
+  "key": "^b15000\\|giza\\|05:30\\|gradient#3$",
+  "reason": "§21.7.3, §21.9.4 item 4: before 13,201 BCE (DE441's start) the Sun, Moon and planets are extrapolated: drawn at 35 % alpha, desaturated (the Sun and planets' colour, the Moon's disc, glow and arc)"
+ },
+ {
+  "item": "draw",
+  "key": "^b15000\\|giza\\|17:30\\|fill#12$",
+  "reason": "§21.7.3, §21.9.4 item 4: before 13,201 BCE (DE441's start) the Sun, Moon and planets are extrapolated: drawn at 35 % alpha, desaturated (the Sun and planets' colour, the Moon's disc, glow and arc)"
+ },
+ {
+  "item": "skycolour",
+  "key": "^b15000\\|giza\\|17:30\\|gradient#1$",
+  "reason": "§21.7.3, §21.9.4 item 4: before 13,201 BCE (DE441's start) the Sun, Moon and planets are extrapolated: drawn at 35 % alpha, desaturated (the Sun and planets' colour, the Moon's disc, glow and arc)"
+ },
+ {
   "item": "bodies",
   "key": "\\|sun\\.v$",
   "max": 0.00003394,

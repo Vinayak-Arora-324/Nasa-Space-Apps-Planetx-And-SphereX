@@ -105,7 +105,8 @@ kbd { font: 500 11px/1 var(--mono); padding: 2px 5px; border: 1px solid var(--ct
 /* the credits footer: the last row of the dock, under the bars (never over them); the sky around it still takes clicks */
 .dock-credit { margin: 0; max-width: 100%; text-align: center; font: 400 10.5px/1.4 var(--mono); color: var(--text-2); text-shadow: var(--shadow); overflow-wrap: anywhere; }
 .dock-credit a { color: inherit; text-decoration: underline; pointer-events: auto; }
-.root.rewinding .dock-credit { display: none; }   /* the rewound sky is XHIP and d3-celestial, not Gaia */
+/* in rewind mode the footer shows the credits of what is drawn (rewind.js, section 21.5.5); empty, it is hidden */
+.dock-credit[hidden] { display: none; }
 .sphere-dock { display: flex; flex-direction: column; align-items: center; gap: 8px; max-width: 100%; }
 .sphere-dock[hidden] { display: none; }
 .glass, .bar, .sheet { background: rgba(8, 10, 15, 0.62); border: 1px solid rgba(233, 230, 223, 0.12); border-radius: 14px;
@@ -292,6 +293,28 @@ button.tl-visit[aria-pressed=true] { border-color: var(--accent); color: var(--a
 .rwh-sky { margin: 6px 0 0; font-size: 13px; line-height: 1.45; color: var(--text); }
 .visually-hidden { position: absolute !important; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 
+/* ---- the card of an object in the rewound sky (rewind-card.js, section 21.5.4): in the dock's flow above the bar, bottom left, scrollable ---- */
+.rewind-card { align-self: flex-start; width: min(380px, 100%); max-height: min(52vh, 460px); overflow-y: auto; overscroll-behavior: contain; padding: 10px 14px 12px;
+  background: rgba(8, 10, 15, 0.82); border: 1px solid rgba(233, 230, 223, 0.14); border-radius: 14px; box-shadow: 0 10px 40px rgba(0, 0, 0, 0.35); text-shadow: none;
+  -webkit-backdrop-filter: blur(14px) saturate(1.1); backdrop-filter: blur(14px) saturate(1.1); font-size: 12.5px; line-height: 1.45; pointer-events: auto; }
+.rewind-card[hidden] { display: none; }
+.rwc-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.rwc-title { margin: 0; font: 500 21px/1.15 var(--serif); overflow-wrap: anywhere; }
+.rwc-close { flex: none; width: 28px; height: 28px; margin: -4px -6px 0 0; border: 0; border-radius: 50%; background: transparent; color: var(--text-2); font: 400 20px/1 var(--sans); cursor: pointer; }
+.rwc-close:hover, .rwc-close:focus-visible { background: rgba(233, 230, 223, 0.1); color: var(--text); }
+.rwc-sub { margin: 2px 0 6px; font-size: 11.5px; color: var(--text-2); }
+.rwc-rows { display: grid; grid-template-columns: minmax(0, auto) minmax(50%, 1fr); gap: 3px 10px; margin: 6px 0; }
+.rwc-rows dt { color: var(--text-2); }
+.rwc-rows dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
+.rwc-rows .num { font-family: var(--mono); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.rewind-card .tier { display: inline-block; width: 1.1em; text-align: center; }
+.rewind-card .tier-measured { color: #fff4e0; }
+.rewind-card .tier-catalogue { color: #f0b04a; }
+.rewind-card .tier-inferred { color: #8da0b8; }
+.rewind-card .tier-illustrative { color: rgba(232, 230, 224, 0.5); border-bottom: 1px dashed rgba(232, 230, 224, 0.4); }
+.rwc-legend { margin: 4px 0; font-size: 10.5px; color: var(--text-2); }
+.rwc-note { margin: 4px 0 0; font-size: 11px; color: var(--text-2); }
+
 /* ---- phone ---- */
 @media (max-width: 720px) {
   .wordmark { font-size: 26px; }
@@ -307,6 +330,10 @@ button.tl-visit[aria-pressed=true] { border-color: var(--accent); color: var(--a
   .transport .more-btn::before { content: '⋯'; font-size: 18px; }
   .status.corner { top: 66px; }
   .rewind-hud.landed { top: 104px; }
+  /* the card is a compact sheet above the bar: it leaves the top of the screen (the HUD's year and lines) and the bar free */
+  .rewind-card { align-self: stretch; width: auto; max-height: clamp(120px, calc(100dvh - 470px), 40vh); padding: 8px 12px 10px; }
+  .rwc-title { font-size: 19px; }
+  .root.rewinding .dock-credit { max-height: calc(3 * 1.4em + 4px); overflow-y: auto; overscroll-behavior: contain; pointer-events: auto; }   /* the rewind's footer: at most 3 lines, then it scrolls (as the 3D credits) */
   .root.sheet-open .rewind-hud { opacity: 0; }   /* the panel covers it on a phone */
   .transport { gap: 10px; }
   .taken-ago, .strip-meta #visit-label { display: none; }   /* the track's visit labels and the hover text carry these */

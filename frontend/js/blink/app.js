@@ -91,6 +91,7 @@ let rwPanel = null;
 const rewind = new Rewind({
   sphere, input: $('rewind-input'),
   hud: { box: $('rewind-hud'), year: $('rwh-year'), sub: $('rwh-sub'), legend: $('rwh-legend'), sky: $('rwh-sky'), live: $('rwh-live') },
+  card: $('rewind-card'), credit: $('dock-credit'),   // the object card, and the footer that shows what the rewind draws (section 21.5)
   onChange: () => { root.classList.toggle('rewinding', rewind.active); if (rwPanel) rwPanel.sync(); updateReadouts(true); },
 });
 rwPanel = new RewindPanel(rewind, {
@@ -99,7 +100,7 @@ rwPanel = new RewindPanel(rewind, {
     S.drifting = false; setFull(false);
     const inp = $('rewind-input'); inp.hidden = false; inp.focus({ preventScroll: true });
   },
-  onOpen: (open) => setPanel(open ? 'rewind' : null),
+  onOpen: (open) => { rewind.closeCard(); setPanel(open ? 'rewind' : null); },
 });
 
 // =====================================================================================

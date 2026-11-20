@@ -7,12 +7,16 @@
 // is a snapshot of where they were in 2025. On top go the 88 constellations (figures tied to their stars, names,
 // IAU boundaries), named galaxies and nebulae, the Sun, Moon and planets, and the colour of the sky for the
 // Sun's altitude. Astronomy is in skytime.js and ephem.js; sky brightness and labels in rewind-sky.js.
+// Since Phase 6 (docs/object-framework.md section 21): the date runs on the rewind's own SkyClock (TT), the galaxies, clusters and nebulae are the shared
+// records of data/rewind-dso.json (loaded on their own), a click on one, the Sun, the Moon or a planet opens a card (rewind-card.js), the bodies are
+// greyed where ephem.js has not been measured against JPL DE441, and the credit footer follows what is drawn.
 import * as T from './skytime.js';
 import { makeStar, starAt } from './starmotion.js';
 import * as E from './ephem.js';
 import * as S from './rewind-sky.js';
 import { clamp, smooth, lerp, lerpLog, wrap360, el } from './util.js';
 import { reduceMotion } from './fly.js';
+import { SkyClock } from './skyclock.js';
 
 const D2R = Math.PI / 180, TAU = 2 * Math.PI;
 export const MAP_EPOCH = 2025.5;     // SPHEREx all-sky survey: the map shows each star where it was then
@@ -194,8 +198,13 @@ export function checkWhen(w) {
 
 export class Rewind {
   /** sphere: Sphere; input: element that takes pointer input while active; hud: { box, year, sub, legend, live }. */
-  constructor({ sphere, input, hud, onChange }) {
+  /** card: the element of the card (role dialog), credit: the footer's element; both optional (the parity harness passes neither). */
+  constructor({ sphere, input, hud, onChange, card = null, credit = null }) {
     this.sphere = sphere; this.input = input; this.hud = hud; this.onChange = onChange || (() => {});
+    this.cardEl = card; this.creditEl = credit; this.cardMod = null; this.cardOpen = null;
+    this.clock = new SkyClock({ jd: S.CLOCK_MIN_JD, minJd: S.CLOCK_MIN_JD, maxJd: S.CLOCK_MAX_JD, rate: 0 });   // the whirl's date, TT (section 21.4)
+    this._wall = 0;   // the virtual wall clock fed to clock.tick (ms): the sum of the frames' dt
+    this.dso = null; this.dsoErr = null; this._hits = []; this._drawn = new Set(); this._creditSig = null; this._creditT = -1e9; this._creditSaved = null;
     this.mode = 'off'; this.t = 0; this.conv = null;
     this.stars = null; this.loading = null; this.movers = [];
     this.cam = { az: 0, alt: 20, fov: 110 };
@@ -219,13 +228,15 @@ export class Rewind {
       const get = (url, what) => fetch(url).then((r) => { if (!r.ok) throw new Error(`${what}: HTTP ${r.status}`); return r.json(); });
       // the constellations are optional: without them the sky still turns, with a few asterisms
       const sky = get('data/rewind-sky.json', 'constellations').catch((e) => { this.skyErr = e; return null; });
-      this.loading = Promise.all([get('data/rewind-stars.json', 'star list'), sky])
-        .then(([d, k]) => this._ingest(d, k))
+      // the galaxies, clusters and nebulae are their own file: a failure of one file no longer hides the other (section 21.10)
+      const dso = get('data/rewind-dso.json', 'galaxies and nebulae').catch((e) => { this.dsoErr = e; return null; });
+      this.loading = Promise.all([get('data/rewind-stars.json', 'star list'), sky, dso])
+        .then(([d, k, o]) => this._ingest(d, k, o))
         .catch((e) => { this.loading = null; throw e; });
     }
     return this.loading;
   }
-  _ingest(d, sky) {
+  _ingest(d, sky, dsoData = null) {
     const list = [], byHip = new Map();
     const add = (rows, epoch, names) => {
       for (const [hip, ra, dec, pmra, pmdec, plx, rv, v, bv] of rows) {
@@ -244,6 +255,11 @@ export class Rewind {
     this.named = list.filter((s) => s.name).sort((a, b) => a.v - b.v);
     this.asterisms = ASTERISMS.map((g) => g.map((line) => line.map((h) => byHip.get(h)).filter(Boolean)));
     if (sky) this._ingestSky(sky, byHip);
+    if (dsoData) {
+      const { objs, skipped } = S.buildDso(dsoData, byHip);
+      this.dso = { objs, credit: dsoData.credit || {}, skipped };
+      if (skipped.length) console.warn(`rewind: ${skipped.length} deep-sky entr${skipped.length === 1 ? 'y' : 'ies'} skipped, record missing: ${skipped.join(', ')}`);
+    }
     T.cioLocator(2000);   // builds the CIO-locator table now (~0.1 s), not in the first animation frame
   }
   _ingestSky(sky, byHip) {
@@ -254,9 +270,8 @@ export class Rewind {
       const stars = [...new Set((figures.get(c.abbr) || []).flat())];
       return { ...c, v: T.vecFromRaDec(c.ra, c.dec), stars, ref: null };
     });
-    const dsos = sky.dsos.map((o) => ({ ...o, v: T.vecFromRaDec(o.ra, o.dec), stars: o.hip && byHip.get(o.hip) ? [byHip.get(o.hip)] : [], ref: null }));
     const borders = sky.boundaries.map((b) => { const pts = []; for (let i = 0; i < b.length; i += 2) pts.push(T.vecFromRaDec(b[i], b[i + 1])); return pts; });
-    this.sky = { figures: [...figures.values()], cons, dsos, borders };
+    this.sky = { figures: [...figures.values()], cons, borders };
   }
   /** Where a star is at the shown epoch, cached while the epoch holds still. */
   _at(s) {
@@ -267,7 +282,7 @@ export class Rewind {
     return v;
   }
   /** A label point carried along by the mean motion of its stars since J2000. */
-  _drift(o) {
+  _driftCon(o) {
     if (!o.stars.length) return o.v;
     if (!o.ref) { o.ref = [0, 0, 0]; for (const s of o.stars) { const v = starAt(s.st, 2000).v; o.ref = o.ref.map((x, i) => x + v[i] / o.stars.length); } }
     if (o.at !== this.epj) {
@@ -277,6 +292,13 @@ export class Rewind {
       o.cur = [u[0] / n, u[1] / n, u[2] / n]; o.at = this.epj;
     }
     return o.cur;
+  }
+  /**
+   * Where a constellation label or a deep-sky object is drawn at the shown epoch. A deep-sky object is its record's direction, and an anchored cluster
+   * (the Pleiades, the Hyades) is moved by its member star's space motion since the record's epoch (rewind-sky.js driftOf, section 21.5.2).
+   */
+  _drift(o) {
+    return o.entry ? S.driftOf(o, this.epj, (s) => this._at(s)) : this._driftCon(o);
   }
 
   /**
@@ -305,10 +327,13 @@ export class Rewind {
     if (sep < sunR + moon.radius && sunAlt > -1) {
       eclipse = sep < moon.radius - sunR ? 'total' : sep < sunR - moon.radius ? 'annular' : 'partial';
     }
+    // beyond the span where ephem.js was measured against JPL DE441 every body is an extrapolation: drawn greyed (section 21.7.3). The sky colour still follows the Sun.
+    const valid = E.ephemValidity(s.jdTt, 'sun'), greyed = S.isGreyed(valid);
     return {
+      jdTt: s.jdTt, greyed, valid,
       sun: { v: ss.sun.v, alt: sunAlt, az: T.altAzFromVec(T.mxv(M, ss.sun.v)).az, lon: ss.sun.lon, radius: sunR, eclipse },
       moon: { ...moon, alt: moonAlt, az: T.altAzFromVec(T.mxv(M, moon.v)).az, waxing: elong < 180, sig, arc },
-      planets: ss.planets.map((p) => ({ ...p, alt: alt(p.v) })),
+      planets: ss.planets.map((p) => ({ ...p, alt: alt(p.v), az: T.altAzFromVec(T.mxv(M, p.v)).az })),
       light: S.skyLight(sunAlt, moonAlt, moon.k),
     };
   }
@@ -365,6 +390,7 @@ export class Rewind {
   async start(place, when, opts = {}) {
     if (!this.sphere.ok) throw new Error('The sky map has not loaded yet. Try again in a moment.');
     let starsErr = null;
+    this._loadCardMod();
     await this.loadStars().catch((e) => { starsErr = e; });
     const same = this.active && this.place && this.place.lat === place.lat && this.place.lon === place.lon;
     const chain = same && (this.mode === 'landed' || this.mode === 'land');
@@ -381,8 +407,11 @@ export class Rewind {
     const fromView = chain ? null : this._sphereView();
     if (!chain) { this.cam = this._defaultCam(place.lat, W, H); this._clearTrails(); }
     this.place = { ...place }; this.when = { ...when }; this.opts = opts;
+    this.closeCard();
     this.jd0 = jd0; this.jd1 = jd1;
     this.s0 = T.skyState(jd0, place.lon); this.s1 = T.skyState(jd1, place.lon);
+    this.jd0Tt = this.s0.jdTt; this.jd1Tt = this.s1.jdTt;   // the clock's time scale (section 21.4)
+    this.clock.setJd(this.jd0Tt);
     this.b0 = this._bodies(this.s0); this.b1 = this._bodies(this.s1);
     // The whirl: the exact change in sidereal angle, plus K whole turns standing for the nights in between.
     const days = jd1 - jd0, raw = this.s1.theta - this.s0.theta;
@@ -399,7 +428,7 @@ export class Rewind {
     this.hud.box.hidden = false;
     this.hud.box.classList.remove('landed');
     this.hud.live.textContent = '';
-    if (reduceMotion()) { this.groundA = 1; this._land(true); } else this._phase(chain ? 'spin' : 'enter');
+    if (reduceMotion()) { this.clock.setJd(this.jd1Tt); this.groundA = 1; this._land(true); } else this._phase(chain ? 'spin' : 'enter');
     this.onChange();
   }
   /** Spin back to tonight at the same place. */
@@ -416,12 +445,19 @@ export class Rewind {
   }
   exitNow() {
     if (!this.active) return;
-    this.mode = 'off'; this.sphere.setRotation(0);
+    this.mode = 'off'; this.sphere.setRotation(0); this.closeCard(); this._restoreCredit();
     this.input.hidden = true; this.hud.box.hidden = true; this.hud.box.classList.remove('on', 'landed');
     this.groundA = 0; this.overlayA = 0; this._clearTrails(); this.cursor = null;
     this.onChange();
   }
-  _phase(m) { this.mode = m; this.t = 0; }
+  _phase(m) {
+    this.mode = m; this.t = 0;
+    if (m === 'spin') {   // the whirl is a scripted trip of the clock from tonight's TT to the chosen date's TT, the same time as before (section 21.4)
+      this.clock.setJd(this.jd0Tt);
+      this.clock.tweenTo(this.jd1Tt, { durationMs: this.spinDur * 1000, ease: easeInOutCubic });
+      this.clock.tick(this._wall);   // the trip starts now: the next frame's dt is its first
+    }
+  }
   _land(instant) {
     this.mode = instant ? 'landed' : 'land'; this.t = 0; this.jd = this.jd1; this.speed = 0;
     if (instant) { this.overlayA = 1; this.trailA = 0; this._clearTrails(); }
@@ -448,10 +484,11 @@ export class Rewind {
 
   // ------------------------------------------------------------------ input (horizon look-around)
   _bindInput() {
-    const n = this.input; let drag = null;
+    const n = this.input; let drag = null, down = null;
     n.tabIndex = 0;
     n.addEventListener('pointerdown', (e) => {
-      if (this.mode !== 'landed') return;
+      if (this.mode !== 'landed') { down = null; return; }
+      { const r = n.getBoundingClientRect(); down = { x: e.clientX - r.left, y: e.clientY - r.top }; }
       drag = { x: e.clientX, y: e.clientY, az: this.cam.az, alt: this.cam.alt };
       try { n.setPointerCapture(e.pointerId); } catch (_) { /* synthetic */ }
       n.classList.add('dragging');
@@ -464,7 +501,20 @@ export class Rewind {
       this.cam.alt = clamp(drag.alt + (e.clientY - drag.y) * k, 0, 80);
     });
     const end = () => { drag = null; n.classList.remove('dragging'); };
-    n.addEventListener('pointerup', end); n.addEventListener('pointercancel', end);
+    // a press and release under 4 px apart is a click: it opens the card of the object under it, or closes the open one (section 21.5.4)
+    n.addEventListener('pointerup', (e) => {
+      const r = n.getBoundingClientRect(), up = { x: e.clientX - r.left, y: e.clientY - r.top }, d = down; down = null;
+      end();
+      if (this.mode === 'landed' && S.isClick(d, up)) this._pick(up.x, up.y);
+    });
+    n.addEventListener('pointercancel', () => { down = null; end(); });
+    if (this.cardEl) {
+      // Esc closes the card before it does anything else (the page's Esc toggles the controls); registered before the page's own handler
+      window.addEventListener('keydown', (e) => {
+        if (e.key !== 'Escape' || !this.cardOpen) return;
+        e.preventDefault(); e.stopImmediatePropagation(); this.closeCard();
+      }, true);
+    }
     n.addEventListener('pointerleave', () => { if (!drag) this.cursor = null; });
     n.addEventListener('wheel', (e) => {
       e.preventDefault();
@@ -483,6 +533,71 @@ export class Rewind {
       else return;
       e.preventDefault();
     });
+  }
+
+  // ------------------------------------------------------------------ cards (section 21.5.4)
+  _loadCardMod() {
+    if (!this._cardLoading && (this.cardEl || this.creditEl)) {
+      this._cardLoading = import('./rewind-card.js').then((m) => { this.cardMod = m; this._creditSig = null; }).catch((e) => { console.warn('rewind: the card module did not load', e); });
+    }
+    return this._cardLoading || Promise.resolve();
+  }
+  closeCard() {
+    this.cardOpen = null;
+    if (this.cardEl && !this.cardEl.hidden) { this.cardEl.hidden = true; while (this.cardEl.firstChild) this.cardEl.removeChild(this.cardEl.firstChild); }
+  }
+  /** The click at (x, y) in the sky's pixels: opens the card of what was drawn there, or closes the open card. */
+  _pick(x, y) {
+    const hit = S.pickHit(this._hits, x, y);
+    if (!hit) { this.closeCard(); return; }
+    if (this.cardOpen && this.cardOpen.kind === hit.kind && this.cardOpen.id === hit.id) return;
+    this._openCard(hit);
+  }
+  /** Where an ICRS direction is in this place's sky now: { place, alt, az, dir }. */
+  _where(v) {
+    const h = T.altAzFromVec(T.mxv(this.M, v));
+    return { place: this.place.label, alt: h.alt, az: h.az, dir: dirName(h.az) };
+  }
+  /** The model of a hit's card (rewind-card.js; null when the card module is not loaded or the object is gone). */
+  cardModelFor(hit) {
+    const m = this.cardMod, b = this.bodies;
+    if (!m) return null;
+    if (hit.kind === 'dso') {
+      const o = this.dso && this.dso.objs.find((x) => x.id === hit.id);
+      return o ? m.dsoCardModel(o, { where: this._where(this._drift(o)), anchorName: o.anchor ? o.anchor.name : null }) : null;
+    }
+    if (!b) return null;
+    const caveat = this.skyLine ? this.skyLine.caveat : '';
+    if (hit.kind === 'sun') return m.bodyCardModel({ kind: 'sun', name: 'Sun', b: b.sun, jdTt: b.jdTt, validity: E.ephemValidity(b.jdTt, 'sun'), where: this._where(b.sun.v), moonDiameterDeg: E.MOON_MEAN_DIAMETER_DEG });
+    if (hit.kind === 'moon') return m.bodyCardModel({ kind: 'moon', name: 'Moon', b: b.moon, jdTt: b.jdTt, validity: E.ephemValidity(b.jdTt, 'moon'), where: this._where(b.moon.v), caveat, moonDiameterDeg: E.MOON_MEAN_DIAMETER_DEG });
+    const p = b.planets.find((x) => x.name === hit.id);
+    return p ? m.bodyCardModel({ kind: 'planet', name: p.name, b: p, jdTt: b.jdTt, validity: E.ephemValidity(b.jdTt, p.id), where: this._where(p.v), moonDiameterDeg: E.MOON_MEAN_DIAMETER_DEG }) : null;
+  }
+  async _openCard(hit) {
+    if (!this.cardEl) return;
+    if (!this.cardMod) await this._loadCardMod();
+    if (this.mode !== 'landed') return;
+    const model = this.cardModelFor(hit);
+    if (!model) return;
+    this.cardMod.renderCard(this.cardEl, model, { onClose: () => this.closeCard() });
+    this.cardEl.hidden = false; this.cardOpen = { kind: hit.kind, id: hit.id };
+  }
+
+  // ------------------------------------------------------------------ the credit footer (section 21.5.5, 21.18 item 4)
+  /** In rewind mode the footer shows the credits of what is drawn, recomputed at most every 250 ms and only when the drawn set changes. */
+  _credits() {
+    const box = this.creditEl, m = this.cardMod;
+    if (!box || !m) return;
+    const sig = [...this._drawn].sort().join('|');
+    if (sig === this._creditSig || this._wall - this._creditT < 250) return;
+    if (this._creditSig === null && !this._creditSaved) this._creditSaved = { html: box.innerHTML, hidden: box.hidden };
+    this._creditSig = sig; this._creditT = this._wall;
+    m.renderCredits(box, m.rewindCreditItems(S.drawnRecords(this.dso ? this.dso.objs : [], this._drawn), this.dso ? this.dso.credit : {}));
+  }
+  _restoreCredit() {
+    const box = this.creditEl, saved = this._creditSaved;
+    this._creditSig = null; this._creditT = -1e9; this._creditSaved = null;
+    if (box && saved) { box.innerHTML = saved.html; box.hidden = saved.hidden; }
   }
 
   /** Header read-outs while the rewind is showing. */
@@ -504,7 +619,7 @@ export class Rewind {
   // ------------------------------------------------------------------ per-frame
   frame(dt, ctx, W, H, dpr) {
     if (!this.active) return;
-    this.t += dt;
+    this.t += dt; this._wall += dt * 1000;
     let st, view = null, jd = this.jd1;
     if (this.mode === 'enter') {
       const p = clamp(this.t / ENTER_S, 0, 1), e = smooth(p);
@@ -516,9 +631,11 @@ export class Rewind {
       if (p >= 1) this._phase('spin');
     } else if (this.mode === 'spin') {
       const p = clamp(this.t / this.spinDur, 0, 1), e = easeInOutCubic(p);
-      jd = lerp(this.jd0, this.jd1, e);
+      // the clock's TT gives the progress of the turn (unchanged formula) and, back in UT, the date the sky is computed for
+      const jdTt = this.clock.tick(this._wall).jd, pe = S.tweenProgress(jdTt, this.jd0Tt, this.jd1Tt, e);
+      jd = p >= 1 ? this.jd1 : S.utFromTt(jdTt);
       const s = T.skyState(jd, this.place.lon);
-      st = { epj: s.epj, prec: s.prec, theta: this.s0.theta + this.dTheta * e };
+      st = { epj: s.epj, prec: s.prec, theta: this.s0.theta + this.dTheta * pe };
       this.speed = Math.abs(this.dTheta * easeInOutCubicD(p) / this.spinDur) / TAU;   // turns per second
       this.trailA = 1; this.groundA = 1; this.overlayA = Math.max(0, this.overlayA - dt * 3);   // labels belong to the landing
       // the Sun and Moon mean nothing while the days race by; the sky colour hands over from tonight to the date
@@ -552,6 +669,7 @@ export class Rewind {
     this.viewC = view.c; this.cosView = Math.cos(Math.min(100, view.fov * 0.72 + 8) * D2R); this.pxDeg = W / Math.max(1, view.fov);
     this._draw(ctx, M, W, H, dpr);
     this._hud(jd);
+    this._credits();
   }
 
   _proj(v) {
@@ -583,6 +701,7 @@ export class Rewind {
   _draw(ctx, M, W, H, dpr) {
     const above = (v, lim = 0) => T.mxv(M, v)[2] > Math.sin(lim * D2R), lay = this.layers, oa = this.overlayA;
     this._W = W; this._H = H;
+    this._hits = []; this._drawn = new Set();   // what this frame draws that a click can open, and which deep-sky objects are up (the footer's credits)
     const day = lay.daylight && this.washL, L = day ? this.washL : S.NIGHT, wa = day ? this.washA : 0;
     // how much of the night sky shows through the daylight (1 at night)
     const night = 1 - wa * (1 - L.lineA), mlim = lerp(6, L.mlim, wa), dsoA = 1 - wa * (1 - L.dsoA);
@@ -614,7 +733,7 @@ export class Rewind {
     // 5. the pole's path among the stars (precession circle), today's stretch highlighted
     this._precession(ctx, M, this.epj, oa, night);
     // 6. galaxies, clusters and nebulae
-    if (this.sky && lay.deepsky && oa > 0.02) this._deepSky(ctx, fov, oa * dsoA);
+    if (this.dso && lay.deepsky && oa > 0.02) this._deepSky(ctx, fov, oa * dsoA);
     // 7. fast stars: where the map shows them (ring, 2025) and where they really are at this epoch (gold)
     const ma = (this.mode === 'spin' ? 0.9 : Math.max(oa, this.mode === 'enter' ? 0 : 0.9));
     for (const m of this.movers) {
@@ -649,7 +768,7 @@ export class Rewind {
       const rmax = fov > 120 ? 1 : fov > 85 ? 2 : 3;
       for (const c of this.sky.cons) {
         if (c.rank > rmax) continue;
-        const q = this._pv(this._drift(c), 4); if (!q) continue;
+        const q = this._pv(this._driftCon(c), 4); if (!q) continue;
         lab.add({ text: c.name.toUpperCase(), x: q.x, y: q.y, prio: 5 + c.rank, mode: 'centre', font: '600 10px Inter, system-ui, sans-serif', size: 10, spacing: 1.6, color: 'rgba(150,184,240,$a)', alpha: 0.75 * oa * night });
       }
     }
@@ -662,7 +781,7 @@ export class Rewind {
   _deepSky(ctx, fov, a) {
     const pmax = fov > 110 ? 1 : fov > 70 ? 2 : 3, lab = this.L;
     ctx.lineWidth = 1;
-    for (const o of this.sky.dsos) {
+    for (const o of this.dso.objs) {
       if (o.prio > pmax) continue;
       const q = this._pv(this._drift(o), 2); if (!q) continue;
       const big = o.id === 'lmc' || o.id === 'smc' ? Math.max(6, 4 * this.pxDeg) : 4.5;
@@ -674,56 +793,63 @@ export class Rewind {
       else ctx.arc(q.x, q.y, big, 0, TAU);
       ctx.stroke();
       lab.block(q.x, q.y, 2 * big + 2, 2 * big + 2);
+      this._hits.push({ kind: 'dso', id: o.id, x: q.x, y: q.y, r: big * (/^(g|s|e|i)$/.test(o.type) ? 1.5 : 1) });
+      this._drawn.add(o.id);
       lab.add({ text: o.name, x: q.x, y: q.y, gap: big + 5, prio: 6 + o.prio, font: 'italic 400 11.5px Inter, system-ui, sans-serif', size: 11.5, color: `rgba(${col},$a)`, alpha: 0.85 * a });
     }
   }
 
   _bodiesDraw(ctx, b, a, mlim, lab) {
     const fontB = '600 12px Inter, system-ui, sans-serif';
+    // beyond the span measured against JPL DE441 (13,201 BCE) a body is an extrapolation: 35 % alpha, desaturated, "(extrapolated)" (section 21.7.3)
+    const grey = !!b.greyed, ga = grey ? S.GREY_ALPHA : 1, tone = (c) => (grey ? S.greyRgb(c).map(Math.round) : c);
     // planets: dots sized by brightness, named when they can be seen
     for (const p of b.planets) {
       if (p.alt < -1) continue;
       const vis = clamp(mlim - p.mag + 1, 0, 1); if (vis < 0.02) continue;
       const q = this._pv(p.v, -1); if (!q) continue;
-      const r = clamp(2.6 - 0.45 * p.mag, 1.6, 4.6), [cr, cg, cb] = p.rgb;
+      const r = clamp(2.6 - 0.45 * p.mag, 1.6, 4.6), [cr, cg, cb] = tone(p.rgb), av = a * vis * ga;
       const g = ctx.createRadialGradient(q.x, q.y, 0, q.x, q.y, r * 3.2);
-      g.addColorStop(0, `rgba(${cr},${cg},${cb},${0.5 * a * vis})`); g.addColorStop(1, `rgba(${cr},${cg},${cb},0)`);
+      g.addColorStop(0, `rgba(${cr},${cg},${cb},${0.5 * av})`); g.addColorStop(1, `rgba(${cr},${cg},${cb},0)`);
       ctx.fillStyle = g; ctx.beginPath(); ctx.arc(q.x, q.y, r * 3.2, 0, TAU); ctx.fill();
-      ctx.fillStyle = `rgba(${cr},${cg},${cb},${a * vis})`; ctx.beginPath(); ctx.arc(q.x, q.y, r, 0, TAU); ctx.fill();
+      ctx.fillStyle = `rgba(${cr},${cg},${cb},${av})`; ctx.beginPath(); ctx.arc(q.x, q.y, r, 0, TAU); ctx.fill();
       lab.block(q.x, q.y, 2 * r + 4, 2 * r + 4);
-      lab.add({ text: p.name, x: q.x, y: q.y, gap: r + 6, prio: 1 + p.mag / 100, font: fontB, size: 12, color: `rgba(${cr},${cg},${cb},$a)`, alpha: a * vis });
+      this._hits.push({ kind: 'planet', id: p.name, x: q.x, y: q.y, r: r * 1.5 });
+      lab.add({ text: S.bodyLabel(p.name, grey), x: q.x, y: q.y, gap: r + 6, prio: 1 + p.mag / 100, font: fontB, size: 12, color: `rgba(${cr},${cg},${cb},$a)`, alpha: av });
     }
     // the Moon, with the stretch of sky it could be on when Delta T is uncertain
-    const m = b.moon;
+    const m = b.moon, am = a * ga;
     if (m.alt > -1.5) {
       const q = this._pv(m.v, -1.5);
       if (q) {
         if (m.arc) {
           ctx.save(); ctx.setLineDash([2, 5]); ctx.lineWidth = 2; ctx.lineCap = 'round';
-          ctx.strokeStyle = `rgba(240,236,222,${0.45 * a})`;
+          ctx.strokeStyle = `rgba(240,236,222,${0.45 * am})`;
           this._polylines(ctx, [m.arc], (v) => v, -6);
           ctx.restore();
         }
         const r = Math.max(7, m.radius * this.pxDeg), toward = this._towards(m.v, b.sun.v), phi = toward ? Math.atan2(toward.y - q.y, toward.x - q.x) : 0;
-        S.drawMoon(ctx, q, r, m.k, phi, a);
+        S.drawMoon(ctx, q, r, m.k, phi, am);
         lab.block(q.x, q.y, 2 * r + 6, 2 * r + 6);
-        lab.add({ text: 'Moon', x: q.x, y: q.y, gap: r + 6, prio: 0.5, font: fontB, size: 12, color: 'rgba(240,236,222,$a)', alpha: a });
+        this._hits.push({ kind: 'moon', id: 'Moon', x: q.x, y: q.y, r });
+        lab.add({ text: S.bodyLabel('Moon', grey), x: q.x, y: q.y, gap: r + 6, prio: 0.5, font: fontB, size: 12, color: 'rgba(240,236,222,$a)', alpha: am });
       }
     }
     // the Sun, last: in an eclipse the Moon's disc is drawn on the Sun's glow, then the Sun's core is cut by it
     if (b.sun.alt > -1.5) {
       const q = this._pv(b.sun.v, -1.5);
       if (q) {
-        const r = Math.max(9, b.sun.radius * this.pxDeg);
-        S.drawSun(ctx, q, r, b.sun.alt, a);
+        const r = Math.max(9, b.sun.radius * this.pxDeg), as = a * ga;
+        S.drawSun(ctx, q, r, b.sun.alt, as, grey);
         const mq = b.sun.eclipse ? this._pv(m.v, -1.5) : null;
         if (mq) {   // the Moon in front of the Sun, enlarged by as much as the Sun's disc so the overlap stays true
           const k = r / (b.sun.radius * this.pxDeg);
-          ctx.fillStyle = `rgba(8,9,12,${a})`; ctx.beginPath();
+          ctx.fillStyle = `rgba(8,9,12,${as})`; ctx.beginPath();
           ctx.arc(q.x + (mq.x - q.x) * k, q.y + (mq.y - q.y) * k, m.radius * this.pxDeg * k, 0, TAU); ctx.fill();
         }
         lab.block(q.x, q.y, 2 * r + 8, 2 * r + 8);
-        lab.add({ text: 'Sun', x: q.x, y: q.y, gap: r + 8, prio: 0, font: fontB, size: 12, color: 'rgba(255,226,170,$a)', alpha: a });
+        this._hits.push({ kind: 'sun', id: 'Sun', x: q.x, y: q.y, r });
+        lab.add({ text: S.bodyLabel('Sun', grey), x: q.x, y: q.y, gap: r + 8, prio: 0, font: fontB, size: 12, color: 'rgba(255,226,170,$a)', alpha: as });
       }
     }
   }
@@ -864,8 +990,12 @@ export class Rewind {
       const notes = [];
       if (this.movers.length) notes.push('Gold: where fast-moving stars really were. Ring: where the SPHEREx map (2025) shows them.');
       if (this.skyLine && this.skyLine.caveat && this.layers.bodies) notes.push(this.skyLine.caveat);
+      if (this.b1 && this.b1.greyed && this.layers.bodies) notes.push(S.extrapolationNote(this.b1.valid, this.b1.jdTt, T.fmtYear));
       if (this.starsErr) notes.splice(0, notes.length, 'The star list could not be loaded, so star motions, names and trails are not shown.');
-      else if (this.skyErr) notes.push('The constellations could not be loaded, so only a few star patterns are drawn.');
+      else {
+        if (this.skyErr) notes.push('The constellations could not be loaded, so only a few star patterns are drawn.');
+        if (this.dsoErr) notes.push('The galaxies and nebulae could not be loaded.');
+      }
       legend = notes.join(' ');
       skyText = this.skyLine && this.layers.bodies ? this.skyLine.text : '';
     } else {

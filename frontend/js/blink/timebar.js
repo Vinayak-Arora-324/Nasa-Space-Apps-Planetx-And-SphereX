@@ -15,7 +15,7 @@
 //   jdFromFields(date, hour) -> TT Julian Day | null   the inverse (UT -> TT with skytime.deltaT); null for an unreadable date
 //   keyAction({ code, shiftKey, ctrlKey, altKey, metaKey, repeat, target }) -> 'toggle' | 'slower' | 'faster' | 'now' | 'reverse' | null   (ignored inside a text field)
 //   limitMessage(clock) -> string                  'The 3D view covers 1900–2100' while the clock sits at an end of its range
-//   starsNotice(clock, epoch = 2016) -> string     the Gaia epoch notice when the clock is more than a year from the stars' epoch (section 20.17 item 1)
+//   starsNotice(clock, epoch = 2016, motion = null) -> string     when the clock is more than a year from the stars' epoch: 'Stars moved by their measured motions (radial velocities for N of M)', or the Phase 5 fixed-stars text without motion (sections 20.17 item 1, 21.6.2)
 //   statusSegments({ summary, clock, epoch, requery }) -> string[]   the status line's parts, in order: moving summary, stars notice, limit message, re-query messages
 //   LEGEND                                         [{ style: 'solid' | 'dashed' | 'dotted', label, title }]
 import { calendarFromJd, jdFromCalendar, deltaT, JD2000 } from './skytime.js';
@@ -66,13 +66,20 @@ export function limitMessage(clock) {
   return `The 3D view covers ${calendarFromJd(clock.minJd).year}–${calendarFromJd(clock.maxJd).year}`;
 }
 
-export function starsNotice(clock, epoch = 2016) {
+/**
+ * The stars' line (section 21.6.2), shown while the clock is more than a year from the stars' epoch. With measured motions loaded (`motion` = { rv, moving }: the
+ * stars that carry a proper motion, and how many of those have a radial velocity): "Stars moved by their measured motions (radial velocities for N of M)".
+ * Without any (a payload without the motion columns, nothing loaded yet): the stars are fixed and the line says so.
+ */
+export function starsNotice(clock, epoch = 2016, motion = null) {
   const jd = JD2000 + (epoch - 2000) * 365.25;
-  return Math.abs(clock.jd - jd) > 365.25 ? `Stars shown at their Gaia DR3 epoch (${Number(epoch).toFixed(1)}); proper motion not applied.` : '';
+  if (!(Math.abs(clock.jd - jd) > 365.25)) return '';
+  if (motion && motion.moving > 0) return `Stars moved by their measured motions (radial velocities for ${motion.rv} of ${motion.moving})`;
+  return `Stars shown at their Gaia DR3 epoch (${Number(epoch).toFixed(1)}); proper motion not applied.`;
 }
 
-export function statusSegments({ summary = '', clock, epoch = 2016, requery = [] }) {
-  return [summary, starsNotice(clock, epoch), limitMessage(clock), ...requery].filter(Boolean);
+export function statusSegments({ summary = '', clock, epoch = 2016, requery = [], motion = null }) {
+  return [summary, starsNotice(clock, epoch, motion), limitMessage(clock), ...requery].filter(Boolean);
 }
 
 export const LEGEND = [

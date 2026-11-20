@@ -16,7 +16,7 @@ import { renderStarCard, renderBodyCard } from './scene3d-card.js';
 import { SkyClock, jdNow } from './skyclock.js';
 import { VIEW_JD_RANGE, oscPath, motionSummary } from './scene3d-motion.js';
 import { planetOrbitPath, PLANET_IDS, EARTH_ORBIT_NP } from './ephem.js';
-import { loadLayers, saveLayers, layerOf, kindSpec, layers as layerDefs, fmtNum as regFmtNum, childGroups, preferredStarDistance, preferredDistanceRows, gaiaDataRow, isMilkyWay, starEpochRow } from './scene3d-registry.js';
+import { loadLayers, saveLayers, layerOf, kindSpec, layers as layerDefs, fmtNum as regFmtNum, childGroups, preferredStarDistance, preferredDistanceRows, gaiaDataRow, isMilkyWay, starEpochRow, starMotionRow, ephemerisRows } from './scene3d-registry.js';
 import { ObjectStore, visibleObjects, framePos, groupState, groupTarget, pickObjects, choosePick, labelCandidates, planGo, hostCountText, kindsPhrase,
   objectStarParams, starValuesFromRecord, resolveStarAliases, preferredStarPlacement, starSignature, billboardItems, lensingItems, lensVisible, homeMarkers, markerPoints, mergeStarSystem,
   MW_FADE_PC, skyFadeOf, fromYouFor, visibleCounts, galaxyFade, withSmbh, presenceOf, GALAXY_PICK_MIN, GREY_ALPHA, greyRgb } from './scene3d-objects.js';
@@ -25,6 +25,7 @@ import { fmtDistPc } from './scene3d-format.js';
 import { orbitPath } from './scene3d-orbits.js';
 import { makeProgram, supportsHdr, HdrChain } from './scene3d-gl.js';
 import * as S from './scene3d-shaders.js';
+import { REF_EPOCH, STAR_FLOATS as SF, STAR_STRIDE, HOST_REFRESH_YEARS, dtYearsOf, julianYearOfJd, gaiaMotion, contextMotion, livePositions, starPosNow, putStarMotion, systemStarData, motionCounts } from './scene3d-stars.js';
 import { getSystem } from '../api.js';
 
 const { D2R, LY_PER_PC: LY, V_EXPO } = M;
@@ -84,10 +85,10 @@ function slerp(a, b, t) {
 export const fmtNum = regFmtNum;
 const sub3 = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 
-// Vertex layouts (floats): stars 7 = x y z abs r g b; points 8 = x y z size alpha r g b; lines 9 = x y z r g b a t mode.
+// Vertex layouts (floats): stars 10 = x y z abs r g b vx vy vz (position at 2016.0 and velocity, scene3d-stars.js; the shader draws pos + vel * u_dtYears); points 8 = x y z size alpha r g b; lines 9 = x y z r g b a t mode.
 // A line's t is the fraction of its path length (0..1) and mode its style (section 20.4.4, the Evidence ring's dash idea of section 16.10: a fixed
 // number of dashes around the path, so a pattern scales with the orbit): 0 solid (measured), 1 dashed (derived), 2 dotted (illustrative).
-const STRIDE = { stars: 28, points: 32, lines: 36 };
+const STRIDE = { stars: STAR_STRIDE, points: 32, lines: 36 };
 export const LINE_MODE = { solid: 0, dashed: 1, dotted: 2 };
 /** The line style of a record's evidence: measured solid, derived dashed, everything else (illustrative, invalid) dotted. */
 export const lineModeOf = (evidence) => (evidence === 'measured' ? LINE_MODE.solid : evidence === 'derived' ? LINE_MODE.dashed : LINE_MODE.dotted);
@@ -143,14 +144,16 @@ export class Scene3D {
     // The sky clock (section 20.3, 20.10): one per page, paused until someone presses play. setObjects puts it at the payload's epoch. The frame loop feeds it a
     // virtual wall clock that advances by at most MAX_TICK_MS a frame, so a backgrounded tab does not jump; the store follows it (_stepTime).
     this.clock = new SkyClock({ jd: jdNow(Date.now()), minJd: VIEW_JD_RANGE.min, maxJd: VIEW_JD_RANGE.max, rate: 1 });
-    this.payloadMjd = null; this.gaiaEpoch = 2016;
+    this.payloadMjd = null; this.gaiaEpoch = REF_EPOCH;
+    this._dtYears = dtYearsOf(this.clock.jd); this._hostDt = this._dtYears; this._posStale = false; this.starMotion = { rv: 0, moving: 0 };
+    this._spos = new Float64Array(MPERF_N); this._sposN = 0; this._sposK = 0;   // the cost of the CPU positions (scene.perf.starPosMs)
     this._vNow = 0; this._vLast = null; this._motionNo = 0; this._timeDirty = false; this._hostSet = new Set(); this._movRecs = []; this._greySnap = new Uint8Array(0);
     this._ptEntries = []; this._ptData = null; this._lineJd = null; this._lineSel = ''; this._earthLive = null; this._objectsLoaded = false;
     this._mperf = new Float64Array(MPERF_N); this._mperfN = 0; this._mperfK = 0; this._cardMotion = 0;
     this._mem = { id: null, state: 'none', file: null, list: null, solid: null, highlighted: 0, starVer: -1 }; this._memFiles = new Map(); this._starVer = 0;
     this._vis = []; this._groups = {}; this._warned = new Set(); this.pxPerRad = 1;
     this._visAll = []; this._bb = []; this._gf = 1;            // _visAll: every visible entry; _vis: the same minus the supermassive black holes not resolved (smbhVisible); _bb: this frame's billboard items; _gf: galaxyFade
-    this.st = { n: 0, pos: new Float64Array(0), data: new Float32Array(0), gal: new Float32Array(0), meta: [] };
+    this.st = { n: 0, pos: new Float64Array(0), pos0: new Float64Array(0), vel: new Float64Array(0), posDt: 0, data: new Float32Array(0), gal: new Float32Array(0), meta: [] };
     this.counts = { gaia: 0, ctx: 0, obj: 0 };
     this.keys = new Set(); this.touch = new Map(); this.pinch = null;
     this.hover = null; this.sel = null; this.locked = false;
@@ -167,6 +170,7 @@ export class Scene3D {
     this._intro = null; this._outro = null; this._arrival = null;   // camera animations to and from a flat picture
     this._snap = null;                                               // the flat picture laid over the canvas (showSnap)
     this._frame = this._frame.bind(this);
+    this.clock.on('settle', () => { this._setStarDate(); if (this._dtYears !== this._hostDt) this._refreshHosts(true); });   // hosted records catch up with their moving host (section 21.6.2)
     this._pj = (rel) => this._proj(rel); this._pjAll = (rel) => this._projAll(rel); this._fp = (e) => framePos(e, this.cam);   // closures for the object helpers
     this.cam = this._startCam('stars');
     this.fov = this.fovStars;
@@ -265,14 +269,14 @@ export class Scene3D {
     if (!payload || !Array.isArray(payload.rows)) return;
     const f = payload.fields || [];
     const I = {};
-    for (const k of ['id', 'x', 'y', 'z', 'abs_g', 'bp_rp', 'd_lo', 'd_hi']) I[k] = f.indexOf(k);
+    for (const k of ['id', 'x', 'y', 'z', 'abs_g', 'bp_rp', 'd_lo', 'd_hi', 'pmra', 'pmdec', 'rv']) I[k] = f.indexOf(k);   // pmra, pmdec, rv: -1 in a payload without the motion columns (stars stay fixed)
     const near = (r, c) => {
       const d = Math.hypot(r[I.x], r[I.y], r[I.z]) || 1, cu = M.radecToXyz(c.ra, c.dec, 1);
       const cosSep = (r[I.x] * cu[0] + r[I.y] * cu[1] + r[I.z] * cu[2]) / d;
       if (cosSep < Math.cos(2 / 60 * D2R)) return false;
       return Math.abs(M.apparentMag(r[I.abs_g], d) - c.vmag) < 1.5;
     };
-    if (Number.isFinite(payload.epoch)) this.gaiaEpoch = payload.epoch;   // the stars' catalogue epoch (2016.0): they are not moved with the clock (section 20.17 item 1)
+    if (Number.isFinite(payload.epoch)) this.gaiaEpoch = payload.epoch;   // the stars' catalogue epoch (2016.0); the clock moves them by their measured motions (section 21.6.2)
     this.gaia = { rows: payload.rows, I, match: (c) => payload.rows.some((r) => near(r, c)) };
     this._rebuildStars();
   }
@@ -414,25 +418,30 @@ export class Scene3D {
     const ctx = g ? this.ctx.filter((c) => M.separationDeg(c.ra, c.dec, ra, dec) >= radius || !g.match(c)) : this.ctx;
     const rows = g ? g.rows : [];
     const cap = 1 + rows.length + ctx.length + this.store.stars.size;   // the Sun is star 0; archive host stars (kind 'obj') come last
-    const pos = new Float64Array(3 * cap), gal = new Float32Array(7 * cap), meta = [], named = [0], keyIdx = new Map();
+    const pos = new Float64Array(3 * cap), vel = new Float64Array(3 * cap), gal = new Float32Array(SF * cap), meta = [], named = [0], keyIdx = new Map();
     meta.push({ kind: 'sun', key: 'ss:sun', name: 'Sun', id: 'sun', abs: SUN_ABS_G, bp: SUN_BP_RP, d: 0 }); keyIdx.set('ss:sun', 0);
     gal[3] = SUN_ABS_G; gal.set(M.bpRpToRgb(SUN_BP_RP), 4);
     let k = 1;
     if (g) {
       const I = g.I;
       for (const r of rows) {
-        const o = 7 * k, abs = Number.isFinite(r[I.abs_g]) ? r[I.abs_g] : 5, id = String(r[I.id]);
+        const o = SF * k, abs = Number.isFinite(r[I.abs_g]) ? r[I.abs_g] : 5, id = String(r[I.id]);
         pos[3 * k] = r[I.x]; pos[3 * k + 1] = r[I.y]; pos[3 * k + 2] = r[I.z];
+        // the star's own motion (section 21.6.2): at 2016.0 here, drawn at the clock's date by the shader; a row without pm stays fixed (pm: null)
+        const mo = gaiaMotion([r[I.x], r[I.y], r[I.z]], r[I.pmra], r[I.pmdec], r[I.rv], this.gaiaEpoch);
+        if (mo) { pos.set(mo.pos, 3 * k); vel.set(mo.vel, 3 * k); }
         gal[o + 3] = abs; gal.set(M.bpRpToRgb(r[I.bp_rp]), o + 4);
-        meta.push({ kind: 'gaia', key: 'gdr3:' + id, id, dlo: r[I.d_lo], dhi: r[I.d_hi], bp: r[I.bp_rp], abs, name: null });
+        meta.push({ kind: 'gaia', key: 'gdr3:' + id, id, dlo: r[I.d_lo], dhi: r[I.d_hi], bp: r[I.bp_rp], abs, name: null,
+          pm: mo ? { pmra: r[I.pmra], pmdec: r[I.pmdec], rv: Number.isFinite(r[I.rv]) ? r[I.rv] : null } : null });
         keyIdx.set('gdr3:' + id, k);
         k++;
       }
     }
     for (const c of ctx) {
-      const o = 7 * k, p = M.radecToXyz(c.ra, c.dec, c.d);
-      pos.set(p, 3 * k); gal[o + 3] = c.absMag; gal.set(M.bpRpToRgb(c.bpRp), o + 4);
-      meta.push({ kind: 'ctx', key: 'hip:' + c.hip, hip: c.hip, name: c.name, d: c.d, vmag: c.vmag, bp: c.bpRp, abs: c.absMag });
+      const o = SF * k, mo = contextMotion(c);                  // XHIP at 1991.25, carried once to 2016.0 (the same epoch as Gaia's buffer positions)
+      pos.set(mo.pos, 3 * k); vel.set(mo.vel, 3 * k); gal[o + 3] = c.absMag; gal.set(M.bpRpToRgb(c.bpRp), o + 4);
+      meta.push({ kind: 'ctx', key: 'hip:' + c.hip, hip: c.hip, name: c.name, d: c.d, vmag: c.vmag, bp: c.bpRp, abs: c.absMag, epoch: c.epoch,
+        pm: mo.pm ? { pmra: c.pmra, pmdec: c.pmdec, rv: Number.isFinite(c.rv) ? c.rv : null } : null });
       keyIdx.set('hip:' + c.hip, k);
       if (c.name) named.push(k);
       k++;
@@ -440,23 +449,32 @@ export class Scene3D {
     // Host stars from the objects payload that Gaia and the context stars lack. Their colour is an illustrative estimate from Teff.
     const { append, alias, prefer } = resolveStarAliases(this.store.stars, (key) => keyIdx.has(key));
     for (const rec of append) {
-      const sp = objectStarParams(rec), o = 7 * k;
-      pos.set(M.radecToXyz(sp.ra, sp.dec, sp.d), 3 * k); gal[o + 3] = sp.abs; gal.set(M.bpRpToRgb(sp.bp), o + 4);
-      meta.push({ kind: 'obj', key: rec.id, id: rec.id, rec, name: rec.name || null, d: sp.d, abs: sp.abs, bp: sp.bp });
+      const sp = objectStarParams(rec), o = SF * k, pm = rec.position && rec.position.pm, p0 = M.radecToXyz(sp.ra, sp.dec, sp.d);
+      // no record carries position.pm today (section 2.2 reserves it): an archive host stays fixed; a record that gains pm moves
+      const mo = pm && Number.isFinite(pm.pmra) && Number.isFinite(pm.pmdec) ? gaiaMotion(p0, pm.pmra, pm.pmdec, pm.rv, Number.isFinite(rec.position.epoch) ? rec.position.epoch : REF_EPOCH) : null;
+      pos.set(mo ? mo.pos : p0, 3 * k); if (mo) vel.set(mo.vel, 3 * k);
+      gal[o + 3] = sp.abs; gal.set(M.bpRpToRgb(sp.bp), o + 4);
+      meta.push({ kind: 'obj', key: rec.id, id: rec.id, rec, name: rec.name || null, d: sp.d, abs: sp.abs, bp: sp.bp,
+        pm: mo ? { pmra: pm.pmra, pmdec: pm.pmdec, rv: Number.isFinite(pm.rv) ? pm.rv : null } : null });
       keyIdx.set(rec.id, k);
       k++;
     }
     // prefer_record (section 17.8): a loaded star whose record carries a curated distance keeps its Gaia sky position and apparent G and takes the
     // curated distance (and the absolute magnitude that goes with it). The Bailer-Jones distance stays as meta.gaiaPc for the card.
     for (const [key, rec] of prefer) {
-      const i = keyIdx.get(key), pl = i === undefined ? null : preferredStarPlacement(rec, { xyz: [pos[3 * i], pos[3 * i + 1], pos[3 * i + 2]], abs: gal[7 * i + 3] });
+      const i = keyIdx.get(key), pl = i === undefined ? null : preferredStarPlacement(rec, { xyz: [pos[3 * i], pos[3 * i + 1], pos[3 * i + 2]], abs: gal[SF * i + 3] });
       if (!pl) continue;
-      pos.set(pl.pos, 3 * i); gal[7 * i + 3] = pl.abs;
+      pos.set(pl.pos, 3 * i); gal[SF * i + 3] = pl.abs;
+      const pm = meta[i].pm, mo = pm ? gaiaMotion(pl.pos, pm.pmra, pm.pmdec, pm.rv, REF_EPOCH) : null;   // the same sky motion at the curated distance
+      if (mo) vel.set(mo.vel, 3 * i);
       Object.assign(meta[i], { abs: pl.abs, d: pl.d, gaiaPc: pl.gaiaPc, preferred: true });
     }
     const n = k;
-    for (let i = 0; i < n; i++) { gal[7 * i] = pos[3 * i]; gal[7 * i + 1] = pos[3 * i + 1]; gal[7 * i + 2] = pos[3 * i + 2]; }
-    this.st = { n, pos: pos.subarray(0, 3 * n), gal: gal.subarray(0, 7 * n), data: gal.subarray(0, 7 * n), meta };
+    for (let i = 0; i < n; i++) putStarMotion(gal, i, [pos[3 * i], pos[3 * i + 1], pos[3 * i + 2]], [vel[3 * i], vel[3 * i + 1], vel[3 * i + 2]]);
+    // pos0/vel: positions at REF_EPOCH (pc) and velocities (pc/yr); pos: the same at the clock's date, refreshed on demand by _pos() (CPU users: picking, labels, near stars, host resolver)
+    const pos0 = pos.subarray(0, 3 * n), v0 = vel.subarray(0, 3 * n);
+    this.st = { n, pos0, vel: v0, pos: Float64Array.from(pos0), posDt: 0, gal: gal.subarray(0, SF * n), data: gal.subarray(0, SF * n), meta };
+    this.starMotion = motionCounts(meta); this._hostDt = this._dtYears; this._pos();
     this._keyIdx = keyIdx; this._alias = alias; this._starSig = starSignature(this.store.stars);
     // The store resolves archive host ids (gdr3, hip, neahost, same_as) to the keys above and places their planets there.
     this.store.setHostResolver({ key: (id) => this._alias.get(id) || (this._keyIdx.has(id) ? id : null),
@@ -487,15 +505,53 @@ export class Scene3D {
       st.data = st.gal;
       if (this.cpu.stars && this.cpu.stars.data === st.gal) return;
     } else {
-      const d = new Float32Array(st.gal), h = this.cam.host.pc;
-      for (let i = 0; i < st.n; i++) {
-        d[7 * i] = (st.pos[3 * i] - h[0]) * AU_PER_PC; d[7 * i + 1] = (st.pos[3 * i + 1] - h[1]) * AU_PER_PC; d[7 * i + 2] = (st.pos[3 * i + 2] - h[2]) * AU_PER_PC;
-      }
-      st.data = d;
+      // AU from the host at the reference epoch, AU/yr relative to the host: pos + vel * dt is then the star seen from the host at any date
+      const hi = this.cam.host.idx, ok = hi >= 0 && hi < st.n;
+      const host = ok ? { pos: [st.pos0[3 * hi], st.pos0[3 * hi + 1], st.pos0[3 * hi + 2]], vel: [st.vel[3 * hi], st.vel[3 * hi + 1], st.vel[3 * hi + 2]] } : { pos: this.cam.host.pc, vel: [0, 0, 0] };
+      st.data = systemStarData(st.gal, st.pos0, st.vel, st.n, host, AU_PER_PC);
     }
     this._put('stars', st.data, st.n);
   }
-  _starPc(i) { const p = this.st.pos; return [p[3 * i], p[3 * i + 1], p[3 * i + 2]]; }
+  /**
+   * The stars' date: u_dtYears from the clock, the camera host's position at that date (a system frame sits on its host star), and the hosted records
+   * following a host that moved more than a sky-year since the last refresh.
+   */
+  _setStarDate() {
+    const dt = dtYearsOf(this.clock.jd);
+    if (dt === this._dtYears) return;
+    this._dtYears = dt; this._motionNo++; this._pickSig = ''; this._near = null;
+    if (this.cam && this.cam.frame === 'system' && this.st.n && this.cam.host.idx < this.st.n && this.st.meta[this.cam.host.idx] && this.st.meta[this.cam.host.idx].key === this.cam.host.key) {
+      this.cam.host = { ...this.cam.host, pc: this._starPc(this.cam.host.idx) };
+    }
+    this._refreshHosts(false);
+  }
+  /** Star i's position in pc at the clock's date (pos0 + vel * dt, in doubles). */
+  _starPc(i) { return starPosNow(this.st.pos0, this.st.vel, i, this._dtYears); }
+  /** The live position array (3 doubles a star) at the clock's date: recomputed on demand, only when the date moved since the last call. */
+  _pos() {
+    const st = this.st;
+    if (st.posDt !== this._dtYears || this._posStale) {
+      const t0 = performance.now();
+      livePositions(st.pos0, st.vel, st.n, this._dtYears, st.pos); st.posDt = this._dtYears; this._posStale = false;
+      this._spos[this._sposK] = performance.now() - t0; this._sposK = (this._sposK + 1) % MPERF_N; if (this._sposN < MPERF_N) this._sposN++;
+    }
+    return st.pos;
+  }
+  /**
+   * Hosted records (exoplanet systems, black-hole companions) follow their moving host: the store re-places them from the resolver's current positions
+   * when the clock has moved more than HOST_REFRESH_YEARS since the last refresh, and on settle (force). Returns true when it ran.
+   */
+  _refreshHosts(force = false) {
+    if (!this.st.n) return false;
+    const dt = this._dtYears;
+    if (!force && Math.abs(dt - this._hostDt) <= HOST_REFRESH_YEARS) return false;
+    this._hostDt = dt; this._pos();
+    if (this.cam.frame === 'system') { const i = this._starIdx(this.cam.host.key); if (i >= 0) this.cam.host = { ...this.cam.host, idx: i, pc: this._starPc(i) }; }
+    this.store.refreshHosts();
+    this._ver++; this._pickSig = ''; this._near = null;
+    this._refreshObjectBuffers();
+    return true;
+  }
   _starKey(i) { return this.st.meta[i].key; }
   /** Index of the star with this schema id ('ss:sun', 'gdr3:…', 'hip:…', or an archive host's id), or -1 when it is not loaded. */
   _starIdx(key) { const i = this._keyIdx.get(key); return i === undefined ? -1 : i; }
@@ -716,7 +772,7 @@ export class Scene3D {
    */
   _nearBody() {
     if (this._near && this._nearNo === this._frameNo) return this._near;
-    const cam = this.cam, st = this.st, sys = cam.frame === 'system', u = F.unitsPerPc(cam), p = st.pos, spheres = [];
+    const cam = this.cam, st = this.st, sys = cam.frame === 'system', u = F.unitsPerPc(cam), p = this._pos(), spheres = [];
     const w = F.worldPc(cam), host = sys ? cam.host.idx : -1, r2 = NEAR_PC * NEAR_PC, f = M.dirFromYawPitch(cam.yaw, cam.pitch);
     if (cam.disarm && (!this._disarmIdx || this._disarmIdx.key !== cam.disarm)) {
       this._disarmIdx = { key: cam.disarm, idx: this._starIdx(cam.disarm) };
@@ -1009,7 +1065,7 @@ export class Scene3D {
     const a = this._arrival, c = this.cam;
     if (!a || c.frame !== 'galaxy' || (this._intro && this._intro.playing)) return;
     const st = this.st, d = [], f0 = this._flatFov(a.long);
-    for (let i = 0; i < st.n; i++) if (st.meta[i].kind === 'gaia') d.push(Math.hypot(st.pos[3 * i], st.pos[3 * i + 1], st.pos[3 * i + 2]));
+    for (let i = 0; i < st.n; i++) if (st.meta[i].kind === 'gaia') d.push(Math.hypot(...this._starPc(i)));
     if (!d.length || f0 >= this.fovStars) { this._intro = null; this._arrival = null; return; }
     d.sort((x, y) => x - y);
     const zref = REVEAL_REF * d[d.length >> 1], end = zref * (1 - Math.tan(f0 * D2R / 2) / Math.tan(this.fovStars * D2R / 2));
@@ -1097,6 +1153,7 @@ export class Scene3D {
     this._vNow += this._vLast === null ? 0 : Math.min(t - this._vLast, MAX_TICK_MS);
     this._vLast = t;
     const r = this.clock.tick(this._vNow);
+    this._setStarDate();
     if (r.changed || this._timeDirty || this.store.mjd !== this.clock.mjd) this._applyTime(false);
   }
   /**
@@ -1105,6 +1162,7 @@ export class Scene3D {
    * force: evaluate even when the date is unchanged (a payload just ingested, or the camera entered another host's frame).
    */
   _applyTime(force) {
+    this._setStarDate();
     const t0 = performance.now(), mjd = this.clock.mjd, hs = this._hostSet;
     this._timeDirty = false;
     if (!force && this.store.mjd === mjd) return;
@@ -1128,9 +1186,13 @@ export class Scene3D {
   /** scene.perf: the cost of the motion path (setTime and the buffer refill) over the last MPERF_N moved frames, in ms (section 20.10 budget: 2 ms). */
   get perf() {
     const n = this._mperfN;
-    if (!n) return { motionMs: { mean: 0, p95: 0, max: 0, n: 0 } };
-    const a = Array.from(this._mperf.subarray(0, n)).sort((x, y) => x - y);
-    return { motionMs: { mean: a.reduce((x, y) => x + y, 0) / n, p95: a[Math.min(n - 1, Math.floor(0.95 * n))], max: a[n - 1], n } };
+    const stat = (buf, k) => {
+      if (!k) return { mean: 0, p95: 0, max: 0, n: 0 };
+      const a = Array.from(buf.subarray(0, k)).sort((x, y) => x - y);
+      return { mean: a.reduce((x, y) => x + y, 0) / k, p95: a[Math.min(k - 1, Math.floor(0.95 * k))], max: a[k - 1], n: k };
+    };
+    // motionMs: the store's setTime and buffer refill. starPosMs: the CPU star positions at a new date (picking, labels, near stars); the GPU side of star motion is one uniform.
+    return { motionMs: stat(this._mperf, n), starPosMs: stat(this._spos, this._sposN) };
   }
   /** The status line's "Moving: ..." text: what moves in the current view, and on what evidence (motionSummary), counting what is beyond its range. */
   motionText() { return motionSummary(this.store.motionItems(this._visAll)).text; }
@@ -1184,7 +1246,7 @@ export class Scene3D {
   _memberRings(marks) {
     const m = this._mem, cam = this.cam;
     if (!m.list || !m.list.length || !(F.isHosted(cam.frame) || this._gf > 1e-3)) return marks;
-    const o = this.store.get(m.id), c = o ? kindSpec(o.kind).color(o) : [1, 0.9, 0.7], host = cam.frame === 'system' ? cam.host.idx : -1, p = this.st.pos, gf = this._gf;
+    const o = this.store.get(m.id), c = o ? kindSpec(o.kind).color(o) : [1, 0.9, 0.7], host = cam.frame === 'system' ? cam.host.idx : -1, p = this._pos(), gf = this._gf;
     const out = new Float32Array(marks.length + 8 * m.list.length); out.set(marks);
     let k = marks.length;
     for (let j = 0; j < m.list.length; j++) {
@@ -1248,7 +1310,7 @@ export class Scene3D {
   }
   /** Stars within NEAR_PC of the camera: nearest first handled by stepFrame, all of them drawn exactly. */
   _scan() {
-    const st = this.st, w = F.worldPc(this.cam), out = [], r2 = NEAR_PC * NEAR_PC, p = st.pos;
+    const st = this.st, w = F.worldPc(this.cam), out = [], r2 = NEAR_PC * NEAR_PC, p = this._pos();
     if (this.cam.frame === 'cosmos') return out;                  // 60 kpc from the Sun: no star is near
     for (let i = 0; i < st.n; i++) {
       const dx = p[3 * i] - w[0], dy = p[3 * i + 1] - w[1], dz = p[3 * i + 2] - w[2], d2 = dx * dx + dy * dy + dz * dz;
@@ -1262,7 +1324,7 @@ export class Scene3D {
     let v = 0;
     const vOf = (i, distPc, rAu) => {
       if (distPc * AU_PER_PC < rAu * 1.05) return 0;              // inside the star: nothing to adapt to
-      return M.spriteV(M.apparentMag(st.gal[7 * i + 3], distPc), this.limit);
+      return M.spriteV(M.apparentMag(st.gal[SF * i + 3], distPc), this.limit);
     };
     if (cam.frame === 'system') {
       const i = cam.host.idx, d = Math.hypot(...cam.pos) || 1;
@@ -1278,7 +1340,7 @@ export class Scene3D {
     if (!(gf > 0)) return 0;
     for (const c of cands) v = Math.max(v, vOf(c.idx, c.distPc, this._modelFor(c.idx).radiusAu));
     if (this._frameNo % 3 === 0 || !this.vScan) {                 // the full scan is the costly part: every third frame
-      const dir = M.dirFromYawPitch(cam.yaw, cam.pitch), p = st.pos, g = st.gal;
+      const dir = M.dirFromYawPitch(cam.yaw, cam.pitch), p = this._pos(), g = st.gal;
       let best = 0;
       for (let i = 0; i < st.n; i++) {
         const dx = p[3 * i] - cam.pos[0], dy = p[3 * i + 1] - cam.pos[1], dz = p[3 * i + 2] - cam.pos[2];
@@ -1286,7 +1348,7 @@ export class Scene3D {
         if (d2 < 1e-10 || d2 < NEAR_PC * NEAR_PC) continue;       // the near ones are handled above
         const dd = Math.sqrt(d2);
         if ((dx * dir[0] + dy * dir[1] + dz * dir[2]) / dd < 0.35) continue;
-        const vv = M.spriteV(M.apparentMag(g[7 * i + 3], dd), this.limit);
+        const vv = M.spriteV(M.apparentMag(g[SF * i + 3], dd), this.limit);
         if (vv > best) best = vv;
       }
       this.vScan = Math.max(best, 1e-9);
@@ -1363,8 +1425,8 @@ export class Scene3D {
       const inside = distAu < rAu * 1.001;
       this.dyn.set(c.idx, angPx);
       const wPoint = inside ? 0 : 1 - s;
-      const col = this.st.gal.subarray(7 * c.idx + 4, 7 * c.idx + 7);
-      dynStars.push(rel[0], rel[1], rel[2], this.st.gal[7 * c.idx + 3], col[0] * wPoint, col[1] * wPoint, col[2] * wPoint);
+      const col = this.st.gal.subarray(SF * c.idx + 4, SF * c.idx + 7);
+      dynStars.push(rel[0], rel[1], rel[2], this.st.gal[SF * c.idx + 3], col[0] * wPoint, col[1] * wPoint, col[2] * wPoint, 0, 0, 0);   // exact position at the clock's date: no velocity
       if (s > 0 && !inside) bodies.push({ kind: 0, rel, dist: distAu, rAu, s, md, idx: c.idx, units: cam.frame === 'system' ? 1 : AU_PER_PC });
     });
     const lens = lensingItems(vis, cam, { evidence: this.evidence, pxPerRad: this.pxPerRad, project: this._pjAll, items: bb });   // black holes: the lensing look (never in the Evidence view; capped on a galaxy seen from outside, section 19.3.3)
@@ -1628,12 +1690,14 @@ export class Scene3D {
     gl.uniform1f(u.u_maxPt, this.maxPt);
     gl.uniform1f(u.u_sig, Math.max(CORE_SIGMA_PX * this.dpr, 0.5));
     gl.uniform1iv(u.u_skip, skip);
+    gl.uniform1f(u.u_dtYears, this._dtYears);                 // the stars' whole motion: one uniform a frame (section 21.6.2)
   }
   _starAttribs() {
     const gl = this.gl;
     gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, STRIDE.stars, 0);
     gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 1, gl.FLOAT, false, STRIDE.stars, 12);
     gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 3, gl.FLOAT, false, STRIDE.stars, 16);
+    gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 3, gl.FLOAT, false, STRIDE.stars, 28);   // velocity
   }
   _drawStars(key, skip) {
     const g = this.gpu[key]; if (!g || !g.n) return;
@@ -1642,6 +1706,7 @@ export class Scene3D {
     this._starAttribs();
     this._starUniforms(this.cam.pos, skip);
     gl.drawArrays(gl.POINTS, 0, g.n);
+    gl.disableVertexAttribArray(3);
   }
   _drawDynStars(data) {
     const gl = this.gl;
@@ -1649,7 +1714,8 @@ export class Scene3D {
     gl.bufferData(gl.ARRAY_BUFFER, data, gl.STREAM_DRAW);
     this._starAttribs();
     this._starUniforms([0, 0, 0], new Int32Array(16).fill(-1));
-    gl.drawArrays(gl.POINTS, 0, data.length / 7);
+    gl.drawArrays(gl.POINTS, 0, data.length / SF);
+    gl.disableVertexAttribArray(3);
   }
   _pointAttribs() {
     const gl = this.gl;
@@ -1694,7 +1760,7 @@ export class Scene3D {
     const R = this.R;
     gl.uniformMatrix3fv(u.u_v2w, false, M.viewToWorld3(R));
     if (b.kind === 0) {
-      const md = b.md, x = M.spriteV(M.apparentMag(this.st.gal[7 * b.idx + 3], b.dist / AU_PER_PC), this.limit) * this.expo;
+      const md = b.md, x = M.spriteV(M.apparentMag(this.st.gal[SF * b.idx + 3], b.dist / AU_PER_PC), this.limit) * this.expo;
       const surf = (0.3 + 0.25 * M.discRadiance(md.teff.v)) * clamp(x, 0.05, 1);    // well below white, so limb darkening and colour show
       const gr = granulation(md);
       gl.uniform1f(u.u_gran, gr.size); gl.uniform1f(u.u_gamp, gr.contrast); gl.uniform1f(u.u_spots, gr.spots ? 1 : 0);
@@ -1747,12 +1813,13 @@ export class Scene3D {
     const cam = this.cam, st = this.st;
     let bi = -1, bm = Infinity, bd = 0;
     const starsPick = cam.frame === 'system' || this._gf >= GALAXY_PICK_MIN;   // faded-out stars (and every star in the cosmos frame) are not picked
+    const sp = starsPick ? this._pos() : null;
     for (let i = 0; starsPick && i < st.n; i++) {
-      const rel = F.relFromCam(cam, [st.pos[3 * i], st.pos[3 * i + 1], st.pos[3 * i + 2]]);
+      const rel = F.relFromCam(cam, [sp[3 * i], sp[3 * i + 1], sp[3 * i + 2]]);
       const q = this._proj(rel); if (!q) continue;
       const reach = Math.max(maxPx, this.dyn.get(i) || 0), d = Math.hypot(q[0] - px, q[1] - py);
       if (d > reach) continue;
-      const distPc = Math.hypot(...rel) / F.unitsPerPc(cam), m = M.apparentMag(st.gal[7 * i + 3], distPc);
+      const distPc = Math.hypot(...rel) / F.unitsPerPc(cam), m = M.apparentMag(st.gal[SF * i + 3], distPc);
       if (m < bm) { bm = m; bi = i; bd = d; }
     }
     const cands = [];
@@ -1842,7 +1909,9 @@ export class Scene3D {
         // the Gaia credit row (section 18.12): every Gaia star, and the archive stars that carry Gaia DR3 ids (NEA hosts) or Gaia values (the bh-curated companions)
         dataRow: m.kind === 'gaia' || (m.kind === 'obj' && m.id.startsWith('gdr3:')) || (rec && rec.provenance && rec.provenance.dataset === 'bh-curated') ? gaiaDataRow() : null,
         children: this._childrenFor(m.key, pinned),
-        epochRow: m.kind === 'gaia' ? starEpochRow(this.gaiaEpoch, 'Gaia DR3') : null,   // the stars stay at their catalogue epoch whatever the clock says (section 20.17 item 1)
+        // the catalogue epoch of the position and what the clock's motion does to it (section 21.6.3); the Sun and archive hosts without pm have no motion row to show beyond 'not applied'
+        epochRow: m.kind === 'gaia' ? starEpochRow(this.gaiaEpoch, 'Gaia DR3') : m.kind === 'ctx' ? starEpochRow(Number.isFinite(m.epoch) ? m.epoch : 1991.25, 'Hipparcos, XHIP') : null,
+        motionRow: m.kind === 'sun' ? null : starMotionRow({ kind: m.pm && m.kind === 'obj' ? 'ctx' : m.kind, pm: m.pm }, { clockYear: julianYearOfJd(this.clock.jd), epoch: m.kind === 'ctx' ? (Number.isFinite(m.epoch) ? m.epoch : 1991.25) : this.gaiaEpoch }),
         loading: !!s && s.state === 'loading' && pinned, error: s && s.state === 'error' ? `Could not load system details: ${s.error}` : null });
       return;
     }
@@ -1909,7 +1978,7 @@ export class Scene3D {
         if (i === 0 && sunMarker) continue;
         const rel = F.relFromCam(cam, this._starPc(i)), p = this._proj(rel); if (!p) continue;
         if (hostP && Math.hypot(p[0] - hostP[0], p[1] - hostP[1]) < hostPx * 1.5) continue;
-        const mag = M.apparentMag(st.gal[7 * i + 3], Math.hypot(...rel) / F.unitsPerPc(cam));
+        const mag = M.apparentMag(st.gal[SF * i + 3], Math.hypot(...rel) / F.unitsPerPc(cam));
         if (mag > 6) continue;
         out.push({ x: p[0], y: p[1], key: mag, text: st.meta[i].name });
       }

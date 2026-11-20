@@ -368,6 +368,13 @@ export class ObjectStore {
       this._placeRecord(rec, this._earthAu);
     }
   }
+  /** Re-place every hosted record from the resolver's current host positions (the hosts moved: star motion, section 21.6.2). Same ids, same order; the index stays. */
+  refreshHosts() {
+    for (const rec of this.recs) {
+      if (!rec.rawHost || rec.rawHost === SUN) continue;
+      this._placeRecord(rec, this._earthAu);
+    }
+  }
   _index() {   // children by resolved parent and star records by resolved key, rebuilt after ingest and setHostResolver
     if (this._idx) return this._idx;
     const kids = new Map(), stars = new Map();
@@ -553,9 +560,8 @@ export function smbhVisible(entry, items, { selectedId = null, inCone, forward =
 /** visible.filter(smbhVisible) with the items built from the same list: the renderer's one-liner. */
 export const withSmbh = (visible, items, opts) => visible.filter((e) => smbhVisible(e, items, opts));
 
-/** The star-credit item for the credits line (section 18.12): null unless the star payload holds Gaia rows. */
-export const STAR_CREDIT_TEXT = `Stars: ${GAIA_CREDIT}`;
-export const starCreditItem = (hasGaia) => (hasGaia ? { dataset: 'gaia-dr3', text: STAR_CREDIT_TEXT, credit: 'Credit: ESA/Gaia/DPAC', licenceName: 'CC BY-NC 3.0 IGO', licence: 'https://creativecommons.org/licenses/by-nc/3.0/igo/' } : null);
+// The credit functions (starCreditItem, creditItems, creditsLine, STAR_CREDIT_TEXT) live in scene3d-registry.js since Phase 6 (section 21.18) and are re-exported here unchanged.
+export { STAR_CREDIT_TEXT, starCreditItem, creditItems, creditsLine } from './scene3d-registry.js';
 
 export function framePos(entry, cam) {
   if (entry.atInfinity) return relOfEntry(entry, cam);
@@ -1032,31 +1038,7 @@ export function homeMarkers(cam, { project = null, galaxyFade: gf = 0, store = n
   return [sun, mw].filter(Boolean);
 }
 
-// ------------------------------------------------------------------ credits line (section 17.2)
-/**
- * The datasets that returned records in the cone and carry a `credit`: [{ dataset, text: 'credit · licence_name', credit, licenceName, licence }].
- * sources: the /api/objects `sources` rows ({ id, status, count, provenance: { dataset, credit, licence_name, licence } }); counts: { dataset: n } of
- * the records that fell in the cone (datasetCounts), or omitted to use each row's own `count`. A row without a credit, with an error, or with no
- * records adds nothing. Equal credit lines are listed once.
- */
-export function creditItems(sources, counts = null, extra = []) {
-  const out = [], seen = new Set();
-  for (const row of Array.isArray(sources) ? sources : []) {
-    const pv = row && row.provenance;
-    if (!pv || typeof pv.credit !== 'string' || !pv.credit.trim() || (row.status && row.status !== 'ok')) continue;
-    const ds = pv.dataset || String(row.id || '').replace(/^static:/, ''), n = counts ? counts[ds] : row.count;
-    if (!(n > 0)) continue;
-    const credit = pv.credit.trim(), name = typeof pv.licence_name === 'string' ? pv.licence_name.trim() : '';
-    const text = name ? `${credit} · ${name}` : credit;
-    if (seen.has(text)) continue;
-    seen.add(text); out.push({ dataset: ds, text, credit, licenceName: name || null, licence: pv.licence || null });
-  }
-  // client-side items (the Gaia star layer, starCreditItem): appended after the datasets, null ones dropped, equal text once
-  for (const it of Array.isArray(extra) ? extra : [extra]) if (it && it.text && !seen.has(it.text)) { seen.add(it.text); out.push(it); }
-  return out;
-}
-/** The credits line of the 3D view: the items of creditItems joined with ' | ', '' when there are none. extra: client-side items, e.g. [starCreditItem(hasGaia)]. */
-export const creditsLine = (sources, counts = null, extra = []) => creditItems(sources, counts, extra).map((i) => i.text).join(' | ');
+// ------------------------------------------------------------------ credits line (section 17.2; the functions moved to the registry)
 /**
  * { dataset: n } of the store's records that are in the cone, by record provenance.dataset (the counts creditsLine wants). skyScope: true also counts the
  * records of a sky-scope kind (galaxies) and the supermassive black holes that came in a sky tile without being in the cone (the context set, section 18.11),

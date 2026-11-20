@@ -244,7 +244,7 @@ if (scene) {
   setInterval(() => {
     requerier.tick();
     const c = scene.clock;
-    timeBar.setStatus(statusSegments({ summary: scene.motionText(), clock: c, epoch: scene.gaiaEpoch,
+    timeBar.setStatus(statusSegments({ summary: scene.motionText(), clock: c, epoch: scene.gaiaEpoch, motion: scene.starMotion,
       requery: requeryStatus({ state: requerier.state, mjd: c.mjd, playing: c.playing, rate: c.rate, now: performance.now() }) }));
   }, 250);
 }

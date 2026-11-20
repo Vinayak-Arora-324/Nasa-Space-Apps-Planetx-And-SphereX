@@ -31,16 +31,18 @@ float starY(float x){
 // empty corners of a glow's quad get none and its edge does not show (section 19.3.5)
 const DITHER_GLSL = `vec3 dither(vec2 p, vec3 c){ float d = (fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))) - 0.5) / 255.0; return c + d * clamp(max(c.r, max(c.g, c.b)) * 255.0, 0.0, 1.0); }`;
 
-// Stars: 7 floats per vertex (x y z abs r g b). The shader subtracts the eye in the current frame's units and gets the
+// Stars: 10 floats per vertex (x y z abs r g b vx vy vz): the position at 2016.0 and the velocity (pc/yr in the galaxy buffer, AU/yr relative to the host in a system
+// frame's buffer), drawn at pos + vel * u_dtYears (section 21.6.2). The shader subtracts the eye in the current frame's units and gets the
 // distance in pc from u_toPc. u_skip lists star indices drawn elsewhere (the near-camera stars, drawn from exact doubles).
 export const STAR_VS = `#version 300 es
 precision highp float;
 layout(location=0) in vec3 a_pos;
 layout(location=1) in float a_abs;
 layout(location=2) in vec3 a_col;
+layout(location=3) in vec3 a_vel;
 uniform mat4 u_vp;
 uniform vec3 u_eye;
-uniform float u_toPc, u_expo, u_limit, u_dpr, u_maxPt, u_sig;
+uniform float u_toPc, u_expo, u_limit, u_dpr, u_maxPt, u_sig, u_dtYears;
 uniform int u_skip[16];
 out vec3 v_col;
 out float v_amp;
@@ -51,7 +53,7 @@ out vec4 v_psf;                                              // core sigma, wing
 const float WING = 0.05, WING_R = 2.0, VISIBLE = 0.01;      // wing peak (of the core's), wing scale (CSS px), cut-off
 void main(){
   for (int i = 0; i < 16; i++) if (gl_VertexID == u_skip[i]) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 0.0; v_col = vec3(0.0); v_amp = 0.0; v_psf = vec4(1.0); return; }
-  vec3 rel = a_pos - u_eye;
+  vec3 rel = a_pos + a_vel*u_dtYears - u_eye;
   float dist = max(length(rel)*u_toPc, 1e-9);
   float m = a_abs + 2.1714724*log(dist) - 5.0;               // apparent magnitude: 5 log10(d) - 5 + M
   float flux = exp(-0.9210340*(m - u_limit));                // 10^(-0.4 (m - limit)): 1 at the limit
@@ -638,6 +640,6 @@ void main(){
   o = vec4(c, 1.0);
 }`;
 
-export const SPRITE_UNIFORMS_STAR =['u_vp', 'u_eye', 'u_toPc', 'u_expo', 'u_limit', 'u_dpr', 'u_maxPt', 'u_sig', 'u_skip'];
+export const SPRITE_UNIFORMS_STAR =['u_vp', 'u_eye', 'u_toPc', 'u_expo', 'u_limit', 'u_dpr', 'u_maxPt', 'u_sig', 'u_skip', 'u_dtYears'];
 export const BODY_UNIFORMS = ['u_rect', 'u_tan', 'u_c', 'u_col', 'u_light', 'u_pole', 'u_v2w', 'u_kind', 'u_u', 'u_surf', 'u_glow', 'u_time',
   'u_evid', 'u_w', 'u_ext', 'u_pix', 'u_ring', 'u_band', 'u_atm', 'u_gran', 'u_gamp', 'u_spots', 'u_seed'];

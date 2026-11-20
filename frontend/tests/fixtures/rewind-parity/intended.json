@@ -1,1 +1,173 @@
-[]
+[
+ {
+  "item": "bodies",
+  "key": "\\|sun\\.v$",
+  "max": 0.00003394,
+  "unit": "rad",
+  "reason": "one Earth (§21.7.2): the Sun and planets seen from Earth, not the Earth–Moon barycentre"
+ },
+ {
+  "item": "bodies",
+  "key": "\\|sun\\.lon$",
+  "max": 0.002,
+  "unit": "deg",
+  "reason": "one Earth (§21.7.2): the Sun and planets seen from Earth, not the Earth–Moon barycentre"
+ },
+ {
+  "item": "bodies",
+  "key": "\\|sun\\.radius$",
+  "max": 0.00002,
+  "unit": "deg",
+  "reason": "one Earth (§21.7.2): the Sun and planets seen from Earth, not the Earth–Moon barycentre"
+ },
+ {
+  "item": "bodies",
+  "key": "\\|moon\\.k$",
+  "max": 0.0001,
+  "unit": "frac",
+  "reason": "one Earth (§21.7.2): the Sun and planets seen from Earth, not the Earth–Moon barycentre"
+ },
+ {
+  "item": "bodies",
+  "key": "\\|planet\\.Mercury\\.v$",
+  "max": 0.00006303,
+  "unit": "rad",
+  "reason": "one Earth (§21.7.2): the Sun and planets seen from Earth, not the Earth–Moon barycentre"
+ },
+ {
+  "item": "bodies",
+  "key": "\\|planet\\.Mercury\\.mag$",
+  "max": 0.0003,
+  "unit": "mag",
+  "reason": "one Earth (§21.7.2): the Sun and planets seen from Earth, not the Earth–Moon barycentre"
+ },
+ {
+  "item": "bodies",
+  "key": "\\|planet\\.Venus\\.v$",
+  "max": 0.0001212,
+  "unit": "rad",
+  "reason": "one Earth (§21.7.2): the Sun and planets seen from Earth, not the Earth–Moon barycentre"
+ },
+ {
+  "item": "bodies",
+  "key": "\\|planet\\.Venus\\.mag$",
+  "max": 0.0002,
+  "unit": "mag",
+  "reason": "one Earth (§21.7.2): the Sun and planets seen from Earth, not the Earth–Moon barycentre"
+ },
+ {
+  "item": "bodies",
+  "key": "\\|planet\\.Mars\\.v$",
+  "max": 0.00008727,
+  "unit": "rad",
+  "reason": "one Earth (§21.7.2): the Sun and planets seen from Earth, not the Earth–Moon barycentre"
+ },
+ {
+  "item": "bodies",
+  "key": "\\|planet\\.Mars\\.mag$",
+  "max": 0.0001,
+  "unit": "mag",
+  "reason": "one Earth (§21.7.2): the Sun and planets seen from Earth, not the Earth–Moon barycentre"
+ },
+ {
+  "item": "bodies",
+  "key": "\\|planet\\.Jupiter\\.v$",
+  "max": 0.000009696,
+  "unit": "rad",
+  "reason": "one Earth (§21.7.2): the Sun and planets seen from Earth, not the Earth–Moon barycentre"
+ },
+ {
+  "item": "bodies",
+  "key": "\\|planet\\.Jupiter\\.mag$",
+  "max": 0.00002,
+  "unit": "mag",
+  "reason": "one Earth (§21.7.2): the Sun and planets seen from Earth, not the Earth–Moon barycentre"
+ },
+ {
+  "item": "bodies",
+  "key": "\\|planet\\.Saturn\\.v$",
+  "max": 0.000004848,
+  "unit": "rad",
+  "reason": "one Earth (§21.7.2): the Sun and planets seen from Earth, not the Earth–Moon barycentre"
+ },
+ {
+  "item": "bodies",
+  "key": "\\|planet\\.Saturn\\.mag$",
+  "max": 0.00001,
+  "unit": "mag",
+  "reason": "one Earth (§21.7.2): the Sun and planets seen from Earth, not the Earth–Moon barycentre"
+ },
+ {
+  "item": "bodies",
+  "key": "\\|planet\\.Uranus\\.v$",
+  "max": 0.000002424,
+  "unit": "rad",
+  "reason": "one Earth (§21.7.2): the Sun and planets seen from Earth, not the Earth–Moon barycentre"
+ },
+ {
+  "item": "bodies",
+  "key": "\\|planet\\.Uranus\\.mag$",
+  "max": 0.000005,
+  "unit": "mag",
+  "reason": "one Earth (§21.7.2): the Sun and planets seen from Earth, not the Earth–Moon barycentre"
+ },
+ {
+  "item": "altaz",
+  "key": "\\|sun\\.(alt|az)$",
+  "max": 0.01,
+  "unit": "deg",
+  "reason": "one Earth (§21.7.2): the Sun and planets seen from Earth, not the Earth–Moon barycentre"
+ },
+ {
+  "item": "altaz",
+  "key": "\\|planet\\.(Mercury|Venus|Mars|Jupiter|Saturn|Uranus)\\.alt$",
+  "max": 0.01,
+  "unit": "deg",
+  "reason": "one Earth (§21.7.2): the Sun and planets seen from Earth, not the Earth–Moon barycentre"
+ },
+ {
+  "item": "skycolour",
+  "key": "\\|h$",
+  "max": 0.01,
+  "unit": "val",
+  "reason": "one Earth (§21.7.2): the Sun and planets seen from Earth, not the Earth–Moon barycentre"
+ },
+ {
+  "item": "skycolour",
+  "key": "\\|(wash|lineA|glow|dsoA|washA)$",
+  "max": 0.0039,
+  "unit": "val",
+  "reason": "one Earth (§21.7.2): the Sun and planets seen from Earth, not the Earth–Moon barycentre"
+ },
+ {
+  "item": "skycolour",
+  "key": "\\|mlim$",
+  "max": 0.002,
+  "unit": "val",
+  "reason": "one Earth (§21.7.2): the Sun and planets seen from Earth, not the Earth–Moon barycentre"
+ },
+ {
+  "item": "skycolour",
+  "key": "\\|(zen|hor)\\[[012]\\]$",
+  "max": 0.02,
+  "unit": "val",
+  "reason": "one Earth (§21.7.2): the Sun and planets seen from Earth, not the Earth–Moon barycentre"
+ },
+ {
+  "item": "skycolour",
+  "key": "^(ce15000\\|giza\\|22:00|ce15000\\|mcmurdo\\|22:00|ce1\\|mcmurdo\\|22:00|ce2100\\|mcmurdo\\|22:00|now2026\\|giza\\|22:00)\\|gradient#\\d+$",
+  "unit": "colour",
+  "reason": "one Earth (§21.7.2): the Sun and planets seen from Earth, not the Earth–Moon barycentre"
+ },
+ {
+  "item": "draw",
+  "key": "^(b10000\\|giza\\|05:30|b10000\\|giza\\|17:30|b10000\\|giza\\|22:00|b10000\\|mcmurdo\\|22:00|b10000\\|sydney\\|22:00|b15000\\|alaska\\|22:00|b15000\\|giza\\|05:30|b3000\\|giza\\|05:30|b3000\\|mcmurdo\\|22:00|ce15000\\|alaska\\|22:00|ce15000\\|giza\\|05:30|ce15000\\|giza\\|17:30|ce15000\\|giza\\|22:00|ce15000\\|mcmurdo\\|22:00|ce15000\\|sydney\\|22:00|ce1900\\|giza\\|05:30|ce1900\\|giza\\|17:30|ce1900\\|mcmurdo\\|22:00|ce1\\|alaska\\|22:00|ce1\\|giza\\|05:30|ce1\\|giza\\|17:30|ce1\\|giza\\|22:00|ce1\\|mcmurdo\\|22:00|ce1\\|sydney\\|22:00|ce2100\\|alaska\\|22:00|ce2100\\|giza\\|05:30|ce2100\\|giza\\|17:30|ce2100\\|giza\\|22:00|ce2100\\|mcmurdo\\|22:00|now2026\\|alaska\\|22:00|now2026\\|giza\\|05:30|now2026\\|giza\\|17:30|now2026\\|giza\\|22:00|now2026\\|mcmurdo\\|22:00|now2026\\|sydney\\|22:00)\\|(stroke|fill)#\\d+$",
+  "reason": "one Earth (§21.7.2): the Sun and planets seen from Earth, not the Earth–Moon barycentre"
+ },
+ {
+  "item": "labels",
+  "key": "^(b10000\\|giza\\|05:30|b10000\\|mcmurdo\\|22:00|ce1\\|mcmurdo\\|22:00|ce2100\\|mcmurdo\\|22:00|now2026\\|giza\\|17:30)$",
+  "change": "style",
+  "reason": "one Earth (§21.7.2): the Sun and planets seen from Earth, not the Earth–Moon barycentre"
+ }
+]

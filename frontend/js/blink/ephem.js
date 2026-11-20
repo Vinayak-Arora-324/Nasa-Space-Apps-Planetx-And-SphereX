@@ -378,15 +378,18 @@ const angle = (a, b) => Math.atan2(norm(cross(a, b)), dot(a, b)) / D2R;
 
 /**
  * Geocentric Sun, Moon and planets at TT Julian Day jd, as ICRS vectors in au (light-time corrected planets).
+ * The observer is Earth itself, bodyHeliocentric(jd, 'earth') = plan94(Earth-Moon barycentre) - Moon / (1 + EMRAT), the
+ * same point the 3D view uses (one Earth, section 21.7.2); the Sun is the negated Earth, the planets are
+ * plan94(jd - light time) - Earth with one light-time iteration (astrometric).
  * Returns { epj, sun: { p, v, lon (ecliptic of date, deg) }, moon: { p }, planets: [{ ...PLANETS[i], p, v, mag }] }.
  * The Moon is geocentric here; use moonTopocentric() for a place on the Earth.
  */
 export function solarSystem(jd) {
-  const epj = jyear(jd), emb = plan94(jd, 3), sunP = [-emb[0], -emb[1], -emb[2]];
+  const epj = jyear(jd), earth = bodyHeliocentric(jd, 'earth', [0, 0, 0]), sunP = [-earth[0], -earth[1], -earth[2]];
   const basis = eclipticBasis(epj);
   const planets = PLANETS.map((pl) => {
-    let h = plan94(jd, pl.np), g = sub(h, emb);
-    h = plan94(jd - norm(g) * LIGHT_DAY_PER_AU, pl.np); g = sub(h, emb);
+    let h = plan94(jd, pl.np), g = sub(h, earth);
+    h = plan94(jd - norm(g) * LIGHT_DAY_PER_AU, pl.np); g = sub(h, earth);
     const i = angle([-h[0], -h[1], -h[2]], [-g[0], -g[1], -g[2]]);
     return { ...pl, p: g, v: unit(g), mag: planetMag(pl.np, norm(h), norm(g), i) };
   });

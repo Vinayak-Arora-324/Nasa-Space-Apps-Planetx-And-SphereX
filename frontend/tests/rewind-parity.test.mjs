@@ -28,12 +28,12 @@ test('the baseline has the 8 dates x (4 places + 2 Giza times) and 3 whirls', ()
 test('self-test: a star moved 1e-9 rad is detected, and an intended entry cannot hide a larger one', () => {
   const p = clone(cur), s = p.stars.ce1900;
   s.v[10][0] += 1e4;   // 1e4 x 1e-13 = 1e-9
-  const res = compare(base, p, []);
+  const res = compare(base, p, intended);   // the intended differences (one Earth, ...) are present in every run
   const d = res.uncovered.filter((x) => x.item === 'stars');
   assert.equal(d.length, 1); assert.ok(d[0].size > 0.9e-9 && d[0].size < 1.1e-9);
-  const ok = compare(base, p, [{ item: 'stars', key: 'ce1900', max: 2e-9, unit: 'rad', reason: 'test' }]);
-  assert.equal(ok.uncovered.length, 0); assert.equal([...ok.used.values()][0], 1);
-  const small = compare(base, p, [{ item: 'stars', key: 'ce1900', max: 5e-10, unit: 'rad', reason: 'test' }]);
+  const ok = compare(base, p, [...intended, { item: 'stars', key: 'ce1900', max: 2e-9, unit: 'rad', reason: 'test' }]);
+  assert.equal(ok.uncovered.length, 0); assert.equal([...ok.used.values()].at(-1), 1);
+  const small = compare(base, p, [...intended, { item: 'stars', key: 'ce1900', max: 5e-10, unit: 'rad', reason: 'test' }]);
   assert.equal(small.uncovered.length, 1);
 });
 
@@ -41,7 +41,7 @@ test('self-test: a removed, moved or recoloured label is detected; intended entr
   const key = 'ce1900|giza|22:00', p = clone(cur), L = p.cases[key].labels;
   const gone = L.shift(), mv = L[0], col = L[1];
   mv.x += 2; col.color = 'rgba(1,2,3,0.5)';
-  const res = compare(base, p, []);
+  const res = compare(base, p, intended);
   const lab = res.uncovered.filter((d) => d.item === 'labels');
   assert.deepEqual(lab.map((d) => d.change).sort(), ['moved', 'removed', 'style']);
   assert.ok(lab.some((d) => d.change === 'removed' && d.text === gone.text));
@@ -50,9 +50,9 @@ test('self-test: a removed, moved or recoloured label is detected; intended entr
     { item: 'labels', key, text: `^${mv.text}$`, change: 'moved', max: 2.5, reason: 't' },
     { item: 'labels', key, text: `^${col.text}$`, change: 'style', reason: 't' },
   ];
-  assert.equal(compare(base, p, cover).uncovered.filter((d) => d.item === 'labels').length, 0);
+  assert.equal(compare(base, p, [...intended, ...cover]).uncovered.filter((d) => d.item === 'labels').length, 0);
   cover[1].max = 1.5;
-  assert.equal(compare(base, p, cover).uncovered.filter((d) => d.item === 'labels').length, 1);
+  assert.equal(compare(base, p, [...intended, ...cover]).uncovered.filter((d) => d.item === 'labels').length, 1);
 });
 
 test('self-test: body, sky colour, HUD and whirl changes are detected', () => {

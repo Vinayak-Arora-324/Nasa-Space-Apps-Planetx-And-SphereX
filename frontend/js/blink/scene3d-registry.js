@@ -134,6 +134,32 @@
 //   A planet or the Moon drawn off its payload epoch (position.mjd) says its position is 'ERFA plan94/moon98 in the browser (ephem.js), anchored to the server ephemeris at <payload date>';
 //   'Distance from Sun' follows the drawn position (place.sysAu) then. Small-body distances too (catalogue within the valid range, illustrative beyond).
 //   starEpochRow(epoch = 2016, catalogue = 'Gaia DR3') -> ['Position epoch', '2016.0 (Gaia DR3)', 'catalogue', url]   the star card's epoch row (section 20.17 item 1): the stars stay at their catalogue epoch
+//
+// PHASE 6 (docs/object-framework.md section 21): pure card rows and credits that the 3D view and the rewind (rewind.js, rewind-card.js) both use
+//   starEpochRow(epoch, catalogue)   also serves context stars: starEpochRow(1991.25, 'Hipparcos, XHIP') -> '1991.25 (Hipparcos, XHIP)'; one decimal when the epoch has one ('2016.0'), two otherwise
+//   starMotionRow(meta, { clockYear, epoch }) -> ['Motion', text, tier, src] | null   section 21.6.3. meta (the renderer builds it from the star's row):
+//                      { kind: 'gaia' | 'ctx' | 'obj', pm: { pmra, pmdec, rv } | null | undefined }   pmra/pmdec mas/yr, rv km/s or null (not measured)
+//                    gaia/ctx with pm and rv          'proper motion and radial velocity applied (drawn at 20 Nov 2100)'            tier catalogue
+//                    gaia/ctx with pm, rv null        'proper motion applied; no radial velocity measured (taken as 0) (drawn at ...)'   tier inferred (section 21.13)
+//                    obj (a star record, no pm)       'not applied: the record has no proper motion'                                  tier catalogue
+//                    gaia/ctx without usable pm       'motion not available' (the payload lacked the motion columns)                  tier catalogue
+//                    clockYear: the drawn date as a decimal year (no date in the text when not finite); epoch: the catalogue epoch, named in the src
+//   ephemerisRows({ body, jd, validity, convention, moonDiameterDeg }) -> { rows, notes }   section 21.7.4. body: 'Sun' | 'Moon' | 'Earth' | 'Mercury' ...; convention: 'apparent' (rewind, light
+//                    time) | 'geometric' (3D); validity: ephem.js ephemValidity(jd, body) = { ok, lo, hi, bin: [y0, y1] | null, errDeg, errKm, checked, source }; moonDiameterDeg: ephem.js's
+//                    MOON_MEAN_DIAMETER_DEG, passed BY THE CALLER (the registry does not import ephem.js; null leaves out the Moon widths). Rows in order:
+//                      'Position'   only when !ok: 'extrapolated beyond its valid range (no comparison with JPL DE441 before 13,201 BCE), illustrative' (illustrative; 'after 15,000 CE' above hi)
+//                      'Ephemeris'  'ERFA plan94 in the browser (ephem.js)' | moon98 for the Moon | 'plan94 (Earth-Moon barycentre) and moon98' for Earth, and for the Sun when 'apparent' (catalogue)
+//                      'Accuracy'   only when ok (measured): 'Within 0.91° of JPL DE441 for dates in 10,000–9,500 BCE (measured 2026-11-20)' ('apparent': errDeg); 'geometric': 'Within 241,000 km ...'.
+//                                   The Moon at errDeg > 0.5 ('apparent'): 'Within 1.95° (about 3.8 Moon widths) of ...' (one decimal below 5 widths, whole numbers from 5)
+//                      'Convention' 'Seen with light time (where it appears)' | 'Geometric position (where it is)' (catalogue)
+//                    notes: one sentence saying the figure is the largest found in its span. Years: bin values are astronomical years (-9999.x is 10,000 BCE) truncated toward zero; lo/hi
+//                    are a JD (|v| >= 1e5) or such a year.
+//   REWIND_DROP_ROWS = ['From you', 'Look'];  rewindCardRows(card) -> the card without those rows ('Go there' is a button of scene3d-card.js, not a row)
+//   XHIP_CREDIT = 'Stars: XHIP (Anderson & Francis 2012), VizieR V/137D';  XHIP_RECORD = { provenance: { dataset: 'xhip' } }  the pseudo-record the rewind adds while it draws XHIP stars
+//   STAR_CREDIT_TEXT, starCreditItem(hasGaia), creditItems(sources, counts, extra), creditsLine(sources, counts, extra)   MOVED here from scene3d-objects.js with unchanged bodies (it re-exports them)
+//   creditsFor(records, { manifests, counts, extra, gaiaFromData }) -> item[]   the credit items of the drawn records (creditsText(items) joins with ' | '): counts = { provenance.dataset: n } of
+//                    `records` unless `counts` is given; manifests = the /api/objects `sources` rows OR { dataset: { credit, licence_name, licence? } } (rewind-dso.json's `credit`); XHIP is built
+//                    in; gaiaFromData: true adds GAIA_CREDIT (no 'Stars: ') when any record's dataRow carries the Gaia credit (the rewind's rule, section 21.5.5); extra: client-side items
 import { KM_PER_AU } from './scene3d-math.js';
 import { AU_PER_PC } from './scene3d-frames.js';
 import { fmtNum, fmtQuantity, fmtDrawnDate, fmtSpan } from './scene3d-format.js';
@@ -625,7 +651,100 @@ const GAIA_URL = 'https://www.cosmos.esa.int/web/gaia/dr3';
 /** The Data row of a Gaia star card (section 18.12): never dropped in the Evidence view. */
 export const gaiaDataRow = () => ['Data', GAIA_CREDIT, 'catalogue', GAIA_URL];
 /** The star card's epoch row (section 20.17 item 1): the stars are drawn at their catalogue epoch, 2016.0 for Gaia DR3 (the payload's stars.epoch), whatever the clock says. */
-export const starEpochRow = (epoch = 2016, catalogue = 'Gaia DR3') => ['Position epoch', `${Number(epoch).toFixed(1)} (${catalogue})`, 'catalogue', GAIA_URL];
+export const starEpochRow = (epoch = 2016, catalogue = 'Gaia DR3') => ['Position epoch', `${Number.isInteger(Math.round(epoch * 1e6) / 1e5) ? Number(epoch).toFixed(1) : Number(epoch).toFixed(2)} (${catalogue})`, 'catalogue', /Hipparcos|XHIP/.test(catalogue) ? 'https://cdsarc.cds.unistra.fr/viz-bin/cat/V/137D' : GAIA_URL];
+
+// ------------------------------------------------------------------ Phase 6: shared card rows and credits (section 21)
+const dateOnly = (year) => {   // '20 Nov 2100' from a decimal year (the clock's own text, without the time)
+  if (!Number.isFinite(year)) return null;
+  return fmtDrawnDate(2451545 + (year - 2000) * 365.25 - 2400000.5).split(' ').slice(0, 3).join(' ');
+};
+/** The star card's 'Motion' row (section 21.6.3). meta = { kind: 'gaia' | 'ctx' | 'obj', pm: { pmra, pmdec, rv } | null }. */
+export function starMotionRow(meta, { clockYear = null, epoch = null } = {}) {
+  if (!meta) return null;
+  const pm = meta.pm, src = (e) => `catalogue proper motion${e == null ? '' : ` propagated in a straight line from epoch ${Number(e).toFixed(Number.isInteger(e * 10) ? 1 : 2)}`}`;
+  if (meta.kind === 'obj') return ['Motion', 'not applied: the record has no proper motion', 'catalogue', 'the object record carries no pmra/pmdec'];
+  if (!pm || !Number.isFinite(pm.pmra) || !Number.isFinite(pm.pmdec)) return ['Motion', 'motion not available', 'catalogue', 'the star payload has no motion columns'];
+  const d = dateOnly(clockYear), at = d ? ` (drawn at ${d})` : '';
+  if (Number.isFinite(pm.rv)) return ['Motion', `proper motion and radial velocity applied${at}`, 'catalogue', src(epoch)];
+  return ['Motion', `proper motion applied; no radial velocity measured (taken as 0)${at}`, 'inferred', `${src(epoch)}; radial velocity taken as 0 where none is measured`];
+}
+
+const yearOf = (v) => (Math.abs(v) >= 1e5 ? 2000 + (v - 2451545) / 365.25 : v);
+/** A calendar year (astronomical numbering, truncated toward zero) as '10,000 BCE' / '2,100 CE' with thousands separators. */
+const fmtYearBce = (v) => { const y = Math.trunc(yearOf(v)); return y <= 0 ? `${(1 - y).toLocaleString('en-US')} BCE` : `${y.toLocaleString('en-US')} CE`; };
+/** '10,000–9,500 BCE' (one era word when both ends share it), else '1,000 BCE–1,000 CE'. */
+const fmtYearSpan = (a, b) => { const x = fmtYearBce(a), y = fmtYearBce(b), ex = x.split(' ').pop(); return ex === y.split(' ').pop() ? `${x.slice(0, -ex.length - 1)}–${y}` : `${x}–${y}`; };
+const degText = (v) => (v >= 0.1 ? String(Number(v.toFixed(2))) : fmtNum(v, 2));
+const widthsText = (n) => { const t = n < 5 ? String(Number(n.toFixed(1))) : String(Math.round(n)); return `${t} Moon ${t === '1' ? 'width' : 'widths'}`; };
+const EPHEM_NAME = (body, convention) => {
+  if (body === 'Moon') return 'ERFA moon98 in the browser (ephem.js)';
+  if (body === 'Earth' || (body === 'Sun' && convention === 'apparent')) return 'ERFA plan94 (Earth–Moon barycentre) and moon98 in the browser (ephem.js)';
+  return 'ERFA plan94 in the browser (ephem.js)';
+};
+/** The shared ephemeris rows of the Sun, Moon and planets (section 21.7.4): { rows, notes }. See the header for the shapes. */
+export function ephemerisRows({ body, jd, validity, convention = 'geometric', moonDiameterDeg = null } = {}) {
+  const v = validity || {}, rows = [], notes = [], apparent = convention === 'apparent';
+  const compared = v.source || 'JPL DE441';
+  if (validity && !v.ok) {
+    const side = Number.isFinite(jd) && Number.isFinite(v.hi) && jd > v.hi ? `after ${fmtYearBce(v.hi)}` : Number.isFinite(v.lo) ? `before ${fmtYearBce(v.lo)}` : null;
+    rows.push(rangeRow(side ? `no comparison with JPL DE441 ${side}` : 'no comparison with JPL DE441', compared));
+  }
+  rows.push(['Ephemeris', EPHEM_NAME(body, convention), 'catalogue', 'ephem.js (ERFA plan94 and moon98)']);
+  if (validity && v.ok) {
+    const useDeg = apparent ? Number.isFinite(v.errDeg) : !Number.isFinite(v.errKm), err = useDeg ? v.errDeg : v.errKm;
+    if (Number.isFinite(err)) {
+      let amount = useDeg ? `${degText(err)}°` : `${fmtNum(err, 3)} km`;
+      if (useDeg && body === 'Moon' && err > 0.5 && Number.isFinite(moonDiameterDeg) && moonDiameterDeg > 0) amount += ` (about ${widthsText(err / moonDiameterDeg)})`;
+      const span = Array.isArray(v.bin) && v.bin.every(Number.isFinite) ? ` for dates in ${fmtYearSpan(v.bin[0], v.bin[1])}` : '';
+      rows.push(['Accuracy', `Within ${amount} of JPL DE441${span}${v.checked ? ` (measured ${v.checked})` : ''}`, 'measured', compared]);
+      if (span) notes.push('The figure is the largest difference found at any date measured in that span; most dates are closer.');
+    }
+  }
+  rows.push(['Convention', apparent ? 'Seen with light time (where it appears)' : 'Geometric position (where it is)', 'catalogue', apparent ? 'ephem.js: the light-time delay is applied' : 'ephem.js: the position at the drawn instant']);
+  return { rows, notes };
+}
+
+/** Rows only the 3D view needs: the camera's distance and the generated look. */
+export const REWIND_DROP_ROWS = ['From you', 'Look'];
+export const rewindCardRows = (card) => (card ? { ...card, rows: (card.rows || []).filter((r) => !REWIND_DROP_ROWS.includes(r[0])) } : card);
+
+// ---- credits (section 17.2, 18.12, 21.5.5, 21.18 item 4): one function for both views
+export const STAR_CREDIT_TEXT = `Stars: ${GAIA_CREDIT}`;
+export const starCreditItem = (hasGaia) => (hasGaia ? { dataset: 'gaia-dr3', text: STAR_CREDIT_TEXT, credit: 'Credit: ESA/Gaia/DPAC', licenceName: 'CC BY-NC 3.0 IGO', licence: 'https://creativecommons.org/licenses/by-nc/3.0/igo/' } : null);
+export const XHIP_CREDIT = 'Stars: XHIP (Anderson & Francis 2012), VizieR V/137D';
+export const XHIP_RECORD = { provenance: { dataset: 'xhip' } };
+const XHIP_MANIFEST = { xhip: { credit: XHIP_CREDIT, licence_name: null } };
+/** The datasets that returned records in the cone and carry a `credit`: [{ dataset, text: 'credit · licence_name', credit, licenceName, licence }] (moved from scene3d-objects.js unchanged). */
+export function creditItems(sources, counts = null, extra = []) {
+  const out = [], seen = new Set();
+  for (const row of Array.isArray(sources) ? sources : []) {
+    const pv = row && row.provenance;
+    if (!pv || typeof pv.credit !== 'string' || !pv.credit.trim() || (row.status && row.status !== 'ok')) continue;
+    const ds = pv.dataset || String(row.id || '').replace(/^static:/, ''), n = counts ? counts[ds] : row.count;
+    if (!(n > 0)) continue;
+    const credit = pv.credit.trim(), name = typeof pv.licence_name === 'string' ? pv.licence_name.trim() : '';
+    const text = name ? `${credit} · ${name}` : credit;
+    if (seen.has(text)) continue;
+    seen.add(text); out.push({ dataset: ds, text, credit, licenceName: name || null, licence: pv.licence || null });
+  }
+  for (const it of Array.isArray(extra) ? extra : [extra]) if (it && it.text && !seen.has(it.text)) { seen.add(it.text); out.push(it); }
+  return out;
+}
+export const creditsLine = (sources, counts = null, extra = []) => creditItems(sources, counts, extra).map((i) => i.text).join(' | ');
+export const creditsText = (items) => items.map((i) => i.text).join(' | ');
+/** The credit items of the drawn records (header: PHASE 6). */
+export function creditsFor(records, { manifests = null, counts = null, extra = [], gaiaFromData = false } = {}) {
+  const recs = Array.isArray(records) ? records.filter(Boolean) : [];
+  let n = counts;
+  if (!n) { n = {}; for (const r of recs) { const ds = r.provenance && r.provenance.dataset; if (ds) n[ds] = (n[ds] || 0) + 1; } }
+  const own = Array.isArray(manifests) ? manifests : Object.entries(manifests || {}).map(([ds, m]) => ({ id: ds, status: 'ok', provenance: { dataset: ds, credit: m.credit, licence_name: m.licence_name, licence: m.licence } }));
+  const built = Object.entries(XHIP_MANIFEST).map(([ds, m]) => ({ id: ds, status: 'ok', provenance: { dataset: ds, ...m } }));
+  const items = creditItems([...own, ...built], n, extra);
+  if (gaiaFromData && !items.some((i) => i.text.includes(GAIA_CREDIT)) && recs.some((r) => { const d = dataRow(r); return d && /Credit: ESA\/Gaia\/DPAC/.test(d[1]); })) {
+    items.push({ dataset: 'gaia-dr3', text: GAIA_CREDIT, credit: 'Credit: ESA/Gaia/DPAC', licenceName: 'CC BY-NC 3.0 IGO', licence: 'https://creativecommons.org/licenses/by-nc/3.0/igo/' });
+  }
+  return items;
+}
 
 /** Words for the distance methods (the Phase 3 ones and the three older ones galaxies use); an unlisted method is returned as is. */
 export const METHOD_WORDS = {

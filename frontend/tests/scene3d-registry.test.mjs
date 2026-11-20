@@ -883,3 +883,75 @@ test('the star epoch row: the stars stay at their catalogue epoch', () => {
   assert.deepEqual(R.starEpochRow().slice(0, 3), ['Position epoch', '2016.0 (Gaia DR3)', 'catalogue']);
   assert.equal(R.starEpochRow(2015.5, 'Hipparcos-2')[1], '2015.5 (Hipparcos-2)');
 });
+
+// ------------------------------------------------------------------ Phase 6 (section 21): shared rows and credits
+test('star epoch row for context stars and starMotionRow texts', () => {
+  assert.equal(R.starEpochRow(1991.25, 'Hipparcos, XHIP')[1], '1991.25 (Hipparcos, XHIP)'); assert.equal(R.starEpochRow()[1], '2016.0 (Gaia DR3)');
+  const at = { clockYear: 2100.9, epoch: 2016 };
+  const both = R.starMotionRow({ kind: 'gaia', pm: { pmra: 10, pmdec: -5, rv: 12 } }, at);
+  assert.deepEqual(both.slice(0, 3), ['Motion', 'proper motion and radial velocity applied (drawn at 26 Nov 2100)', 'catalogue']);
+  const noRv = R.starMotionRow({ kind: 'ctx', pm: { pmra: 10, pmdec: -5, rv: null } }, { clockYear: 2100.9, epoch: 1991.25 });
+  assert.deepEqual(noRv.slice(0, 3), ['Motion', 'proper motion applied; no radial velocity measured (taken as 0) (drawn at 26 Nov 2100)', 'inferred']); assert.match(noRv[3], /1991\.25/);
+  assert.deepEqual(R.starMotionRow({ kind: 'obj' }, at).slice(0, 3), ['Motion', 'not applied: the record has no proper motion', 'catalogue']);
+  assert.equal(R.starMotionRow({ kind: 'gaia', pm: null }, at)[1], 'motion not available');
+  assert.equal(R.starMotionRow({ kind: 'gaia', pm: { pmra: null, pmdec: 1 } }, at)[1], 'motion not available');
+  assert.equal(R.starMotionRow({ kind: 'gaia', pm: { pmra: 1, pmdec: 1, rv: 3 } }, {})[1], 'proper motion and radial velocity applied');
+  assert.equal(R.starMotionRow(null, at), null);
+});
+
+test('ephemerisRows: inside and outside the valid range, both conventions, Moon widths', () => {
+  const val = (o = {}) => ({ ok: true, lo: -1e7, hi: 1e7, bin: [-9999.4, -9499.2], errDeg: 0.913, errKm: 241000, checked: '2026-11-20', source: 'JPL DE441 (Horizons)', ...o });
+  const rowOf2 = (r, l) => r.rows.find((x) => x[0] === l);
+  const jup = R.ephemerisRows({ body: 'Jupiter', jd: 0, validity: val(), convention: 'apparent' });
+  assert.deepEqual(jup.rows.map((r) => r[0]), ['Ephemeris', 'Accuracy', 'Convention']);
+  assert.equal(rowOf2(jup, 'Ephemeris')[1], 'ERFA plan94 in the browser (ephem.js)');
+  assert.deepEqual(rowOf2(jup, 'Accuracy').slice(1, 3), ['Within 0.91° of JPL DE441 for dates in 10,000–9,500 BCE (measured 2026-11-20)', 'measured']);
+  assert.equal(rowOf2(jup, 'Convention')[1], 'Seen with light time (where it appears)'); assert.equal(jup.notes.length, 1);
+  const geo = R.ephemerisRows({ body: 'Mars', jd: 0, validity: val(), convention: 'geometric' });
+  assert.equal(rowOf2(geo, 'Accuracy')[1], 'Within 241,000 km of JPL DE441 for dates in 10,000–9,500 BCE (measured 2026-11-20)');
+  assert.equal(rowOf2(geo, 'Convention')[1], 'Geometric position (where it is)');
+  assert.match(rowOf2(R.ephemerisRows({ body: 'Earth', jd: 0, validity: val(), convention: 'geometric' }), 'Ephemeris')[1], /plan94 \(Earth–Moon barycentre\) and moon98/);
+  const moon = (errDeg) => rowOf2(R.ephemerisRows({ body: 'Moon', jd: 0, validity: val({ errDeg }), convention: 'apparent', moonDiameterDeg: 0.517 }), 'Accuracy')[1];
+  assert.equal(R.ephemerisRows({ body: 'Moon', jd: 0, validity: val(), convention: 'apparent' }).rows[0][1], 'ERFA moon98 in the browser (ephem.js)');
+  assert.equal(moon(0.3), 'Within 0.3° of JPL DE441 for dates in 10,000–9,500 BCE (measured 2026-11-20)');
+  assert.match(moon(1.953), /^Within 1\.95° \(about 3\.8 Moon widths\) of JPL DE441/); assert.match(moon(4.1), /^Within 4\.1° \(about 8 Moon widths\) of/);
+  assert.equal(rowOf2(R.ephemerisRows({ body: 'Moon', jd: 0, validity: val({ errDeg: 1.9 }), convention: 'apparent' }), 'Accuracy')[1].includes('Moon width'), false, 'no diameter, no widths');
+  assert.equal(rowOf2(R.ephemerisRows({ body: 'Moon', jd: 0, validity: val({ errKm: 190000 }), convention: 'geometric', moonDiameterDeg: 0.517 }), 'Accuracy')[1].includes('Moon width'), false);
+  const bin = (b) => rowOf2(R.ephemerisRows({ body: 'Venus', jd: 0, validity: val({ bin: b }), convention: 'apparent' }), 'Accuracy')[1];
+  assert.match(bin([-1.2, 999.9]), /dates in 2 BCE–999 CE /);
+  const jdLo = 2451545 + (-13200 - 2000) * 365.25, before = R.ephemerisRows({ body: 'Sun', jd: jdLo - 3650, validity: { ok: false, lo: jdLo, hi: 5e6 }, convention: 'apparent' });
+  assert.deepEqual(before.rows[0].slice(0, 3), ['Position', 'extrapolated beyond its valid range (no comparison with JPL DE441 before 13,201 BCE), illustrative', 'illustrative']);
+  assert.deepEqual(before.rows.map((r) => r[0]), ['Position', 'Ephemeris', 'Convention']);
+  assert.match(R.ephemerisRows({ body: 'Mars', jd: 9e6, validity: { ok: false, lo: 1e6, hi: 5e6 } }).rows[0][1], /after 8,977 CE\)/);
+});
+
+test('rewindCardRows drops the 3D-only rows', () => {
+  const card = { title: 'x', subtitle: null, notes: null, rows: [['Type', 'a', 'catalogue', null], ['From you', '1 pc', 'illustrative', null], ['Look', 'l', 'illustrative', null], ['Data', 'd', 'catalogue', null]] };
+  assert.deepEqual(R.rewindCardRows(card).rows.map((r) => r[0]), ['Type', 'Data']); assert.equal(card.rows.length, 4); assert.deepEqual(R.REWIND_DROP_ROWS, ['From you', 'Look']);
+});
+
+test('creditsFor: Gaia cluster, OpenNGC galaxy, non-Gaia nebula, XHIP; same items as the 3D creditItems', () => {
+  const manifests = {
+    'hr23-clusters': { credit: 'Hunt & Reffert 2024, from Gaia DR3 (Credit: ESA/Gaia/DPAC)', licence_name: 'https://cds.unistra.fr/vizier-org/licences_vizier.html' },
+    galaxies: { credit: 'Credits: Mattia Verga', licence_name: 'CC BY-SA 4.0 (OpenNGC data)' },
+    nebulae: { credit: 'Credits: Mattia Verga; Gaia', licence_name: 'CC BY-SA 4.0' },
+  };
+  const rec = (kind, dataset, extra = {}) => ({ kind, id: `${dataset}:1`, provenance: { dataset }, position: { dist: { v: 1, unit: 'pc', src: 'x' } }, ...extra });
+  const cluster = rec('cluster', 'hr23-clusters'), gal = rec('galaxy', 'galaxies', { position: { dist: { v: 1, unit: 'Mpc', src: 'NED' } } }), neb = rec('nebula', 'nebulae');
+  assert.deepEqual(R.creditsFor([cluster], { manifests }).map((i) => i.dataset), ['hr23-clusters']);
+  assert.equal(R.creditsText(R.creditsFor([cluster], { manifests })), 'Hunt & Reffert 2024, from Gaia DR3 (Credit: ESA/Gaia/DPAC) · https://cds.unistra.fr/vizier-org/licences_vizier.html');
+  assert.equal(R.creditsText(R.creditsFor([gal], { manifests })), 'Credits: Mattia Verga · CC BY-SA 4.0 (OpenNGC data)');
+  assert.equal(R.creditsText(R.creditsFor([neb, gal], { manifests })), 'Credits: Mattia Verga · CC BY-SA 4.0 (OpenNGC data) | Credits: Mattia Verga; Gaia · CC BY-SA 4.0', 'manifest order, as in the 3D line');
+  assert.equal(R.creditsText(R.creditsFor([], { manifests })), '');
+  assert.equal(R.creditsText(R.creditsFor([R.XHIP_RECORD, gal], { manifests })), 'Credits: Mattia Verga · CC BY-SA 4.0 (OpenNGC data) | Stars: XHIP (Anderson & Francis 2012), VizieR V/137D');
+  assert.equal(R.XHIP_CREDIT, 'Stars: XHIP (Anderson & Francis 2012), VizieR V/137D');
+  // the rewind's Gaia rule: a record whose Data row carries the Gaia credit adds the Gaia line, once; a non-Gaia galaxy does not
+  const bare = { galaxies: manifests.galaxies };
+  assert.equal(R.creditsFor([cluster], { manifests: bare, gaiaFromData: true }).map((i) => i.text).join('|'), R.GAIA_CREDIT);
+  assert.deepEqual(R.creditsFor([cluster], { manifests, gaiaFromData: true }).map((i) => i.dataset), ['hr23-clusters', 'gaia-dr3']);
+  assert.deepEqual(R.creditsFor([gal], { manifests, gaiaFromData: true }).map((i) => i.dataset), ['galaxies']);
+  // the same text as the 3D function on /api/objects rows, with explicit counts and the star item
+  const sources = [{ id: 'static:nebulae', status: 'ok', count: 1, provenance: { dataset: 'nebulae', credit: 'C', licence_name: 'L' } }];
+  assert.equal(R.creditsLine(sources, { nebulae: 1 }, [R.starCreditItem(true)]), 'C · L | Stars: Gaia DR3 · Credit: ESA/Gaia/DPAC · CC BY-NC 3.0 IGO');
+  assert.equal(R.creditsText(R.creditsFor([], { manifests: sources, counts: { nebulae: 1 }, extra: [R.starCreditItem(true)] })), R.creditsLine(sources, { nebulae: 1 }, [R.starCreditItem(true)]));
+});

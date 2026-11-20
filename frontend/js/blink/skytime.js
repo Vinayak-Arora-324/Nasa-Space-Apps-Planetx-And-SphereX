@@ -1,14 +1,12 @@
 // Astronomy for the whole-sky rewind: calendar, Delta T, long-term precession, Earth rotation, the horizon
-// frame of a place, and space motion of stars. Pure functions, tested against ERFA in tests/skytime.test.mjs.
+// frame of a place, and the pole of date. Pure functions, tested against ERFA in tests/skytime.test.mjs.
 //
 // Accuracy (what is and is not modelled):
 //   - Precession: Vondrak, Capitaine & Wallace (2011) long-term model, with the ICRS frame bias (ERFA eraLtpb).
 //     Valid for +-200,000 years; close to IAU 2006 near J2000.
 //   - Earth rotation: Earth Rotation Angle from UT1, equation of the origins from the precession matrix.
-//   - Stars: straight-line motion through space from position, proper motion, parallax and radial velocity,
-//     with the light-time correction used by ERFA eraStarpm.
 //   - Not modelled: nutation (<= 17"), annual aberration (<= 20.5"), refraction (34' at the horizon, 1' at 45 deg).
-//   - Sun, Moon and planets: ephem.js.
+//   - Sun, Moon and planets: ephem.js. Stars (space motion, parallax, radial velocity): starmotion.js.
 const D2R = Math.PI / 180, AS2R = D2R / 3600, TAU = 2 * Math.PI;
 export const JD2000 = 2451545.0;
 export const JD_GREGORIAN = 2299160.5;            // 1582 October 15, 00:00 (first Gregorian day)
@@ -244,10 +242,6 @@ export function positionAngle(c, z) {
   const n = [-Math.sin(d) * Math.cos(a), -Math.sin(d) * Math.sin(a), Math.cos(d)], e = [-Math.sin(a), Math.cos(a), 0];
   return Math.atan2(dot(z, e), dot(z, n)) / D2R;
 }
-
-// ------------------------------------------------------------------------------------- stars
-// Space motion lives in starmotion.js; these re-exports go when the cleanup commit removes them.
-export { makeStar, starAt } from './starmotion.js';
 
 /** Angle in degrees between two unit vectors. */
 export function angleBetween(a, b) {

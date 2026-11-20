@@ -3,6 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as T from '../js/blink/skytime.js';
+import { makeStar, starAt } from '../js/blink/starmotion.js';
 
 const AS = 180 / Math.PI * 3600;
 // erfa.ltpb(epj)
@@ -49,18 +50,18 @@ test('Earth rotation angle matches ERFA eraEra00', () => {
 
 test('space motion matches ERFA eraPmsafe to 1 mas, including distance', () => {
   for (const [k, [ra, dec, plx]] of Object.entries(PMSAFE)) {
-    const [name, ep] = k.split('@'), st = T.makeStar(...XHIP[name], 1991.25), p = T.starAt(st, +ep);
+    const [name, ep] = k.split('@'), st = makeStar(...XHIP[name], 1991.25), p = starAt(st, +ep);
     const sep = T.angleBetween(p.v, T.vecFromRaDec(ra, dec)) * 3600;
     assert.ok(sep < 1e-3, `${k}: ${sep}"`);
     assert.ok(Math.abs(XHIP[name][4] * 10 ** (-p.dmag / 5) - plx) < 0.01, `${k} parallax`);
   }
   // Barnard's Star 2,000 years back: about 5.0 deg in 3-D, not the 5.8 deg a straight line on the sky gives.
-  const b = T.makeStar(...XHIP.barnard, 1991.25), moved = T.angleBetween(T.vecFromRaDec(XHIP.barnard[0], XHIP.barnard[1]), T.starAt(b, 26).v);
+  const b = makeStar(...XHIP.barnard, 1991.25), moved = T.angleBetween(T.vecFromRaDec(XHIP.barnard[0], XHIP.barnard[1]), starAt(b, 26).v);
   assert.ok(Math.abs(moved - 5.004) < 0.01, `${moved}`);
 });
 
 test('a star without parallax keeps a constant proper motion', () => {
-  const st = T.makeStar(10, 20, 3600, 0, 0, 0, 2000), p = T.starAt(st, 3000);
+  const st = makeStar(10, 20, 3600, 0, 0, 0, 2000), p = starAt(st, 3000);
   assert.ok(Math.abs(T.angleBetween(T.vecFromRaDec(10, 20), p.v) - 1) < 1e-3);   // tangent-plane step: atan(mu t)
   assert.equal(p.dmag, 0);
 });
@@ -100,7 +101,7 @@ test('calendar: Julian before 1582 October 15, Gregorian after, astronomical yea
 });
 
 test('the pole drifts along the precession circle: Thuban in 2800 BCE, Vega in 13,600 CE, Polaris now', () => {
-  const near = (epj, s) => T.angleBetween(T.poleOfDate(epj), T.starAt(T.makeStar(...s, 1991.25), epj).v);
+  const near = (epj, s) => T.angleBetween(T.poleOfDate(epj), starAt(makeStar(...s, 1991.25), epj).v);
   const thuban = [211.09760812, 64.3758087, -56.34, 17.21, 10.76, -14], vega = [279.23410825, 38.78299326, 200.94, 286.23, 130.23, -20.6];
   assert.ok(near(-2799, thuban) < 0.2);
   assert.ok(near(-2559, thuban) < 1.5);                 // the Great Pyramid's time

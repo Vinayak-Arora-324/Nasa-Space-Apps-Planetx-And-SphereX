@@ -44,8 +44,7 @@ def test_sky_reproduces_committed_file():
     d3, _ = sky.load_d3(sky.SOURCES)
     out, rep = sky.build_doc(text, d3)
     assert out == sky.OUT.read_bytes()
-    assert (rep["extra_stars"], rep["star_names"], rep["constellations"], rep["figures"], rep["boundaries"],
-            rep["dsos"]) == (31, 66, 89, 88, 257, 32)
+    assert (rep["extra_stars"], rep["star_names"], rep["constellations"], rep["figures"], rep["boundaries"]) == (31, 66, 89, 88, 257)
 
 
 def test_check_passes(capsys):
@@ -72,7 +71,7 @@ def test_snapshots_match_source_json():
     assert [f for f in meta["files"] if f["file"] == stars.XHIP_FILE][0]["sha256"] == stars.XHIP_SHA256
 
 
-@pytest.mark.parametrize("name", ["xhip-v137d-filtered.tsv.gz", "messier.json.gz"])
+@pytest.mark.parametrize("name", ["xhip-v137d-filtered.tsv.gz", "constellations.json.gz"])
 def test_tampered_snapshot_fails_clearly(tmp_path, name):
     shutil.copytree(sky.SOURCES, tmp_path / "src")
     src = tmp_path / "src"

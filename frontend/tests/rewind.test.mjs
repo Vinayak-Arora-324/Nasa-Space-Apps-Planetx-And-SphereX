@@ -19,6 +19,14 @@ const data = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'data
 const dsoData = JSON.parse(readFileSync(path.join(data, 'rewind-dso.json'), 'utf8'));
 const stars = JSON.parse(readFileSync(path.join(data, 'rewind-stars.json'), 'utf8'));
 const sky = JSON.parse(readFileSync(path.join(data, 'rewind-sky.json'), 'utf8'));
+// the hand-made deep-sky list the rewind drew before rewind-dso.json (rewind-sky.json's old `dsos`): the order of its 32 ids, and the rows the tests below compare with
+const HAND_ORDER = ['lmc', 'M45', 'smc', 'M31', 'M42', 'gc', 'hyades', 'carina', 'M44', 'M7', 'omegacen', '47tuc', 'doublecl', 'M33', 'M8', 'M13', 'coalsack', 'M6', 'M11', 'M16', 'M81', 'M17', 'M83', 'M101', 'M27', 'M51', 'M104', 'M1', 'M82', 'M20', 'M87', 'M57'];
+const HAND = [
+  { id: 'M31', type: 's', ra: 10.6751, dec: 41.2667, prio: 1 }, { id: 'coalsack', type: 'dn', ra: 189.5, dec: -62.9, prio: 2 },
+  { id: 'M44', type: 'oc', ra: 130.025, dec: 19.9833, prio: 2 }, { id: 'hyades', type: 'oc', ra: 66.75, dec: 15.87, prio: 2, hip: 20894 },
+  { id: 'omegacen', type: 'gc', ra: 201.697, dec: -47.4795, prio: 2 }, { id: 'M42', type: 'sfr', ra: 83.85, dec: -5.45, prio: 1 },
+  { id: 'doublecl', type: 'oc', ra: 34.75, dec: 57.13, prio: 2 }, { id: 'M45', type: 'oc', ra: 56.75, dec: 24.1167, prio: 1, hip: 17702 },
+];
 const clone = (o) => JSON.parse(JSON.stringify(o));
 const easeInOutCubic = (t) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
 const ang = (a, b) => Math.acos(Math.min(1, a[0] * b[0] + a[1] * b[1] + a[2] * b[2]));
@@ -78,8 +86,8 @@ test('rewind-dso.json builds the 32 objects, in the entries\' order, with the re
   const { objs, skipped } = S.buildDso(dsoData, byHip);
   assert.equal(skipped.length, 0); assert.equal(objs.length, 32);
   assert.deepEqual(objs.map((o) => o.id), dsoData.entries.map((e) => e.key));
-  assert.deepEqual(objs.map((o) => o.id), sky.dsos.map((o) => o.id), 'the same objects as the hand list');
-  const m31 = objs.find((o) => o.id === 'M31'), hand = sky.dsos.find((o) => o.id === 'M31');
+  assert.deepEqual(objs.map((o) => o.id), HAND_ORDER, 'the same objects as the hand list');
+  const m31 = objs.find((o) => o.id === 'M31'), hand = HAND.find((o) => o.id === 'M31');
   assert.equal(m31.name, 'Andromeda Galaxy'); assert.equal(m31.type, hand.type); assert.equal(m31.prio, hand.prio);
   assert.ok(ang(m31.v, T.vecFromRaDec(hand.ra, hand.dec)) * 180 / Math.PI * 60 < 0.5, 'M31 moves 0.46 arcmin to its record');
 });
@@ -87,14 +95,14 @@ test('rewind-dso.json builds the 32 objects, in the entries\' order, with the re
 test('every direction is the primary record\'s position; the table\'s offsets hold', () => {
   const { objs } = S.buildDso(dsoData, byHip), by = Object.fromEntries(objs.map((o) => [o.id, o]));
   for (const o of objs) if (o.rec) assert.deepEqual(o.v, T.vecFromRaDec(o.rec.position.ra, o.rec.position.dec));
-  const off = (id) => { const h = sky.dsos.find((x) => x.id === id); return ang(by[id].v, T.vecFromRaDec(h.ra, h.dec)) * 180 / Math.PI * 60; };
+  const off = (id) => { const h = HAND.find((x) => x.id === id); return ang(by[id].v, T.vecFromRaDec(h.ra, h.dec)) * 180 / Math.PI * 60; };
   for (const [id, arcmin] of [['coalsack', 67.7], ['M44', 19.38], ['hyades', 12.87], ['omegacen', 10.49], ['M42', 4.08], ['doublecl', 0.79]]) assert.ok(Math.abs(off(id) - arcmin) < 0.02, `${id} ${off(id)}`);
 });
 
 test('an anchored cluster moves like the old hip-anchored label, apart from a constant: the record offset and its star\'s motion since J2000', () => {
   const { objs } = S.buildDso(dsoData, byHip);
   for (const id of ['M45', 'hyades']) {
-    const o = objs.find((x) => x.id === id), h = sky.dsos.find((x) => x.id === id);
+    const o = objs.find((x) => x.id === id), h = HAND.find((x) => x.id === id);
     assert.ok(o.anchor && o.anchor.hip === h.hip, `${id} is anchored to HIP ${h.hip}`);
     const star = byHip.get(h.hip), hv = T.vecFromRaDec(h.ra, h.dec), ref0 = starAt(star.st, 2000).v;
     const oldAt = (epj) => { const v = starAt(star.st, epj).v, u = [0, 1, 2].map((i) => hv[i] + v[i] - ref0[i]), n = Math.hypot(...u); return u.map((x) => x / n); };

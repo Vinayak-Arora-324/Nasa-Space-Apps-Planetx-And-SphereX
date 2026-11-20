@@ -12,10 +12,6 @@ import { loadRows, EPOCHS } from '../dev/starmotion-baseline.mjs';
 const base = JSON.parse(zlib.gunzipSync(fs.readFileSync(fileURLToPath(new URL('./fixtures/starmotion-baseline.json.gz', import.meta.url)))));
 const S = base.scale, ang = (a, b) => T.angleBetween(a, b) * Math.PI / 180;
 
-test('skytime re-exports the starmotion functions', () => {
-  assert.equal(T.makeStar, SM.makeStar); assert.equal(T.starAt, SM.starAt);
-});
-
 test('baseline: all rewind stars at the 8 parity epochs match the recorded skytime outputs (1e-12 rad)', () => {
   assert.equal(base.stars.length, 3145);
   assert.deepEqual(base.epochs, EPOCHS);

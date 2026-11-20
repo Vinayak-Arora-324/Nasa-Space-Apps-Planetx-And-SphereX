@@ -125,7 +125,6 @@ const ASTERISMS = [
 const CARDINALS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
 
 const wrap180 = (a) => { const x = wrap360(a); return x > 180 ? x - 360 : x; };
-const wrapPi = (a) => { const x = ((a % TAU) + TAU) % TAU; return x > Math.PI ? x - TAU : x; };
 const easeInOutCubic = (t) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
 const easeInOutCubicD = (t) => (t < 0.5 ? 12 * t * t : 3 * (-2 * t + 2) ** 2);
 const pad2 = (n) => String(n).padStart(2, '0');
@@ -212,7 +211,7 @@ export class Rewind {
     this.groundA = 0; this.overlayA = 0; this.trailA = 0; this.speed = 0; this.cursor = null;
     this.trail = document.createElement('canvas'); this.tctx = this.trail.getContext('2d');
     this.circle = null; this._hudText = '';
-    this.layers = S.loadLayers(); this.sky = null; this.b0 = null; this.b1 = null; this.light = null;
+    this.layers = S.loadLayers(); this.sky = null; this.b0 = null; this.b1 = null;
     this._pos = { epj: NaN, map: new Map() };
     this._bindInput();
   }

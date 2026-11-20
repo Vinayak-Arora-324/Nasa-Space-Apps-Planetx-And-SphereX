@@ -55,19 +55,6 @@
       "sha256": "d118ffadfe6cc4a76435c969d09f8e6889c54b72c215dd416fb55e4507a39d30",
       "source": "d3-celestial by Olaf Frohn",
       "url": "https://raw.githubusercontent.com/ofrohn/d3-celestial/7e720a3de062059d4c5400a379146a601d9010e0/data/constellations.borders.json"
-    },
-    {
-      "bytes": 21568,
-      "commit": "7e720a3de062059d4c5400a379146a601d9010e0",
-      "file": "messier.json.gz",
-      "licence": "BSD 3-clause, Copyright (c) 2015, Olaf Frohn",
-      "mirror": "raw.githubusercontent.com",
-      "retrieved": "2026-11-20",
-      "role": "d3-celestial",
-      "rows": 110,
-      "sha256": "b576a9ef2ff1e3e81af49779c76ceecdf1e2f88b7bd7d21736fa9d590c9cb2b4",
-      "source": "d3-celestial by Olaf Frohn",
-      "url": "https://raw.githubusercontent.com/ofrohn/d3-celestial/7e720a3de062059d4c5400a379146a601d9010e0/data/messier.json"
     }
   ],
   "note": "Pinned inputs of backend/scripts/build_rewind_stars.py and build_rewind_sky.py. Regenerate with --refresh. `sha256` is of the uncompressed bytes: d3-celestial exactly as published at the pinned commit; XHIP without VizieR's # comment lines (they carry the request date), filtered as `filter` says."

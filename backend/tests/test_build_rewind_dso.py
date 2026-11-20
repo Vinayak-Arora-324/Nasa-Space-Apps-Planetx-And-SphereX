@@ -51,16 +51,6 @@ def test_thirty_two_entries_and_records(built):
     assert ids == {r["id"] for r in doc["records"]}
 
 
-def test_entries_follow_todays_list():
-    sky = json.loads((ROOT / "frontend" / "data" / "rewind-sky.json").read_text(encoding="utf-8"))
-    if "dsos" not in sky:
-        pytest.skip("rewind-sky.json no longer holds the hand list")
-    ids = b.load_ids()
-    assert [(e["key"], e["label"], e["type"], e["prio"], e.get("anchor_hip")) for e in ids] == \
-        [(d["id"], d["name"], d["type"], d["prio"], d.get("hip")) for d in sky["dsos"]]
-    assert [e["hand"] for e in ids] == [[d["ra"], d["dec"]] for d in sky["dsos"]]
-
-
 def test_special_entries(built):
     ents = {e["key"]: e for e in json.loads(built[0])["entries"]}
     assert ents["doublecl"]["ids"] == ["hr23:NGC_869", "hr23:NGC_884"]

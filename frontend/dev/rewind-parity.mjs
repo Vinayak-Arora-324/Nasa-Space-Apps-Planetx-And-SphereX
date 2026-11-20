@@ -13,8 +13,8 @@
 // long as they keep them. Rewind members the harness reads (later slices must keep them, or update this list):
 //   constructor({ sphere, input, hud, onChange }); start(place, when); frame(dt, ctx, W, H, dpr); mode;
 //   stars[] (each with .hip) and _at(star)       -> star ICRS unit vectors at the shown epoch;
-//   dso.objs[] (each with .id; R1: the rewind's deep-sky objects, which moved out of sky.dsos when rewind-dso.json became its own file;
-//   the baseline run, at e4b6943, read sky.dsos) and _drift(o) -> deep-sky label/marker directions;
+//   dso.objs[] (each with .id; the rewind's deep-sky objects, from rewind-dso.json; the baseline run, at e4b6943,
+//   read them from rewind-sky.json's dsos, which no longer exist) and _drift(o) -> deep-sky label/marker directions;
 //   b1 { sun{v,alt,az,lon,radius,eclipse}, moon{v,alt,az,k,radius,waxing,sig,arc}, planets[{name,v,alt,mag}], light }
 //                                                 and the exported skyLines(b1);
 //   washL (landed: the skyLight result: wash, zen, hor, mlim, lineA, dsoA, glow);
@@ -113,8 +113,8 @@ function bodiesOf(b, mod) {
   };
 }
 
-// the rewind's deep-sky objects: dso.objs since R1 (section 21.5), sky.dsos before; same ids and the same _drift(o) semantics
-const dsoList = (rw) => (rw.dso ? rw.dso.objs : rw.sky.dsos);
+// the rewind's deep-sky objects: dso.objs (section 21.5); same ids and the same _drift(o) semantics
+const dsoList = (rw) => rw.dso.objs;
 
 async function runCase(mod, c, wantStars) {
   env.reduce = true;

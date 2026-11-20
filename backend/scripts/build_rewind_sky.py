@@ -1,7 +1,7 @@
-"""Build the constellations and deep-sky objects that the whole-sky rewind draws (frontend/data/rewind-sky.json).
+"""Build the constellations, figures and boundaries that the whole-sky rewind draws (frontend/data/rewind-sky.json).
 
 Sources:
-  - Constellation stick figures, names, label points, IAU boundaries and the Messier list: d3-celestial by
+  - Constellation stick figures, names, label points, IAU boundaries: d3-celestial by
     Olaf Frohn (BSD 3-clause), pinned to one commit so the output is reproducible.
   - Stars: XHIP (Anderson & Francis 2012, VizieR V/137D), as in build_rewind_stars.py.
 
@@ -13,7 +13,7 @@ The IAU boundaries (Delporte 1930) run along lines of constant right ascension a
 equator. Each edge is taken back to B1875, filled in along its meridian or parallel there, then brought to
 ICRS. Boundaries are fixed among the distant stars, so they need no further motion at runtime.
 
-Inputs are committed, gzipped snapshots in `backend/data/sources/rewind-sky/` (see SOURCE.json): the four d3-celestial
+Inputs are committed, gzipped snapshots in `backend/data/sources/rewind-sky/` (see SOURCE.json): the three d3-celestial
 files exactly as published at the pinned commit, and XHIP filtered to V < 7.5, total proper motion >= 400 mas/yr, the
 HIPs this build and build_rewind_stars.py name, and every star a figure snaps to (so the figures are those of the full
 catalogue).
@@ -46,27 +46,13 @@ D3_SHA = "7e720a3de062059d4c5400a379146a601d9010e0"
 D3 = f"https://raw.githubusercontent.com/ofrohn/d3-celestial/{D3_SHA}/data/"
 D3_FILES = {   # name -> sha256 of the file as published at D3_SHA (set by --refresh)
     "constellations.lines.json": "294f66bef5d5cf50b1e17f16d2efa1d97a15131612c68dd935adef6e7373e13c", "constellations.json": "ab4ae692027cbc042c0d6791a84456a65eb7c55656107fd00c58ff6e55d4d8b2",
-    "constellations.borders.json": "d118ffadfe6cc4a76435c969d09f8e6889c54b72c215dd416fb55e4507a39d30", "messier.json": "b576a9ef2ff1e3e81af49779c76ceecdf1e2f88b7bd7d21736fa9d590c9cb2b4",
+    "constellations.borders.json": "d118ffadfe6cc4a76435c969d09f8e6889c54b72c215dd416fb55e4507a39d30"
 }
 V_KEEP = 7.5         # the XHIP snapshot keeps every star brighter than this ...
 PM_KEEP = 400.0      # ... or moving at least this much (mas/yr), plus the HIPs the builds need
 SNAP_DEG = 0.05      # a figure vertex must be this close to its star
 STEP_DEG = 1.0       # boundary edges are filled in to at most this spacing
 
-# Messier objects shown with a common name, and how prominent each label is (1 = always, 2 = most views,
-# 3 = only when zoomed in). Names follow common English usage.
-MESSIER = {
-    "M1": ("Crab Nebula", 3), "M6": ("Butterfly Cluster", 3), "M7": ("Ptolemy's Cluster", 2),
-    "M8": ("Lagoon Nebula", 2), "M11": ("Wild Duck Cluster", 3), "M13": ("Hercules Cluster", 2),
-    "M16": ("Eagle Nebula", 3), "M17": ("Omega Nebula", 3), "M20": ("Trifid Nebula", 3),
-    "M27": ("Dumbbell Nebula", 3), "M31": ("Andromeda Galaxy", 1), "M33": ("Triangulum Galaxy", 2),
-    "M42": ("Orion Nebula", 1), "M44": ("Beehive Cluster", 2), "M45": ("Pleiades", 1),
-    "M51": ("Whirlpool Galaxy", 3), "M57": ("Ring Nebula", 3), "M81": ("Bode's Galaxy", 3),
-    "M82": ("Cigar Galaxy", 3), "M83": ("Southern Pinwheel", 3), "M87": ("Virgo A", 3),
-    "M101": ("Pinwheel Galaxy", 3), "M104": ("Sombrero Galaxy", 3),
-}
-# Star clusters near enough to drift visibly are tied to a member star (HIP), so they move with it.
-ANCHOR = {"M45": 17702}   # Alcyone
 # Figure stars that XHIP (and the Hipparcos main catalogue) give no astrometry for, from the literature:
 # J2000 ra, dec (deg), pmra, pmdec (mas/yr), parallax (mas), rv (km/s), V, B-V.
 MISSING = {
@@ -87,18 +73,6 @@ STAR_NAMES = {
     78820: "Acrab", 25985: "Arneb", 59803: "Gienah", 53910: "Merak", 85927: "Shaula", 25336: "Bellatrix",
     65477: "Alcor", 10826: "Mira", 17702: "Alcyone", 95947: "Albireo", 8903: "Sheratan", 36188: "Gomeisa",
 }
-# Not in the Messier list. ICRS degrees.
-EXTRA_DSO = [
-    ("lmc", "Large Magellanic Cloud", "g", 0.9, 80.894, -69.756, 1, None),
-    ("smc", "Small Magellanic Cloud", "g", 2.7, 13.187, -72.829, 1, None),
-    ("gc", "Galactic centre", "gc0", None, 266.41683, -29.00781, 1, None),   # Sgr A*
-    ("omegacen", "Omega Centauri", "gc", 3.9, 201.697, -47.4795, 2, None),
-    ("47tuc", "47 Tucanae", "gc", 4.1, 6.0236, -72.0813, 2, None),
-    ("hyades", "Hyades", "oc", 0.5, 66.75, 15.87, 2, 20894),              # theta2 Tauri
-    ("doublecl", "Double Cluster", "oc", 4.3, 34.75, 57.13, 2, None),
-    ("carina", "Carina Nebula", "sfr", 1.0, 161.265, -59.867, 2, None),
-    ("coalsack", "Coalsack", "dn", None, 189.5, -62.9, 2, None),
-]
 
 
 def fetch(name: str) -> bytes:
@@ -210,19 +184,18 @@ def with_missing(xhip: dict[int, list]) -> dict[int, list]:
 
 
 def needed_hips() -> set[int]:
-    return (set(LABEL_ALWAYS) | set(ANCHOR.values()) | {e[7] for e in EXTRA_DSO if e[7]} | set(STAR_NAMES)
-            | set(MISSING))
+    return (set(LABEL_ALWAYS) | set(STAR_NAMES) | set(MISSING))
 
 
 def build_doc(xhip_text: str, d3: dict[str, dict]) -> tuple[bytes, dict]:
-    """The bytes of rewind-sky.json from the XHIP text and the four parsed d3-celestial files, with a report."""
-    lines, names, borders, messier = (d3[n] for n in (
-        "constellations.lines.json", "constellations.json", "constellations.borders.json", "messier.json"))
+    """The bytes of rewind-sky.json from the XHIP text and the three parsed d3-celestial files, with a report."""
+    lines, names, borders = (d3[n] for n in (
+        "constellations.lines.json", "constellations.json", "constellations.borders.json"))
     xhip = with_missing(parse_xhip(xhip_text))
     figures, used = snap_figures(lines, xhip)
 
     have = {row[0] for row in stars_build.parse(xhip_text)[0]}
-    need = used | {h for h in ANCHOR.values()} | {e[7] for e in EXTRA_DSO if e[7]} | set(STAR_NAMES)
+    need = used | set(STAR_NAMES)
     extra = sorted((xhip[h] for h in need - have), key=lambda r: r[7])
 
     seen: set[str] = set()
@@ -236,25 +209,6 @@ def build_doc(xhip_text: str, d3: dict[str, dict]) -> tuple[bytes, dict]:
         cons.append({"id": cid if part == 1 else f"{cid}{part}", "abbr": cid, "name": p["name"], "rank": int(p["rank"]),
                      "ra": round(lon % 360.0, 3), "dec": round(lat, 3)})
     fig_out = dict(sorted(figures.items()))   # both Serpens parts are drawn under "Ser"
-
-    dsos = []
-    for feat in messier["features"]:
-        mid, p = feat["id"], feat["properties"]
-        if mid not in MESSIER:
-            continue
-        name, prio = MESSIER[mid]
-        lon, lat = feat["geometry"]["coordinates"]
-        d = {"id": mid, "name": name, "type": p["type"], "mag": p["mag"], "ra": round(lon % 360.0, 4),
-             "dec": round(lat, 4), "prio": prio}
-        if mid in ANCHOR:
-            d["hip"] = ANCHOR[mid]
-        dsos.append(d)
-    for did, name, typ, mag, ra, dec, prio, hip in EXTRA_DSO:
-        d = {"id": did, "name": name, "type": typ, "mag": mag, "ra": ra, "dec": dec, "prio": prio}
-        if hip:
-            d["hip"] = hip
-        dsos.append(d)
-    dsos.sort(key=lambda d: (d["prio"], d["mag"] if d["mag"] is not None else 99))
 
     doc = {
         "source": {
@@ -273,12 +227,11 @@ def build_doc(xhip_text: str, d3: dict[str, dict]) -> tuple[bytes, dict]:
         "constellations": cons,
         "figures": fig_out,
         "boundaries": boundaries(borders),
-        "dsos": dsos,
     }
     out = json.dumps(doc, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     report = {"extra_stars": len(extra), "star_names": len(doc["starNames"]), "constellations": len(cons),
               "figures": len(fig_out), "figure_lines": sum(len(v) for v in fig_out.values()), "figure_stars": len(used),
-              "boundaries": len(doc["boundaries"]), "dsos": len(dsos), "bytes": len(out)}
+              "boundaries": len(doc["boundaries"]), "bytes": len(out)}
     return out, report
 
 
@@ -370,7 +323,7 @@ def main() -> int:
     out, rep = build_doc(text, d3)
     print(f"rewind-sky: {rep['extra_stars']} extra stars, {rep['star_names']} extra names, {rep['constellations']} "
           f"constellation labels, {rep['figures']} figures ({rep['figure_lines']} lines, {rep['figure_stars']} stars), "
-          f"{rep['boundaries']} boundary polylines, {rep['dsos']} dsos; {rep['bytes']} bytes")
+          f"{rep['boundaries']} boundary polylines; {rep['bytes']} bytes")
     print(f"inputs: {XHIP_FILE} {sha256(raw)}; " + "; ".join(f"{n} {h}" for n, h in hashes.items()))
     if a.check:
         have = a.out.read_bytes() if a.out.is_file() else None

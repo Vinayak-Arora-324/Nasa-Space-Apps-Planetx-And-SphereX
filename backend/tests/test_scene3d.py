@@ -9,7 +9,7 @@ import random
 import pytest
 from fastapi.testclient import TestClient
 
-from spherex_app import catalogs, config, scene3d
+from spherex_app import cache, catalogs, config, scene3d
 from spherex_app.archive import UpstreamError
 from spherex_app.main import app
 
@@ -224,7 +224,7 @@ def test_gavo_columns_map_to_records(monkeypatch):
     assert recs[0][0] == "123" and recs[0][3] == 10.0
     assert recs[0][4] == pytest.approx(1.5)  # bp_rp = BP - RP
     assert recs[1][4] is None                 # BP missing -> no colour
-    assert recs[0][5:] == [400.0, 380.0, 420.0]
+    assert recs[0][5:8] == [400.0, 380.0, 420.0]
 
 
 def test_ari_columns_map_to_records(monkeypatch):
@@ -238,6 +238,7 @@ def test_ari_columns_map_to_records(monkeypatch):
     rows = asyncio.run(scene3d._ari_csv(*ORION, 3.0, 5000))
     assert seen["url"] == config.ARI_TAP_SYNC and seen["extra"] == {"MAXREC": "5000"}
     assert "gaiaedr3_complements.distances" in seen["adql"]
+    assert "gaiadr3.gaia_source" in seen["adql"] and "gaiaedr3.gaia_source" not in seen["adql"]
     rec = scene3d._record(rows[0])
     assert rec[4] == 0.75 and rec[5] == 250.0 and rec[6] == 240.0 and rec[7] == 260.0
 
@@ -442,12 +443,13 @@ def test_star_rows_abs_g_and_fields():
     ]
     out = scene3d.star_rows_from_csv(rows)
     assert len(out) == 2
-    sid, x, y, z, absg, bp, lo, hi = out[0]
+    sid, x, y, z, absg, bp, lo, hi, pmra, pmdec, rv = out[0]
     assert isinstance(sid, str) and sid == "3017364063330718080"
     assert (x, y, z) == pytest.approx((100.0, 0.0, 0.0))
     assert absg == pytest.approx(5.0, abs=1e-6)  # 10 + 5 - 10
     assert bp == 0.5 and lo == 90.0 and hi == 110.0
-    sid, x, y, z, absg, bp, lo, hi = out[1]
+    assert pmra is None and pmdec is None and rv is None
+    sid, x, y, z, absg, bp, lo, hi, pmra, pmdec, rv = out[1]
     assert (x, y, z) == pytest.approx((0.0, 0.0, 1000.0), abs=1e-3)
     assert absg == pytest.approx(12 + 5 - 5 * math.log10(1000.0), abs=1e-6)
     assert bp is None
@@ -469,7 +471,7 @@ def test_scene_response_shape_and_fields(monkeypatch):
     assert st["epoch"] == 2016.0 and st["fields"] == scene3d.STAR_FIELDS
     assert st["truncated"] is False and st["incomplete"] is False and st["failed_tiles"] == 0
     assert len(st["rows"]) == 3  # the same three stars come back from every tile: deduped
-    assert all(isinstance(row[0], str) and len(row) == 8 for row in st["rows"])
+    assert all(isinstance(row[0], str) and len(row) == 11 for row in st["rows"])
     assert len(seen) == len(scene3d.tile_centres(83.82, -5.39, 2.0))
 
 
@@ -477,3 +479,40 @@ def test_star_total_failure_is_502(monkeypatch):
     monkeypatch.setattr(scene3d, "_gaia_csv", _catalogue_fake([], fail=lambda *a: True))
     r = client.get("/api/scene3d", params={"ra": 1, "dec": 1})
     assert r.status_code == 502 and "detail" in r.json()
+
+
+def test_record_keeps_pm_and_rv_or_none():
+    base = {"source_id": "4472832130942575872", "ra": "269.45", "dec": "4.69",
+            "phot_g_mean_mag": "9.5", "bp_rp": "2.8", "r_med_geo": "1.83",
+            "r_lo_geo": "1.8", "r_hi_geo": "1.9"}
+    full = scene3d._record({**base, "pmra": "-801.55", "pmdec": "10362.39", "radial_velocity": "-110.46822"})
+    assert full[8:] == [-801.55, 10362.39, -110.46822]
+    bare = scene3d._record({**base, "pmra": "", "pmdec": "nan"})
+    assert bare[8:] == [None, None, None]
+    assert len(full) == len(bare) == 11
+
+
+def test_output_row_order_matches_star_fields():
+    rec = ["1", 0.0, 0.0, 10.0, 100.0, 0.5, 90.0, 110.0, -801.55512, 10362.39049, -110.46822]
+    row = scene3d._output_row(rec)
+    assert len(row) == len(scene3d.STAR_FIELDS)
+    got = dict(zip(scene3d.STAR_FIELDS, row))
+    assert got["pmra"] == -801.555 and got["pmdec"] == 10362.39 and got["rv"] == -110.47
+    assert scene3d.STAR_FIELDS[-3:] == ["pmra", "pmdec", "rv"]
+    none_row = scene3d._output_row(rec[:8] + [None, None, None])
+    assert none_row[-3:] == [None, None, None]
+
+
+def test_cone_cache_key_is_v3():
+    import inspect
+    assert "scene3d-cone-3" in inspect.getsource(scene3d._cone_key)
+    assert scene3d._cone_key("esa", 1.0, 2.0, 0.5, 10) != cache.key_hash(
+        "scene3d-cone-2", "esa", f"{1.0:.7f}", f"{2.0:.7f}", f"{0.5:.6f}", 10)
+
+
+def test_adql_selects_pm_and_rv():
+    assert "pmra, pmdec, radial_velocity" in config.GAVO3D_ADQL
+    for q in (config.GAIA3D_ADQL, config.ARI3D_ADQL):
+        assert "g.pmra, g.pmdec, g.radial_velocity" in q
+    assert "gaiadr3.gaia_source" in config.ARI3D_ADQL and "gaiaedr3_complements.distances" in config.ARI3D_ADQL
+    assert "ORDER BY phot_g_mean_mag" in config.ARI3D_ADQL

@@ -51,7 +51,7 @@ GAIA_ADQL = (
 #  parallax_over_error > 5 keeps the distances meaningful. Columns: r_med_geo, r_lo_geo, r_hi_geo (pc).
 GAIA3D_ADQL = (
     "SELECT TOP {n} g.source_id, g.ra, g.dec, g.phot_g_mean_mag, g.bp_rp, "
-    "d.r_med_geo, d.r_lo_geo, d.r_hi_geo "
+    "g.pmra, g.pmdec, g.radial_velocity, d.r_med_geo, d.r_lo_geo, d.r_hi_geo "
     "FROM gaiadr3.gaia_source AS g JOIN external.gaiaedr3_distance AS d ON g.source_id = d.source_id "
     "WHERE 1=CONTAINS(POINT('ICRS',g.ra,g.dec),CIRCLE('ICRS',{ra:.7f},{dec:.7f},{r:.6f})) "
     "AND g.parallax_over_error > 5 AND g.phot_g_mean_mag IS NOT NULL "
@@ -69,16 +69,17 @@ GAVO_TAP_SYNC = _env("SPHEREX_GAVO_TAP", "https://dc.zah.uni-heidelberg.de/tap/s
 ARI_TAP_SYNC = _env("SPHEREX_ARI_TAP", "https://gaia.ari.uni-heidelberg.de/tap/sync")
 GAVO3D_ADQL = (
     "SELECT TOP {n} source_id, ra, dec, phot_g_mean_mag, phot_bp_mean_mag, phot_rp_mean_mag, "
-    "r_med_geo, r_lo_geo, r_hi_geo FROM gedr3dist.litewithdist "
+    "pmra, pmdec, radial_velocity, r_med_geo, r_lo_geo, r_hi_geo FROM gedr3dist.litewithdist "
     "WHERE 1=CONTAINS(POINT('ICRS',ra,dec),CIRCLE('ICRS',{ra:.7f},{dec:.7f},{r:.6f})) "
     "AND parallax/parallax_error > 5 AND phot_g_mean_mag IS NOT NULL "
     "ORDER BY phot_g_mean_mag"
 )
+# ARI joins gaiadr3.gaia_source (same source_ids as EDR3) for DR3's radial_velocity.
 # ARI's ADQL parser rejects a table-qualified column in ORDER BY, hence the bare name.
 ARI3D_ADQL = (
     "SELECT TOP {n} g.source_id, g.ra, g.dec, g.phot_g_mean_mag, g.bp_rp, "
-    "d.r_med_geo, d.r_lo_geo, d.r_hi_geo "
-    "FROM gaiaedr3.gaia_source AS g JOIN gaiaedr3_complements.distances AS d ON g.source_id = d.source_id "
+    "g.pmra, g.pmdec, g.radial_velocity, d.r_med_geo, d.r_lo_geo, d.r_hi_geo "
+    "FROM gaiadr3.gaia_source AS g JOIN gaiaedr3_complements.distances AS d ON g.source_id = d.source_id "
     "WHERE 1=CONTAINS(POINT('ICRS',g.ra,g.dec),CIRCLE('ICRS',{ra:.7f},{dec:.7f},{r:.6f})) "
     "AND g.parallax_over_error > 5 AND g.phot_g_mean_mag IS NOT NULL "
     "ORDER BY phot_g_mean_mag"

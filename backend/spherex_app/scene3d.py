@@ -7,7 +7,8 @@ Dec=0, z toward Dec=+90, in parsecs. Solar-system and other objects are served b
 Star sources (config.GAIA3D_SOURCE): a single cone query to the GAVO or ARI mirror is tried first.
 If it fails, the cone is answered from the ESA archive in tiles, because the ESA sync endpoint
 aborts queries that run longer than about a minute. Every source maps its columns to the same
-record shape: [source_id, ra, dec, G, bp_rp, r_med_pc, r_lo_pc, r_hi_pc].
+record shape: [source_id, ra, dec, G, bp_rp, r_med_pc, r_lo_pc, r_hi_pc, pmra, pmdec, rv]
+(pm in mas/yr, rv in km/s, None when missing).
 
 The pure functions are synchronous and offline-testable; `build_scene` is the async entry point
 the API route calls.
@@ -33,7 +34,8 @@ SOURCE_LABELS = {
     "ari": "Gaia EDR3 (ARI Heidelberg) + Bailer-Jones (2021) geometric distances",
     "esa": "Gaia DR3 (ESA archive) + Bailer-Jones (2021) geometric distances",
 }
-STAR_FIELDS = ["id", "x", "y", "z", "abs_g", "bp_rp", "d_lo", "d_hi"]
+STAR_FIELDS = ["id", "x", "y", "z", "abs_g", "bp_rp", "d_lo", "d_hi",
+               "pmra", "pmdec", "rv"]
 STAR_EPOCH = 2016.0
 
 # ESA tiling: tile radius (deg). A hex lattice of spacing s has covering radius s/sqrt(3); the
@@ -110,14 +112,15 @@ def tile_cap(limit: int, radius: float, tile_r: float = TILE_R_DEG) -> int:
 
 
 def _record(r: dict) -> list | None:
-    """One TAP row -> [source_id, ra, dec, G, bp_rp, r_med_pc, r_lo_pc, r_hi_pc] or None."""
+    """One TAP row -> [source_id, ra, dec, G, bp_rp, r_med_pc, r_lo_pc, r_hi_pc, pmra, pmdec, rv] or None."""
     sid = (r.get("source_id") or "").strip()
     ra, dec = _f(r.get("ra")), _f(r.get("dec"))
     d = _f(r.get("r_med_geo"))
     g = _f(r.get("phot_g_mean_mag"))
     if not sid or ra is None or dec is None or g is None or d is None or d <= 0:
         return None
-    return [sid, ra, dec, g, _f(r.get("bp_rp")), d, _f(r.get("r_lo_geo")), _f(r.get("r_hi_geo"))]
+    return [sid, ra, dec, g, _f(r.get("bp_rp")), d, _f(r.get("r_lo_geo")), _f(r.get("r_hi_geo")),
+            _f(r.get("pmra")), _f(r.get("pmdec")), _f(r.get("radial_velocity"))]
 
 
 def _r(v, nd: int = 4):
@@ -125,10 +128,11 @@ def _r(v, nd: int = 4):
 
 
 def _output_row(rec: list) -> list:
-    """Record -> [id, x_pc, y_pc, z_pc, abs_g, bp_rp, d_lo_pc, d_hi_pc] (abs_g = G + 5 - 5 log10 d)."""
-    sid, ra, dec, g, bp, d, lo, hi = rec
+    """Record -> [id, x_pc, y_pc, z_pc, abs_g, bp_rp, d_lo_pc, d_hi_pc, pmra, pmdec, rv] (abs_g = G + 5 - 5 log10 d)."""
+    sid, ra, dec, g, bp, d, lo, hi, pmra, pmdec, rv = rec
     x, y, z = radec_to_xyz(ra, dec, d)
-    return [sid, _r(x), _r(y), _r(z), _r(g + 5.0 - 5.0 * math.log10(d)), _r(bp), _r(lo), _r(hi)]
+    return [sid, _r(x), _r(y), _r(z), _r(g + 5.0 - 5.0 * math.log10(d)), _r(bp), _r(lo), _r(hi),
+            _r(pmra, 3), _r(pmdec, 3), _r(rv, 2)]
 
 
 def star_rows_from_csv(rows: list[dict]) -> list[list]:
@@ -179,7 +183,9 @@ async def _fetch(source: str, ra: float, dec: float, radius: float, limit: int) 
 # --- disk cache and negative cache -------------------------------------------------------
 
 def _cone_key(source: str, ra: float, dec: float, radius: float, limit: int) -> str:
-    return cache.key_hash("scene3d-cone-2", source, f"{ra:.7f}", f"{dec:.7f}", f"{radius:.6f}", limit)
+    # -3: blocks cached under -2 hold 8-field records without pm/rv; a new key means such an
+    # old-shaped block is never read back (it just ages out of the disk cache).
+    return cache.key_hash("scene3d-cone-3", source, f"{ra:.7f}", f"{dec:.7f}", f"{radius:.6f}", limit)
 
 
 _failed_tiles: dict[str, float] = {}  # cone key -> time.monotonic() of the last failure

@@ -341,11 +341,13 @@ def scene3d_payload(ra, dec, radius, limit):
         bprp = None if rng.random() < 0.03 else round(rng.uniform(0.0, 3.0), 3)
         f = rng.uniform(0.10, 0.30)
         rows.append([str(4472832130942575872 + i * 7919), round(v[0] * d, 4), round(v[1] * d, 4), round(v[2] * d, 4),
-                     round(absg, 3), bprp, round(d * (1 - f), 3), round(d * (1 + f), 3)])
+                     round(absg, 3), bprp, round(d * (1 - f), 3), round(d * (1 + f), 3),
+                     round(rng.gauss(0, 20), 3), round(rng.gauss(0, 20), 3),
+                     None if rng.random() < 0.7 else round(rng.gauss(0, 30), 2)])
     truncated = len(rows) > limit
     rows = rows[:limit]
     return dict(ra=ra, dec=dec, radius=radius,
-                stars=dict(epoch=2016.0, source="mock (synthetic)", fields=["id", "x", "y", "z", "abs_g", "bp_rp", "d_lo", "d_hi"],
+                stars=dict(epoch=2016.0, source="mock (synthetic)", fields=["id", "x", "y", "z", "abs_g", "bp_rp", "d_lo", "d_hi", "pmra", "pmdec", "rv"],
                            rows=rows, truncated=truncated, incomplete=False, failed_tiles=0))
 
 # ---- /api/objects: the space-maps.objects/1 contract, from the mock solar system above ----

@@ -86,14 +86,15 @@ export function bvToBpRp(bv) {
  */
 export function contextStars(data, minPlx = 0.5) {
   const f = data.fields || [];
-  const I = { hip: f.indexOf('hip'), ra: f.indexOf('ra_deg'), dec: f.indexOf('dec_deg'), plx: f.indexOf('plx_mas'), v: f.indexOf('vmag'), bv: f.indexOf('bv') };
+  const I = { hip: f.indexOf('hip'), ra: f.indexOf('ra_deg'), dec: f.indexOf('dec_deg'), plx: f.indexOf('plx_mas'), v: f.indexOf('vmag'), bv: f.indexOf('bv'), pmra: f.indexOf('pmra_masyr'), pmdec: f.indexOf('pmdec_masyr'), rv: f.indexOf('rv_kms') };
   const names = data.names || {};
   const out = [];
   for (const row of data.stars || []) {
     const plx = row[I.plx], vmag = row[I.v];
     if (!(plx > minPlx) || !Number.isFinite(vmag)) continue;
     const d = 1000 / plx, hip = row[I.hip];
-    out.push({ hip, name: names[hip] || null, ra: row[I.ra], dec: row[I.dec], d, vmag, absMag: vmag + 5 - 5 * Math.log10(d), bpRp: bvToBpRp(row[I.bv]) });
+    out.push({ hip, name: names[hip] || null, ra: row[I.ra], dec: row[I.dec], d, vmag, absMag: vmag + 5 - 5 * Math.log10(d), bpRp: bvToBpRp(row[I.bv]),
+      pmra: row[I.pmra], pmdec: row[I.pmdec], plx, rv: row[I.rv], epoch: data.epoch });
   }
   return out;
 }

@@ -8,6 +8,7 @@
 // IAU boundaries), named galaxies and nebulae, the Sun, Moon and planets, and the colour of the sky for the
 // Sun's altitude. Astronomy is in skytime.js and ephem.js; sky brightness and labels in rewind-sky.js.
 import * as T from './skytime.js';
+import { makeStar, starAt } from './starmotion.js';
 import * as E from './ephem.js';
 import * as S from './rewind-sky.js';
 import { clamp, smooth, lerp, lerpLog, wrap360, el } from './util.js';
@@ -229,7 +230,7 @@ export class Rewind {
     const add = (rows, epoch, names) => {
       for (const [hip, ra, dec, pmra, pmdec, plx, rv, v, bv] of rows) {
         if (byHip.has(hip)) continue;
-        const s = { hip, v, bv, rgb: bvColor(bv), name: names[hip] || null, st: T.makeStar(ra, dec, pmra, pmdec, plx, rv, epoch) };
+        const s = { hip, v, bv, rgb: bvColor(bv), name: names[hip] || null, st: makeStar(ra, dec, pmra, pmdec, plx, rv, epoch) };
         list.push(s); byHip.set(hip, s);
       }
     };
@@ -262,13 +263,13 @@ export class Rewind {
     const c = this._pos;
     if (c.epj !== this.epj) { c.epj = this.epj; c.map.clear(); }
     let v = c.map.get(s);
-    if (!v) { v = T.starAt(s.st, this.epj).v; c.map.set(s, v); }
+    if (!v) { v = starAt(s.st, this.epj).v; c.map.set(s, v); }
     return v;
   }
   /** A label point carried along by the mean motion of its stars since J2000. */
   _drift(o) {
     if (!o.stars.length) return o.v;
-    if (!o.ref) { o.ref = [0, 0, 0]; for (const s of o.stars) { const v = T.starAt(s.st, 2000).v; o.ref = o.ref.map((x, i) => x + v[i] / o.stars.length); } }
+    if (!o.ref) { o.ref = [0, 0, 0]; for (const s of o.stars) { const v = starAt(s.st, 2000).v; o.ref = o.ref.map((x, i) => x + v[i] / o.stars.length); } }
     if (o.at !== this.epj) {
       const m = [0, 0, 0];
       for (const s of o.stars) { const v = this._at(s); for (let i = 0; i < 3; i++) m[i] += v[i] / o.stars.length; }
@@ -438,7 +439,7 @@ export class Rewind {
     if (!this.stars) return;
     const ep = this.s1.epj, out = [];
     for (const s of this.stars) {
-      const v0 = T.starAt(s.st, MAP_EPOCH).v, v1 = T.starAt(s.st, ep).v, d = T.angleBetween(v0, v1);
+      const v0 = starAt(s.st, MAP_EPOCH).v, v1 = starAt(s.st, ep).v, d = T.angleBetween(v0, v1);
       if (d >= MOVER_MIN_DEG) out.push({ s, v0, d });
     }
     out.sort((a, b) => a.s.v - b.s.v);
@@ -746,7 +747,7 @@ export class Rewind {
     if (this.mode === 'spin') {
       tc.lineCap = 'round';
       for (const s of this.trailStars) {
-        const v = T.starAt(s.st, this.epj).v;
+        const v = starAt(s.st, this.epj).v;
         if (T.mxv(M, v)[2] < -0.05) continue;
         const q = this._proj(v); if (!q) continue;
         next.set(s, q);

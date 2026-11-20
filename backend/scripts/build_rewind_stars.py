@@ -9,13 +9,20 @@ saturates on the bright naked-eye stars, which are the ones whose motion people 
 Kept: every star brighter than V = 5.0 (trails, asterisms, labels) and every star moving at least
 400 mas/yr (those shift by more than 0.2 degrees in 2,000 years).
 
-    uv run python backend/scripts/build_rewind_stars.py
-    uv run python backend/scripts/build_rewind_stars.py --tsv xhip.tsv     # from a saved download
+Input: a committed, gzipped, filtered snapshot of XHIP in `backend/data/sources/rewind-sky/` (see SOURCE.json),
+shared with build_rewind_sky.py. A default run builds offline from it.
+
+    uv run python scripts/build_rewind_stars.py              # build offline from the snapshot (run in backend/)
+    uv run python scripts/build_rewind_stars.py --check      # rebuild in memory, compare byte for byte, exit 1 if different
+    uv run python scripts/build_rewind_stars.py --refresh    # re-download XHIP and d3-celestial, rewrite the snapshots
 """
 
 from __future__ import annotations
 
 import argparse
+import gzip
+import hashlib
+import io
 import json
 import math
 import re
@@ -26,12 +33,17 @@ import httpx
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "frontend" / "data" / "rewind-stars.json"
+SOURCES = ROOT / "backend" / "data" / "sources" / "rewind-sky"
+XHIP_FILE = "xhip-v137d-filtered.tsv.gz"
+# sha256 of the uncompressed snapshot (VizieR `#` lines removed, rows in HIP order); set by --refresh.
+XHIP_SHA256 = "5a7826b24f13987129cf993fbb3f780a1be178d5641aededacd8672f69e9516d"
+XHIP_ROWS = 26740
 COLUMNS = "HIP,RAJ2000,DEJ2000,Plx,pmRA,pmDE,RV,Vmag,B-V,Name"
-# CDS first, then its mirrors (the CDS host is sometimes down for maintenance).
+# The mirrors first (the CDS host is sometimes down for maintenance), then CDS.
 MIRRORS = (
-    "https://vizier.cds.unistra.fr/viz-bin/asu-tsv",
     "https://vizier.cfa.harvard.edu/viz-bin/asu-tsv",
-    "https://vizieridia.cds.unistra.fr/viz-bin/asu-tsv",
+    "https://vizier.idia.ac.za/viz-bin/asu-tsv",
+    "https://vizier.cds.unistra.fr/viz-bin/asu-tsv",
 )
 V_MAX = 5.0
 PM_MIN = 400.0  # mas/yr
@@ -42,7 +54,8 @@ LABEL_ALWAYS = {11767, 68756, 72607, 87937}  # Polaris, Thuban, Kochab, Barnard'
 NAME_FIX = {72607: "Kochab", 71683: "Alpha Centauri", 68702: "Hadar", 71681: None}
 
 
-def download() -> str:
+def download() -> tuple[str, str]:
+    """The full XHIP table as VizieR TSV text, and the URL that served it."""
     params = {"-source": "V/137D/XHIP", "-out.max": "unlimited", "-out": COLUMNS}
     last = None
     for url in MIRRORS:
@@ -51,7 +64,7 @@ def download() -> str:
             r.raise_for_status()
             if "\tRAJ2000\t" not in r.text:
                 raise ValueError("not a VizieR TSV table")
-            return r.text
+            return r.text, str(r.url)
         except (httpx.HTTPError, ValueError) as e:
             print(f"{url}: {e}", file=sys.stderr)
             last = e
@@ -103,12 +116,36 @@ def parse(text: str) -> tuple[list[list], dict[str, str]]:
     return rows, names
 
 
-def main() -> None:
-    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--tsv", type=Path, help="use a saved VizieR TSV download instead of fetching")
-    ap.add_argument("--out", type=Path, default=OUT)
-    a = ap.parse_args()
-    text = a.tsv.read_text() if a.tsv else download()
+def sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def write_gz(path: Path, data: bytes) -> None:
+    """Deterministic gzip: no file name, mtime 0."""
+    buf = io.BytesIO()
+    with gzip.GzipFile(filename="", mode="wb", fileobj=buf, compresslevel=9, mtime=0) as g:
+        g.write(data)
+    path.write_bytes(buf.getvalue())
+
+
+def read_snapshot(sources: Path, name: str, pin: str | None = None) -> bytes:
+    """The uncompressed bytes of one committed snapshot, after checking its sha256 against SOURCE.json and the pin
+    in the script. SystemExit naming the file when either differs."""
+    meta = {f["file"]: f for f in json.loads((sources / "SOURCE.json").read_text(encoding="utf-8"))["files"]}
+    if name not in meta:
+        raise SystemExit(f"{name} is not listed in {sources / 'SOURCE.json'}")
+    data = gzip.decompress((sources / name).read_bytes())
+    got = sha256(data)
+    if got != meta[name]["sha256"]:
+        raise SystemExit(f"{name}: sha256 {got} differs from SOURCE.json ({meta[name]['sha256']}); the snapshot was "
+                         "edited or damaged (restore it, or run --refresh)")
+    if pin and got != pin:
+        raise SystemExit(f"{name}: sha256 {got} differs from the pin in the build script ({pin})")
+    return data
+
+
+def build_doc(text: str) -> tuple[bytes, int, int]:
+    """The bytes of rewind-stars.json, with its star and name counts."""
     rows, names = parse(text)
     doc = {
         "source": "XHIP, Extended Hipparcos Compilation (Anderson & Francis 2012), VizieR V/137D",
@@ -119,10 +156,43 @@ def main() -> None:
         "stars": rows,
         "names": names,
     }
+    return json.dumps(doc, separators=(",", ":")).encode("utf-8"), len(rows), len(names)
+
+
+def load_xhip(sources: Path = SOURCES) -> tuple[str, bytes]:
+    data = read_snapshot(sources, XHIP_FILE, XHIP_SHA256)
+    return data.decode("utf-8"), data
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--out", type=Path, default=OUT)
+    ap.add_argument("--sources", type=Path, default=SOURCES, help="directory of the committed snapshots")
+    ap.add_argument("--refresh", action="store_true",
+                    help="download XHIP and d3-celestial (network), rewrite the snapshots and SOURCE.json, then build")
+    ap.add_argument("--check", action="store_true", help="rebuild in memory and compare with --out; exit 1 if it differs")
+    a = ap.parse_args()
+    if a.refresh:
+        import build_rewind_sky
+        build_rewind_sky.refresh(a.sources)
+        print(f"snapshots written to {a.sources}; pins in the scripts must match the sha256 values in SOURCE.json")
+        return 0
+    text, raw = load_xhip(a.sources)
+    out, n_stars, n_names = build_doc(text)
+    print(f"rewind-stars: {n_stars} stars, {n_names} names; {len(out)} bytes; input {XHIP_FILE} sha256 {sha256(raw)}")
+    if a.check:
+        have = a.out.read_bytes() if a.out.is_file() else None
+        if have != out:
+            print(f"{a.out} differs from a fresh build ({len(out)} bytes built, "
+                  f"{'missing' if have is None else f'{len(have)} bytes committed'})", file=sys.stderr)
+            return 1
+        print(f"{a.out} is up to date")
+        return 0
     a.out.parent.mkdir(parents=True, exist_ok=True)
-    a.out.write_text(json.dumps(doc, separators=(",", ":")))
-    print(f"wrote {len(rows)} stars ({len(names)} named) to {a.out} ({a.out.stat().st_size / 1024:.0f} KiB)")
+    a.out.write_bytes(out)
+    print(f"wrote {a.out}")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

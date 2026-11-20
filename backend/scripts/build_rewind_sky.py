@@ -13,13 +13,20 @@ The IAU boundaries (Delporte 1930) run along lines of constant right ascension a
 equator. Each edge is taken back to B1875, filled in along its meridian or parallel there, then brought to
 ICRS. Boundaries are fixed among the distant stars, so they need no further motion at runtime.
 
-    uv run python backend/scripts/build_rewind_sky.py
-    uv run python backend/scripts/build_rewind_sky.py --tsv xhip.tsv     # from a saved XHIP download
+Inputs are committed, gzipped snapshots in `backend/data/sources/rewind-sky/` (see SOURCE.json): the four d3-celestial
+files exactly as published at the pinned commit, and XHIP filtered to V < 7.5, total proper motion >= 400 mas/yr, the
+HIPs this build and build_rewind_stars.py name, and every star a figure snaps to (so the figures are those of the full
+catalogue).
+
+    uv run python scripts/build_rewind_sky.py              # build offline from the snapshots (run in backend/)
+    uv run python scripts/build_rewind_sky.py --check      # rebuild in memory, compare byte for byte, exit 1 if different
+    uv run python scripts/build_rewind_sky.py --refresh    # re-download XHIP and d3-celestial, rewrite snapshots + SOURCE.json
 """
 
 from __future__ import annotations
 
 import argparse
+import datetime
 import json
 import math
 import sys
@@ -29,12 +36,20 @@ import erfa
 import httpx
 import numpy as np
 
-from build_rewind_stars import COLUMNS, OUT as STARS_OUT, download, num
+import build_rewind_stars as stars_build
+from build_rewind_stars import (COLUMNS, LABEL_ALWAYS, OUT as STARS_OUT, SOURCES, XHIP_FILE, XHIP_SHA256,
+                                load_xhip, num, read_snapshot, sha256, write_gz)
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "frontend" / "data" / "rewind-sky.json"
 D3_SHA = "7e720a3de062059d4c5400a379146a601d9010e0"
 D3 = f"https://raw.githubusercontent.com/ofrohn/d3-celestial/{D3_SHA}/data/"
+D3_FILES = {   # name -> sha256 of the file as published at D3_SHA (set by --refresh)
+    "constellations.lines.json": "294f66bef5d5cf50b1e17f16d2efa1d97a15131612c68dd935adef6e7373e13c", "constellations.json": "ab4ae692027cbc042c0d6791a84456a65eb7c55656107fd00c58ff6e55d4d8b2",
+    "constellations.borders.json": "d118ffadfe6cc4a76435c969d09f8e6889c54b72c215dd416fb55e4507a39d30", "messier.json": "b576a9ef2ff1e3e81af49779c76ceecdf1e2f88b7bd7d21736fa9d590c9cb2b4",
+}
+V_KEEP = 7.5         # the XHIP snapshot keeps every star brighter than this ...
+PM_KEEP = 400.0      # ... or moving at least this much (mas/yr), plus the HIPs the builds need
 SNAP_DEG = 0.05      # a figure vertex must be this close to its star
 STEP_DEG = 1.0       # boundary edges are filled in to at most this spacing
 
@@ -86,10 +101,10 @@ EXTRA_DSO = [
 ]
 
 
-def fetch(name: str) -> dict:
+def fetch(name: str) -> bytes:
     r = httpx.get(D3 + name, timeout=60, follow_redirects=True)
     r.raise_for_status()
-    return r.json()
+    return r.content
 
 
 def parse_xhip(text: str) -> dict[int, list]:
@@ -184,24 +199,29 @@ def boundaries(borders: dict) -> list[list[float]]:
     return out
 
 
-def main() -> None:
-    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--tsv", type=Path, help="use a saved XHIP VizieR TSV download instead of fetching")
-    ap.add_argument("--out", type=Path, default=OUT)
-    a = ap.parse_args()
-
-    lines, names, borders, messier = (fetch(n) for n in (
-        "constellations.lines.json", "constellations.json", "constellations.borders.json", "messier.json"))
-    xhip = parse_xhip(a.tsv.read_text() if a.tsv else download())
+def with_missing(xhip: dict[int, list]) -> dict[int, list]:
     for hip, (ra, dec, pmra, pmde, plx, rv, v, bv) in MISSING.items():
         if hip not in xhip:   # back to the XHIP epoch, J1991.25
             dt = 1991.25 - 2000.0
             ra += pmra / 3.6e6 * dt / math.cos(math.radians(dec))
             dec += pmde / 3.6e6 * dt
             xhip[hip] = [hip, round(ra, 6), round(dec, 6), pmra, pmde, plx, rv, v, bv]
+    return xhip
+
+
+def needed_hips() -> set[int]:
+    return (set(LABEL_ALWAYS) | set(ANCHOR.values()) | {e[7] for e in EXTRA_DSO if e[7]} | set(STAR_NAMES)
+            | set(MISSING))
+
+
+def build_doc(xhip_text: str, d3: dict[str, dict]) -> tuple[bytes, dict]:
+    """The bytes of rewind-sky.json from the XHIP text and the four parsed d3-celestial files, with a report."""
+    lines, names, borders, messier = (d3[n] for n in (
+        "constellations.lines.json", "constellations.json", "constellations.borders.json", "messier.json"))
+    xhip = with_missing(parse_xhip(xhip_text))
     figures, used = snap_figures(lines, xhip)
 
-    have = {row[0] for row in json.loads(STARS_OUT.read_text())["stars"]}
+    have = {row[0] for row in stars_build.parse(xhip_text)[0]}
     need = used | {h for h in ANCHOR.values()} | {e[7] for e in EXTRA_DSO if e[7]} | set(STAR_NAMES)
     extra = sorted((xhip[h] for h in need - have), key=lambda r: r[7])
 
@@ -255,12 +275,116 @@ def main() -> None:
         "boundaries": boundaries(borders),
         "dsos": dsos,
     }
-    a.out.write_text(json.dumps(doc, separators=(",", ":"), ensure_ascii=False))
-    n_seg = sum(len(v) for v in fig_out.values())
-    print(f"wrote {len(cons)} constellation names, {len(fig_out)} figures ({n_seg} lines, {len(used)} stars, "
-          f"{len(extra)} extra), {len(doc['boundaries'])} boundary edges, {len(dsos)} deep-sky objects to {a.out} "
-          f"({a.out.stat().st_size / 1024:.0f} KiB)")
+    out = json.dumps(doc, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    report = {"extra_stars": len(extra), "star_names": len(doc["starNames"]), "constellations": len(cons),
+              "figures": len(fig_out), "figure_lines": sum(len(v) for v in fig_out.values()), "figure_stars": len(used),
+              "boundaries": len(doc["boundaries"]), "dsos": len(dsos), "bytes": len(out)}
+    return out, report
+
+
+def load_d3(sources: Path) -> tuple[dict[str, dict], dict[str, str]]:
+    data, hashes = {}, {}
+    for name, pin in D3_FILES.items():
+        raw = read_snapshot(sources, name + ".gz", pin)
+        data[name] = json.loads(raw)
+        hashes[name] = sha256(raw)
+    return data, hashes
+
+
+def filter_xhip(text: str) -> tuple[str, int, int]:
+    """The XHIP snapshot text (header, units, dashes, kept rows in server order), kept and total row counts."""
+    lines = [ln for ln in text.splitlines() if ln and not ln.startswith("#")]
+    head = lines[0].split("\t")
+    idx = {c: head.index(c) for c in COLUMNS.split(",")}
+    xhip = with_missing(parse_xhip(text))
+    figures, used = snap_figures(json.loads(fetch("constellations.lines.json")), xhip)
+    keep_hips = needed_hips() | used
+    out, total = lines[:3], 0
+    for ln in lines[3:]:
+        f = ln.split("\t")
+        if len(f) < len(head):
+            continue
+        total += 1
+        hip, v = num(f[idx["HIP"]]), num(f[idx["Vmag"]])
+        pm = math.hypot(num(f[idx["pmRA"]]) or 0.0, num(f[idx["pmDE"]]) or 0.0)
+        if hip is None or v is None:
+            continue
+        if v < V_KEEP or pm >= PM_KEEP or int(hip) in keep_hips:
+            out.append(ln)
+    # VizieR's row order is not stable between servers; HIP order is, and it fixes the order of equal magnitudes
+    out[3:] = sorted(out[3:], key=lambda ln: int(num(ln.split("\t")[idx["HIP"]])))
+    return "\n".join(out) + "\n", len(out) - 3, total
+
+
+def refresh(sources: Path = SOURCES) -> None:
+    """Download XHIP (VizieR mirrors) and the d3-celestial files, rewrite the snapshots and SOURCE.json."""
+    today = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
+    full, url = stars_build.download()
+    kept_text, kept, total = filter_xhip(full)
+    kept_bytes = kept_text.encode("utf-8")
+    files = [{"role": "xhip", "file": XHIP_FILE, "sha256": sha256(kept_bytes), "bytes": len(kept_bytes), "rows": kept,
+              "rows_downloaded": total, "url": url, "mirror": url.split("/")[2], "retrieved": today,
+              "source": "VizieR V/137D/XHIP", "columns": COLUMNS,
+              "filter": f"V < {V_KEEP:g} or total pm >= {PM_KEEP:g} mas/yr or a HIP the builds need "
+                        "(labels, anchors, deep-sky hosts, star names, MISSING, every star a figure vertex snaps to)",
+              "citation": "Anderson E., Francis Ch., 2012, Astronomy Letters 38, 331 (2012AstL...38..331A)",
+              "licence": "VizieR terms of use, https://cds.unistra.fr/vizier-org/licences_vizier.html"}]
+    blobs = {XHIP_FILE: kept_bytes}
+    for name in D3_FILES:
+        raw = fetch(name)
+        blobs[name + ".gz"] = raw
+        files.append({"role": "d3-celestial", "file": name + ".gz", "sha256": sha256(raw), "bytes": len(raw),
+                      "rows": len(json.loads(raw)["features"]), "url": D3 + name, "mirror": "raw.githubusercontent.com",
+                      "commit": D3_SHA, "retrieved": today, "source": "d3-celestial by Olaf Frohn",
+                      "licence": "BSD 3-clause, Copyright (c) 2015, Olaf Frohn"})
+    sources.mkdir(parents=True, exist_ok=True)
+    for old in list(sources.glob("*.gz")):
+        old.unlink()
+    for name, data in blobs.items():
+        write_gz(sources / name, data)
+    note = ("Pinned inputs of backend/scripts/build_rewind_stars.py and build_rewind_sky.py. Regenerate with --refresh. "
+            "`sha256` is of the uncompressed bytes: d3-celestial exactly as published at the pinned commit; XHIP "
+            "without VizieR's # comment lines (they carry the request date), filtered as `filter` says.")
+    (sources / "SOURCE.json").write_text(
+        json.dumps({"dataset": "rewind-sky", "note": note, "files": files}, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8")
+    print("pins to paste into the scripts:")
+    print(f'  build_rewind_stars.XHIP_SHA256 = "{sha256(kept_bytes)}"  XHIP_ROWS = {kept}')
+    for f in files[1:]:
+        print(f'  D3_FILES["{f["file"][:-3]}"] = "{f["sha256"]}"')
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--out", type=Path, default=OUT)
+    ap.add_argument("--sources", type=Path, default=SOURCES, help="directory of the committed snapshots")
+    ap.add_argument("--refresh", action="store_true",
+                    help="download XHIP and d3-celestial (network), rewrite the snapshots and SOURCE.json, then stop")
+    ap.add_argument("--check", action="store_true", help="rebuild in memory and compare with --out; exit 1 if it differs")
+    a = ap.parse_args()
+    if a.refresh:
+        refresh(a.sources)
+        return 0
+    text, raw = load_xhip(a.sources)
+    d3, hashes = load_d3(a.sources)
+    out, rep = build_doc(text, d3)
+    print(f"rewind-sky: {rep['extra_stars']} extra stars, {rep['star_names']} extra names, {rep['constellations']} "
+          f"constellation labels, {rep['figures']} figures ({rep['figure_lines']} lines, {rep['figure_stars']} stars), "
+          f"{rep['boundaries']} boundary polylines, {rep['dsos']} dsos; {rep['bytes']} bytes")
+    print(f"inputs: {XHIP_FILE} {sha256(raw)}; " + "; ".join(f"{n} {h}" for n, h in hashes.items()))
+    if a.check:
+        have = a.out.read_bytes() if a.out.is_file() else None
+        if have != out:
+            print(f"{a.out} differs from a fresh build ({len(out)} bytes built, "
+                  f"{'missing' if have is None else f'{len(have)} bytes committed'})", file=sys.stderr)
+            return 1
+        print(f"{a.out} is up to date")
+        return 0
+    a.out.parent.mkdir(parents=True, exist_ok=True)
+    a.out.write_bytes(out)
+    print(f"wrote {a.out}")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

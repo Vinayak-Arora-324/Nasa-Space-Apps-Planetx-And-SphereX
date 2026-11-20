@@ -1,0 +1,74 @@
+{
+  "dataset": "rewind-sky",
+  "files": [
+    {
+      "bytes": 2255776,
+      "citation": "Anderson E., Francis Ch., 2012, Astronomy Letters 38, 331 (2012AstL...38..331A)",
+      "columns": "HIP,RAJ2000,DEJ2000,Plx,pmRA,pmDE,RV,Vmag,B-V,Name",
+      "file": "xhip-v137d-filtered.tsv.gz",
+      "filter": "V < 7.5 or total pm >= 400 mas/yr or a HIP the builds need (labels, anchors, deep-sky hosts, star names, MISSING, every star a figure vertex snaps to)",
+      "licence": "VizieR terms of use, https://cds.unistra.fr/vizier-org/licences_vizier.html",
+      "mirror": "vizier.cfa.harvard.edu",
+      "retrieved": "2026-11-20",
+      "role": "xhip",
+      "rows": 26740,
+      "rows_downloaded": 117955,
+      "sha256": "5a7826b24f13987129cf993fbb3f780a1be178d5641aededacd8672f69e9516d",
+      "source": "VizieR V/137D/XHIP",
+      "url": "https://vizier.cfa.harvard.edu/viz-bin/asu-tsv?-source=V%2F137D%2FXHIP&-out.max=unlimited&-out=HIP%2CRAJ2000%2CDEJ2000%2CPlx%2CpmRA%2CpmDE%2CRV%2CVmag%2CB-V%2CName"
+    },
+    {
+      "bytes": 27136,
+      "commit": "7e720a3de062059d4c5400a379146a601d9010e0",
+      "file": "constellations.lines.json.gz",
+      "licence": "BSD 3-clause, Copyright (c) 2015, Olaf Frohn",
+      "mirror": "raw.githubusercontent.com",
+      "retrieved": "2026-11-20",
+      "role": "d3-celestial",
+      "rows": 89,
+      "sha256": "294f66bef5d5cf50b1e17f16d2efa1d97a15131612c68dd935adef6e7373e13c",
+      "source": "d3-celestial by Olaf Frohn",
+      "url": "https://raw.githubusercontent.com/ofrohn/d3-celestial/7e720a3de062059d4c5400a379146a601d9010e0/data/constellations.lines.json"
+    },
+    {
+      "bytes": 50581,
+      "commit": "7e720a3de062059d4c5400a379146a601d9010e0",
+      "file": "constellations.json.gz",
+      "licence": "BSD 3-clause, Copyright (c) 2015, Olaf Frohn",
+      "mirror": "raw.githubusercontent.com",
+      "retrieved": "2026-11-20",
+      "role": "d3-celestial",
+      "rows": 89,
+      "sha256": "ab4ae692027cbc042c0d6791a84456a65eb7c55656107fd00c58ff6e55d4d8b2",
+      "source": "d3-celestial by Olaf Frohn",
+      "url": "https://raw.githubusercontent.com/ofrohn/d3-celestial/7e720a3de062059d4c5400a379146a601d9010e0/data/constellations.json"
+    },
+    {
+      "bytes": 47311,
+      "commit": "7e720a3de062059d4c5400a379146a601d9010e0",
+      "file": "constellations.borders.json.gz",
+      "licence": "BSD 3-clause, Copyright (c) 2015, Olaf Frohn",
+      "mirror": "raw.githubusercontent.com",
+      "retrieved": "2026-11-20",
+      "role": "d3-celestial",
+      "rows": 257,
+      "sha256": "d118ffadfe6cc4a76435c969d09f8e6889c54b72c215dd416fb55e4507a39d30",
+      "source": "d3-celestial by Olaf Frohn",
+      "url": "https://raw.githubusercontent.com/ofrohn/d3-celestial/7e720a3de062059d4c5400a379146a601d9010e0/data/constellations.borders.json"
+    },
+    {
+      "bytes": 21568,
+      "commit": "7e720a3de062059d4c5400a379146a601d9010e0",
+      "file": "messier.json.gz",
+      "licence": "BSD 3-clause, Copyright (c) 2015, Olaf Frohn",
+      "mirror": "raw.githubusercontent.com",
+      "retrieved": "2026-11-20",
+      "role": "d3-celestial",
+      "rows": 110,
+      "sha256": "b576a9ef2ff1e3e81af49779c76ceecdf1e2f88b7bd7d21736fa9d590c9cb2b4",
+      "source": "d3-celestial by Olaf Frohn",
+      "url": "https://raw.githubusercontent.com/ofrohn/d3-celestial/7e720a3de062059d4c5400a379146a601d9010e0/data/messier.json"
+    }
+  ],
+  "note": "Pinned inputs of backend/scripts/build_rewind_stars.py and build_rewind_sky.py. Regenerate with --refresh. `sha256` is of the uncompressed bytes: d3-celestial exactly as published at the pinned commit; XHIP without VizieR's # comment lines (they carry the request date), filtered as `filter` says."
+}

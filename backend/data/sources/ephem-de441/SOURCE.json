@@ -1,0 +1,94 @@
+{
+  "dataset": "ephem-de441",
+  "files": [
+    {
+      "bytes": 480079,
+      "file": "horizons-vectors.json.gz",
+      "format": "gzip JSON {jd:[...], geo:{body:[[x,y,z] km]}, helio:{body:[[x,y,z] km]}}",
+      "parameters": {
+        "CENTER": "500@399 (geocentric) or 500@10 (heliocentric)",
+        "COMMAND": "'<target>'",
+        "EPHEM_TYPE": "VECTORS",
+        "OUT_UNITS": "KM-S",
+        "REF_PLANE": "FRAME",
+        "REF_SYSTEM": "ICRF",
+        "START_TIME": "JD -1924231.5",
+        "STEP_SIZE": "7303d",
+        "STOP_TIME": "JD 5371465.5",
+        "TIME_TYPE": "TDB",
+        "VEC_CORR": "LT (geocentric) or NONE (heliocentric)",
+        "VEC_TABLE": "1",
+        "geocentric_targets": {
+          "jupiter": "5",
+          "mars": "4",
+          "mercury": "1",
+          "moon": "301",
+          "saturn": "6",
+          "sun": "10",
+          "uranus": "7",
+          "venus": "2"
+        },
+        "heliocentric_targets": {
+          "earth": "399",
+          "jupiter": "5",
+          "mars": "4",
+          "mercury": "1",
+          "moon": "301",
+          "neptune": "8",
+          "saturn": "6",
+          "uranus": "7",
+          "venus": "2"
+        }
+      },
+      "retrieved": "2026-11-20",
+      "role": "horizons",
+      "rows": 1000,
+      "sha256": "4fda84efa512830df64887044233efad1c73194270cc3dce877b4a5d2cb30e37",
+      "source": "JPL Horizons API (DE441)",
+      "span": "B.C. 9999-MAR-21 to A.D. 9999-DEC-30 (TDB), the span Horizons serves for DE441",
+      "url": "https://ssd.jpl.nasa.gov/api/horizons.api"
+    },
+    {
+      "bytes": 207715,
+      "crosscheck_rows": 5,
+      "file": "kernel-tails.json.gz",
+      "format": "gzip JSON {jd, geo, helio, crosscheck:{jd, geo, helio}} (same layout as horizons)",
+      "retrieved": "2026-11-20",
+      "role": "kernel",
+      "rows": 414,
+      "sha256": "3a6fdfa2367f9f1aeab392fae2dfe5c1a3cec10d483873d0a4e04e2a8058312d",
+      "source": "JPL DE441 kernel de441.bsp via jplephem",
+      "span": "DE441's start (JED -3100015.5) to 9999 BCE, 9999 CE to the end of 15,000 CE; plus the cross-check dates inside Horizons' span"
+    }
+  ],
+  "first_jd": -3100014.5,
+  "kernel": {
+    "bytes": 3307878400,
+    "downloaded": "2026-11-20",
+    "expected_bytes": 3307878400,
+    "jplephem": "2.24",
+    "method": "barycentric segment chains 0->3, 3->399, 3->301, 0->10, 0->n; light time iterated here (tau = |x_target(t - tau) - x_earth(t)| / c, c = 299792.458 km/s), TDB",
+    "note": "downloaded to a scratch directory outside the repository and deleted after the measurement; not committed",
+    "segments": [
+      "0->1",
+      "0->10",
+      "0->2",
+      "0->3",
+      "0->4",
+      "0->5",
+      "0->6",
+      "0->7",
+      "0->8",
+      "0->9",
+      "1->199",
+      "2->299",
+      "3->301",
+      "3->399"
+    ],
+    "sha256": "9a824e6a8ce3d39f8a513b17278ff7b7ad226f964c76d2019b0a51d8808d6ff5",
+    "url": "https://ssd.jpl.nasa.gov/ftp/eph/planets/bsp/de441.bsp"
+  },
+  "licence": "JPL ephemerides are public domain (NASA/JPL); Horizons terms: https://ssd.jpl.nasa.gov/horizons/",
+  "span_hi_jd": 7200062.5,
+  "step_days": 7303
+}

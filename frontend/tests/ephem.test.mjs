@@ -261,3 +261,56 @@ test('overlap 1900-2100 (section 21.7.1): rewind and 3D views against the server
     assert.ok(w.geometric[b] <= 25, `geometric rewind ${b}: ${w.geometric[b]}"`);
   }
 });
+
+// ------------------------------------------------------------------------------------- the DE441 envelope (section 21.7.3)
+import { ENVELOPE } from '../js/blink/ephem-envelope.js';
+const jdOfYear = (y) => T.JD2000 + (y - 2000) * 365.25;   // Julian year numbering of ephem.js (astronomical: 1 BCE = 0)
+
+test('the envelope bins cover the measured span without gaps and every body has a value per bin', () => {
+  const { bins, span, binYears, counts, sources } = ENVELOPE;
+  assert.equal(binYears, 500);
+  assert.ok(bins[0][0] <= T.jyear(span.lo) && T.jyear(span.lo) < bins[0][1]);
+  assert.ok(bins.at(-1)[0] <= T.jyear(span.hi) && T.jyear(span.hi) <= bins.at(-1)[1]);
+  for (let i = 0; i < bins.length; i++) {
+    assert.equal(bins[i][1] - bins[i][0], binYears);
+    assert.equal(Math.abs(bins[i][0] % binYears), 0);
+    if (i) assert.equal(bins[i][0], bins[i - 1][1], 'no gap or overlap');
+  }
+  assert.equal(counts.length, bins.length); assert.equal(sources.length, bins.length);
+  assert.ok(counts.every((c) => c > 0));
+  for (const b of ['sun', 'moon', 'mercury', 'venus', 'mars', 'jupiter', 'saturn', 'uranus']) assert.equal(ENVELOPE.geoDeg[b].length, bins.length, b);
+  for (const b of ['earth', 'moon', 'mercury', 'venus', 'mars', 'jupiter', 'saturn', 'uranus', 'neptune']) assert.equal(ENVELOPE.helioKm[b].length, bins.length, b);
+  assert.equal(ENVELOPE.checked, '2026-11-20');
+});
+
+test('ephemValidity: inside the span the bin and envelope come from the DE441 measurement', () => {
+  const v = E.ephemValidity(jdOfYear(-11999), 'moon');   // 12,000 BCE
+  assert.equal(v.ok, true);
+  assert.ok(v.bin[0] <= -11999 && -11999 < v.bin[1] && v.bin[1] - v.bin[0] === 500);
+  assert.equal(v.errDeg, ENVELOPE.geoDeg.moon[ENVELOPE.bins.findIndex((b) => b[0] === v.bin[0])]);
+  assert.ok(v.errDeg > 1 && v.errDeg < 10, `Moon at 12,000 BCE: ${v.errDeg}`);
+  assert.ok(v.errKm > 1e5);
+  assert.equal(v.source, 'JPL DE441 (kernel)');
+  assert.equal(v.checked, '2026-11-20');
+  const now = E.ephemValidity(2461000.5, 'jupiter');
+  assert.equal(now.ok, true); assert.ok(now.errDeg < 0.05); assert.equal(now.source, 'JPL DE441 (Horizons)');
+  const edge = E.ephemValidity(jdOfYear(-9998.5), 'sun'); assert.equal(edge.ok, true);
+  assert.equal(E.ephemValidity(ENVELOPE.span.lo, 'sun').ok, true);
+  assert.equal(E.ephemValidity(ENVELOPE.span.hi, 'sun').ok, true);
+});
+
+test('ephemValidity: null values for bodies without a geocentric or heliocentric measurement; outside the span ok is false', () => {
+  const mid = jdOfYear(1000);
+  assert.equal(E.ephemValidity(mid, 'neptune').errDeg, null); assert.ok(E.ephemValidity(mid, 'neptune').errKm > 0);
+  assert.equal(E.ephemValidity(mid, 'earth').errDeg, null); assert.ok(E.ephemValidity(mid, 'earth').errKm > 0);
+  assert.equal(E.ephemValidity(mid, 'sun').errKm, null); assert.ok(E.ephemValidity(mid, 'sun').errDeg > 0);
+  for (const y of [-14999, 15001]) {
+    const v = E.ephemValidity(jdOfYear(y), 'moon');
+    assert.equal(v.ok, false, `year ${y}`); assert.equal(v.bin, null); assert.equal(v.errDeg, null); assert.equal(v.errKm, null);
+    assert.equal(v.lo, ENVELOPE.span.lo); assert.equal(v.hi, ENVELOPE.span.hi);
+  }
+});
+
+test('MOON_MEAN_DIAMETER_DEG is the Moon\'s mean angular diameter, about 0.517 degrees', () => {
+  assert.ok(Math.abs(E.MOON_MEAN_DIAMETER_DEG - 0.517) < 0.01, String(E.MOON_MEAN_DIAMETER_DEG));
+});

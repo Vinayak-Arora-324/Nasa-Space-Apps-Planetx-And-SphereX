@@ -1,14 +1,15 @@
-// Sun, Moon and planets for the whole-sky rewind, from 15,000 BCE to 15,000 CE.
+// Sun, Moon and planets for the whole-sky rewind, from 13,201 BCE to 15,000 CE.
 //
 // Planets and the Sun: Simon et al. (1994, A&A 282, 663) mean elements with their long-period trigonometric
 // terms, as in ERFA eraPlan94. Moon: Meeus (1998, ch. 47, after ELP-2000/82), as in ERFA eraMoon98, but
 // carried from the mean ecliptic of date to ICRS with the Vondrak (2011) long-term poles of skytime.js instead
 // of the IAU 2006 polynomial precession (which is fitted near J2000 and diverges over millennia).
 //
-// Geocentric direction error against JPL DE441 (measured by hand with pyerfa and JPL Horizons; see
-// docs/technical-reference.md): Sun <= 0.07 deg, Mercury to Mars <= 0.25 deg, Jupiter and Saturn about 1 deg,
-// and the Moon 0.2 deg at 3000 BCE and about 2 deg at 9900 BCE (not counting the uncertainty of Delta T).
-// Beyond 10,000 BCE (DE441's limit) the errors are extrapolated: Jupiter and Saturn 2-3 deg, the Moon 4-6 deg.
+// Accuracy: ephem.js has been measured against JPL DE441 over its whole valid range, 13,201 BCE to the end of 15,000 CE
+// (DE441's start to 15,000 CE), by backend/scripts/measure_ephem_de441.py. Its result is the generated ephem-envelope.js:
+// the largest geocentric direction error (degrees, what the rewind draws) and heliocentric position error (km, what the
+// 3D view draws) of every body in each 500-year bin, and ephemValidity(jd, body) below reads it. The errors grow away from
+// the present (the Moon about 2 deg by 9900 BCE; Jupiter and Saturn about 1-2 deg) and do not include Delta T.
 // Not modelled: nutation and aberration (the star layer has neither), Saturn's rings in its brightness.
 //
 // The tables and algorithms are transcribed from ERFA 2.0 (src/plan94.c, src/moon98.c):
@@ -23,9 +24,12 @@
 //   permission. THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR
 //   IMPLIED WARRANTIES ARE DISCLAIMED (full text: https://github.com/liberfa/erfa/blob/master/LICENSE).
 import { JD2000, jyear, dot, eclipticPole, equatorPole } from './skytime.js';
+import { ENVELOPE } from './ephem-envelope.js';
 
 const D2R = Math.PI / 180, AS2R = D2R / 3600, TAU = 2 * Math.PI;
 const AU_KM = 149597870.7, AU_M = AU_KM * 1000;
+const MOON_MEAN_DIST_M = 385000560.0;    // moon98's mean Earth-Moon distance (Meeus), m
+const MOON_RADIUS_KM = 1737.4;           // the Moon's radius used by moonTopocentric and MOON_MEAN_DIAMETER_DEG
 const LIGHT_DAY_PER_AU = 0.0057755183;   // light time for one au, days
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const norm = (a) => Math.hypot(a[0], a[1], a[2]);
@@ -333,7 +337,7 @@ function moonEclipticInto(jd, o) {
     const k = n * 5, arg = M_TB[k] * d + M_TB[k + 1] * em + M_TB[k + 2] * emp + M_TB[k + 3] * f;
     vb += M_TB[k + 4] * Math.sin(arg) * ef(M_TB[k + 1]);
   }
-  o.lon = elp + D2R * vel; o.lat = vb * D2R; o.r = (vr + 385000560.0) / AU_M;
+  o.lon = elp + D2R * vel; o.lat = vb * D2R; o.r = (vr + MOON_MEAN_DIST_M) / AU_M;
   return o;
 }
 
@@ -411,7 +415,7 @@ const EARTH_R_AU = 6378.137 / AU_KM;
 export function moonTopocentric(moonP, sunP, zenith) {
   const p = sub(moonP, zenith.map((z) => z * EARTH_R_AU)), r = norm(p);
   const i = angle(sub(sunP, p), [-p[0], -p[1], -p[2]]);   // Sun-Moon-observer angle
-  return { v: unit(p), r, phase: i, k: (1 + Math.cos(i * D2R)) / 2, radius: Math.asin(1737.4 / (r * AU_KM)) / D2R };
+  return { v: unit(p), r, phase: i, k: (1 + Math.cos(i * D2R)) / 2, radius: Math.asin(MOON_RADIUS_KM / (r * AU_KM)) / D2R };
 }
 
 // ------------------------------------------------------------------------------------- heliocentric positions (section 20.4.1)
@@ -456,4 +460,29 @@ export function heliocentric(jd) {
   const planets = {};
   for (const b of Object.keys(BODY_NP)) planets[b] = bodyHeliocentric(jd, b, [0, 0, 0]);
   return { earth: bodyHeliocentric(jd, 'earth', [0, 0, 0]), moon: bodyHeliocentric(jd, 'moon', [0, 0, 0]), planets };
+}
+
+/** The Moon's mean angular diameter (degrees) from its radius and moon98's mean distance: about 0.517. */
+export const MOON_MEAN_DIAMETER_DEG = 2 * Math.asin(MOON_RADIUS_KM / (MOON_MEAN_DIST_M / 1000)) / D2R;
+
+const ENVELOPE_SOURCE = { horizons: 'JPL DE441 (Horizons)', kernel: 'JPL DE441 (kernel)', both: 'JPL DE441 (Horizons and kernel)' };
+/**
+ * Where ephem.js has been measured against JPL DE441 (ephem-envelope.js, section 21.7.3) and how well, for one body at TT
+ * Julian Day jd. body: 'sun', 'moon', 'mercury' ... 'uranus', 'neptune' or 'earth'.
+ * Returns { ok, lo, hi, bin, errDeg, errKm, checked, source }: ok = lo <= jd <= hi (the measured span); bin = [y0, y1], the
+ * Julian-year edges of the 500-year bin holding jd (null when not ok); errDeg = the geocentric direction error envelope of
+ * that bin in degrees (null for neptune and earth, which are never drawn from the Earth); errKm = the heliocentric position
+ * error envelope in km (null for the sun); source = which DE441 source the bin's dates came from.
+ */
+export function ephemValidity(jd, body) {
+  const { span, bins, binYears, geoDeg, helioKm, sources, checked } = ENVELOPE;
+  const ok = jd >= span.lo && jd <= span.hi;
+  const out = { ok, lo: span.lo, hi: span.hi, bin: null, errDeg: null, errKm: null, checked, source: null };
+  if (!ok) return out;
+  const i = Math.min(bins.length - 1, Math.max(0, Math.floor((jyear(jd) - bins[0][0]) / binYears)));
+  out.bin = bins[i].slice();
+  if (geoDeg[body]) out.errDeg = geoDeg[body][i];
+  if (helioKm[body]) out.errKm = helioKm[body][i];
+  out.source = ENVELOPE_SOURCE[sources[i]];
+  return out;
 }

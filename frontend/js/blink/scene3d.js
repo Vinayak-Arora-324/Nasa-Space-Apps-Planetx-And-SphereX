@@ -15,7 +15,7 @@ import { Autopilot, arrivalDistance, suggestSpeed, TURN_SECONDS, autoThrottleSpe
 import { renderStarCard, renderBodyCard } from './scene3d-card.js';
 import { SkyClock, jdNow } from './skyclock.js';
 import { VIEW_JD_RANGE, oscPath, motionSummary } from './scene3d-motion.js';
-import { planetOrbitPath, PLANET_IDS, EARTH_ORBIT_NP } from './ephem.js';
+import { planetOrbitPath, PLANET_IDS, EARTH_ORBIT_NP, ephemValidity, MOON_MEAN_DIAMETER_DEG } from './ephem.js';
 import { loadLayers, saveLayers, layerOf, kindSpec, layers as layerDefs, fmtNum as regFmtNum, childGroups, preferredStarDistance, preferredDistanceRows, gaiaDataRow, isMilkyWay, starEpochRow, starMotionRow, ephemerisRows } from './scene3d-registry.js';
 import { ObjectStore, visibleObjects, framePos, groupState, groupTarget, pickObjects, choosePick, labelCandidates, planGo, hostCountText, kindsPhrase,
   objectStarParams, starValuesFromRecord, resolveStarAliases, preferredStarPlacement, starSignature, billboardItems, lensingItems, lensVisible, homeMarkers, markerPoints, mergeStarSystem,
@@ -1940,7 +1940,16 @@ export class Scene3D {
       mjd: this.store.mjd, payloadMjd: this.payloadMjd, validity: this.store.validity(e.id), mover: this.store.mover(e.id), earthAu: this._earthLive || undefined, members: this._membersCtx(e.o) });
     // a galaxy lists its black holes with a Go there each (they are drawn only when resolved, see _childrenFor)
     const children = e.kind === 'galaxy' ? this._childrenFor(e.id, pinned) : null;
-    renderBodyCard(this.card, { title: c.title, subtitle: c.subtitle, rows: c.rows, notes: c.notes, onGo, goLabel, goDisabled, children });
+    const ex = this._ephemRows(e);
+    let rows = c.rows;
+    if (ex) { const at = c.rows.findIndex((r) => r[0] === 'From you' || r[0] === 'Colour and lighting'); rows = c.rows.slice(); rows.splice(at < 0 ? rows.length : at, 0, ...ex.rows); }
+    renderBodyCard(this.card, { title: c.title, subtitle: c.subtitle, rows, notes: ex && ex.notes.length ? [...(c.notes || []), ...ex.notes] : c.notes, onGo, goLabel, goDisabled, children });
+  }
+  /** The shared ephemeris rows (section 21.7.4) of an Earth, Moon or planet card, at the clock's date: DE441 envelope, geometric convention. Null for other records. */
+  _ephemRows(e) {
+    if (!e || !e.id.startsWith('ss:') || (e.kind !== 'planet' && e.kind !== 'moon')) return null;
+    const body = e.o.name, jd = this.clock.jd;
+    return ephemerisRows({ body, jd, validity: ephemValidity(jd, body.toLowerCase()), convention: 'geometric', moonDiameterDeg: MOON_MEAN_DIAMETER_DEG });
   }
   _updateCard(t) {
     let sel = null, pinned = false;

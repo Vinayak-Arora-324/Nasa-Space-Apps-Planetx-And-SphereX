@@ -160,3 +160,16 @@ test('credits: scene3d-objects re-exports the registry functions, with identical
   assert.equal(O.creditsLine(sources, { nebulae: 2, galaxies: 1 }, extra), 'Credits: OpenNGC · CC BY-SA 4.0 | Galaxy credit | Stars: Gaia DR3 · Credit: ESA/Gaia/DPAC · CC BY-NC 3.0 IGO');
   assert.deepEqual(O.creditItems(sources, null, extra), R.creditItems(sources, null, extra));
 });
+
+test('Earth, Moon and planet cards carry the ephemeris rows after the position rows; nothing for other records', () => {
+  const sc = scene(); sc.clock.setJd(jdOfYear(2050));
+  const mk = (id, kind, name) => ({ id, kind, o: { name } });
+  const mars = sc._ephemRows(mk('ss:mars', 'planet', 'Mars')), moon = sc._ephemRows(mk('ss:moon', 'moon', 'Moon')), earth = sc._ephemRows(mk('ss:earth', 'planet', 'Earth'));
+  for (const x of [mars, moon, earth]) {
+    const labels = x.rows.map((r) => r[0]);
+    assert.deepEqual(labels.slice(0, 2), ['Ephemeris', 'Accuracy']); assert.equal(labels[labels.length - 1], 'Convention');
+    assert.equal(x.rows[x.rows.length - 1][1], 'Geometric position (where it is)'); assert.match(x.rows[1][1], /^Within .* km of JPL DE441 for dates in /); assert.equal(x.rows[1][2], 'measured');
+  }
+  assert.match(moon.rows[0][1], /moon98/); assert.match(earth.rows[0][1], /Earth–Moon barycentre/);
+  assert.equal(sc._ephemRows(mk('nea:b', 'exoplanet', 'b')), null); assert.equal(sc._ephemRows(mk('mp:1', 'dwarf_planet', 'Ceres')), null);
+});

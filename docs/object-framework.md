@@ -1,6 +1,6 @@
 # Object framework for the 3D view (Phase 0)
 
-Status: **approved 2026-11-18** (with the decisions in §14). Phase 0 is implemented; see §15 for what changed during implementation. **Phase 1 (exoplanets, clusters) is designed in §16, approved and implemented 2026-11-18 (decisions in §16.18, implementation notes in §16.19). Phase 2 (nebulae, black holes) is designed in §17, approved and implemented 2026-11-19 (conditions in §17.16, implementation notes in §17.18). Phase 3 (the `cosmos` frame, galaxies, the Milky Way, supermassive black holes) is designed in §18, approved 2026-11-19 (decisions in §18.18) and implemented (§18.19). Phase 4 (fixes and data quality) is designed in §19, approved 2026-11-20 (decisions in §19.14) and implemented (§19.15). Phase 5 (time and behaviour: orbit animation, the general evidence rule for hosted kinds, the cluster member highlight) is designed in §20, approved 2026-11-20 (decisions in §20.17) and implemented (§20.18). Phase 6 ("Turn back the sky" on the shared catalogues, and star motion) is designed in §21, approved 2026-11-20 (decisions in §21.18).**
+Status: **approved 2026-11-18** (with the decisions in §14). Phase 0 is implemented; see §15 for what changed during implementation. **Phase 1 (exoplanets, clusters) is designed in §16, approved and implemented 2026-11-18 (decisions in §16.18, implementation notes in §16.19). Phase 2 (nebulae, black holes) is designed in §17, approved and implemented 2026-11-19 (conditions in §17.16, implementation notes in §17.18). Phase 3 (the `cosmos` frame, galaxies, the Milky Way, supermassive black holes) is designed in §18, approved 2026-11-19 (decisions in §18.18) and implemented (§18.19). Phase 4 (fixes and data quality) is designed in §19, approved 2026-11-20 (decisions in §19.14) and implemented (§19.15). Phase 5 (time and behaviour: orbit animation, the general evidence rule for hosted kinds, the cluster member highlight) is designed in §20, approved 2026-11-20 (decisions in §20.17) and implemented (§20.18). Phase 6 ("Turn back the sky" on the shared catalogues, and star motion) is designed in §21, approved 2026-11-20 (decisions in §21.18) and implemented (§21.19).**
 
 This document defines how every kind of object gets into the 3D fly-through (`frontend/scene3d.html`): one record
 schema shared by backend and frontend, one endpoint that merges live and prebuilt sources, a frontend registry that
@@ -3179,8 +3179,10 @@ and SMBHs; (9) docs and mock server.
 - [x] The README `online` marker (Phase 4, §19.3.2).
 - [x] The cluster member-star highlight (§16.12; Phase 5, §20.9 and §20.18).
 - [x] Orbit animation over time (Phase 5, §20.3–§20.6 and §20.18).
-- [ ] (Phase 6) Migrating "Turn back the sky" onto the shared catalogues.
-- [ ] (Phase 6) Proper motion and space motion of the star layer (Gaia, XHIP context stars, curated star records), which Phase 5 leaves at the catalogue epoch (§20.7, §20.17 item 1).
+- [x] (Phase 6) Migrating "Turn back the sky" onto the shared catalogues (§21.4–§21.5, §21.7–§21.9 and §21.19).
+- [x] (Phase 6) Proper motion and space motion of the star layer (Gaia, XHIP context stars, curated star records), which Phase 5 leaves at the catalogue epoch (§20.7, §20.17 item 1; Phase 6, §21.6 and §21.19: Gaia and XHIP stars move; no curated star record carries a proper motion yet, so those stay fixed and say so).
+- [ ] (Later) HR24 mean cluster motions: a re-snapshot of Hunt & Reffert 2024 with each cluster's mean proper motion and radial velocity, so clusters move by their own motion in both views instead of riding with a member star (§21.18 item 3).
+- [ ] (Later, possible; not designed) The five dwarf planets and the brightest asteroids in "Turn back the sky" near the present, from fixed osculating elements, greyed beyond a window (§21.17 Q6, §21.18 item 6).
 - [x] A general evidence rule for all hosted kinds (§17.15, approval condition 2; Phase 5, §20.8 and §20.18).
 - [x] Gaia-parallax-based HII-region distances (§17.4; Phase 4, §19.4: Shen et al. 2025).
 - [x] Whatever Q1 decides about the Gaia NC term and EDD's terms, applied repository-wide (Phase 4, §19.8).
@@ -5536,3 +5538,188 @@ earlier part of §21 says otherwise, this section wins.
      measurement, so the envelope is measured once, on the final `ephem.js`.
 6. **Small bodies in the rewind: approved, not shown.** The dwarf-planet alternative goes on §18.16 as a possible later
    item, not designed.
+
+### 21.19 Implementation notes (2026-11-22)
+
+Built in the slices of §21.15, in this order: B (pm and RV in the 3D star payload), P (the parity harness and its
+baseline at `e4b6943`), D (the deep-sky id table and `rewind-dso.json`), X1 (the rewind builds on the snapshot
+pattern), M (`starmotion.js`), E1 (one Earth), E2 (the DE441 measurement), G (the shared registry rows and credits), R3
+(moving 3D stars), R1 (the rewind on the clock, records, cards, valid range and footer) and X2 (removal after parity),
+plus one fix from the browser checks. After each slice both suites, the parity harness and `--check` on every dataset
+were run. Final state: backend `uv run pytest` 1091 passed, 20 skipped; `node --test frontend/tests/*.test.mjs` 434 of 434; `--check` byte-identical on all 11 datasets with one (`build_objects_bh`, `_fixture`, `_galaxies`, `_hr23`, `_nea`, `_nebulae`, `_smbh`, `build_rewind_dso`, `build_rewind_sky`, `build_rewind_stars`, and `measure_ephem_de441`: "ephem-envelope.js matches (1414 dates)"); `build_milkyway.py` has no `--check`.
+
+**What changed from the design**
+- **Overlap bounds** (§21.7.1). The 3D client against the server holds to **25″**, not 16″: a dense scan of 600 dates
+  over 1900–2100 gives Venus 21.9″ (Mercury 12.5″, Mars 11.3″), all of it Earth's definition (`plan94(EMB) −
+  Moon/(1+EMRAT)` against `epv00`) while Venus is within 0.27 au. The "≤ 1″ after removing light time" bound became an
+  identity: with one Earth, the rewind's geometric directions and the 3D view's are the same vectors (difference
+  < 1e-6″). Rewind against the server: at most **43.1″** over the 20 fixture dates (bound 60″).
+- **One Earth** (§21.7.2) moved the rewind's Sun by up to 6.9″, Venus 24.8″ and Mars 17.6″ at the parity cases. These
+  are 25 of the harness's intended entries. The change landed before the dense DE441 measurement (§21.18 item 5).
+- **Barnard's star.** XHIP's proper motion (about 10.31″/yr) takes it **19.85′** from 2016 to 1900, against the
+  design's 20.1′ from Gaia's 10.39″/yr; the `starmotion.js` test allows ±0.3′. In the 3D view the Gaia star measured
+  **19.94′** at 1900 and **14.62′** at 2100 on screen against its neighbours (which also move), against the design's
+  20.1′ and 14.5′.
+- **The Double Cluster's card** says "With NGC 884, 24.5′ east": that is the distance between the two HR24 centres.
+  The design's 25.1′ was measured from the hand-listed point.
+- **`ids.json` keeps each entry's old hand-listed position** (`hand`, RA and Dec at J2000) for the build report's offsets
+  and the harness's intended differences. 47 Tucanae's label direction is built from OpenNGC with `direction_from:
+  NGC0104`. Neither is drawn.
+- **The Coalsack stays on OpenNGC's C099** (§21.18 item 3). At Sydney in mid-May at 21:00, in 1 CE, 2026, 3000 BCE and
+  10,000 BCE, zoomed to 25°, its label and ring sit in the darker, mottled part of the SPHEREx map just east of Acrux,
+  about 1° from the star. The old hand-placed label sat 68′ further into the same region. In the 1–5 µm map the cloud
+  is a faint mottling, not the sharp hole it is in visible light; it does not clearly miss the patch, so the hand
+  position was not brought back and the card says nothing about it.
+- **3D star positions on the CPU** (§21.6.2). The shader moves the stars (`a_pos + a_vel·u_dtYears`, a 10-float vertex,
+  stride 40 bytes). The CPU copy used for picking, labels and hosted records is refilled once per date change
+  (`perf.starPosMs`, about 0.3 ms for 20,000 stars), not per pick. Hosted records (planets around a Gaia star) re-read
+  their host every time the sky date moves more than a year, and when the clock settles.
+- **Rewind cards** use the registry's card model without its "From you" and "Look" rows (`REWIND_DROP_ROWS`), which
+  only make sense in 3D. The Pleiades card keeps the catalogue's "Members 1,721", but the 3D-only member highlight is
+  not offered.
+- **The footer** in rewind mode is `creditsText(creditsFor(drawn records + XHIP))`, the same function as the 3D view
+  (§21.18 item 4). It is long: at 1280 px with the Pleiades or Crux up it runs to three lines (HR24, OpenNGC with the PN
+  and HII-region distance credits, XHIP, Gaia), and the Gaia credit repeats once per Gaia-derived dataset, as it does in
+  the 3D view.
+- **Valid-range labels** name calendar years: the DE441 boundary JDs (−3,100,015.5 and 8,000,016.5) are converted with
+  `calendarFromJd` rather than `jyear`, so the card reads "before 13,201 BCE" rather than "13,200 BCE" (fixed after the
+  first browser check, `a4a8c38`).
+
+**The DE441 measurement** (`measure_ephem_de441.py`, §21.7.3, §21.18 item 1)
+- Horizons (DE441 through `horizons.api`, `REF_PLANE=FRAME`, `VEC_CORR=LT` geocentric) serves 9999-03-21 BCE to
+  9999-12-30 CE only: 1,000 dates. The kernel covers the tails, 13,201–9999 BCE and 9999–15,000 CE: 414 dates. The
+  envelope is built from **1,414 dates** per body.
+- The kernel: `de441.bsp`, **3,307,878,400 bytes**, SHA-256
+  `9a824e6a8ce3d39f8a513b17278ff7b7ad226f964c76d2019b0a51d8808d6ff5`, downloaded 2026-11-20 to a scratch directory
+  outside the repository after checking the free space, read with `uv run --with jplephem`, and deleted afterwards.
+  URL, size, hash and date are in `backend/data/sources/ephem-de441/SOURCE.json`. Committed: `horizons-vectors.json.gz`
+  (480 KB) and `kernel-tails.json.gz` (208 KB), and the generated `frontend/js/blink/ephem-envelope.js`. `--check`
+  rebuilds the envelope from these alone; `--refresh --kernel PATH` refuses to run without the kernel.
+- **Cross-check**, at 5 dates both cover: the kernel and Horizons agree to **≤ 0.0005″ and < 1 m**, far inside the
+  envelope's rounding, so the work went on.
+- Results: the Moon reaches **3.574° at 12,000 BCE**, and the oldest bin has Moon 3.954° and Saturn 3.579°. Between 1000
+  and 3000 CE every body is within 0.025°. At 8000 BCE the Moon's card reads "Within 1.24° (about 2.4 Moon widths) of
+  JPL DE441 for dates in 8,001–7,501 BCE (measured 2026-11-20)".
+- The valid range is 13,201 BCE – 15,000 CE in both views. Only 15,000–13,201 BCE is greyed in the rewind.
+
+**Parity** (§21.9). The harness runs the real `Rewind` in node against a recording canvas and a sphere stub. It has 48
+landed cases (8 dates × 6 places at 22:00, plus Giza at 05:30 and 17:30) and 3 whirls; the baseline is
+`baseline-e4b6943.json.gz` (846 KiB). **106 intended entries** in `intended.json`, each with its reason and section:
+
+| Count | Intended difference |
+|---|---|
+| 56 | deep-sky positions from shared records |
+| 25 | one Earth |
+| 16 | greyed bodies before 13,201 BCE |
+| 6 | the legend's extrapolation note |
+| 1 | the Double Cluster's marker |
+| 1 | 47 Tucanae |
+| 1 | the whirl in TT: one HUD year frame changes |
+
+- No label is dropped or gained, and nothing outside these entries changes. The deep-sky offsets match the design: for
+  example the Hyades 12.9′ (including the anchor star's motion from 2000 to 2016) and the Coalsack 67.7′ (19.5 px).
+- The harness draws only priority-1 labels at its field of view, so the Coalsack, ω Centauri and the Beehive were
+  checked in the browser instead (below).
+- X2 removed the old list only after this passed: `rewind-sky.json`'s `dsos`, `MESSIER`, `ANCHOR`, `EXTRA_DSO`, the
+  Messier snapshot, and the duplicate star-motion functions in `skytime.js`. `rewind-sky.json` went from 97,613 to
+  94,560 bytes.
+
+**Browser checks** (2026-11-20 to 2026-11-22). Setup:
+- this tree on :8011, and `e4b6943` (`main` before Phase 6) on :8012 in its own worktree, sharing the cache;
+- a headed Chromium on the real Wayland display, foreground tab, real-time rAF;
+- 1280 × 800 unless stated.
+
+Results:
+- **Parity screenshots,** old against new (Giza 3000 BCE 22:00, Sydney 1 CE, Fairbanks 15,000 CE, Giza 2026 17:30, and
+  the whirl at 25/50/75 %): the same sky. The new build differs only in the footer credits (which lift the bar by 55–95
+  px, depending on how many lines they take), the small deep-sky shifts above (the Beehive's label moves 19′), and greyed bodies at 15,000 BCE. At mid-whirl
+  both read 1247 BCE with the same trails.
+- **Cards.**
+  - Pleiades: the drift row "Drawn moved with its member star Alcyone (HIP 17702, XHIP space motion)", Members 1,721,
+    and a Data row with the Gaia credit.
+  - M31: CF4 759 ± 23 kpc, with the distances not used.
+  - 47 Tucanae: no record, with its note.
+  - ω Centauri: Sydney in May, 73° up.
+  - Beehive: Giza in March.
+  - Mars at 12,000 BCE: measured, "Within 0.67° of JPL DE441 for dates in 12,001–11,501 BCE".
+  - Mars at 15,000 BCE: "extrapolated beyond its valid range (no comparison with JPL DE441 before 13,201 BCE)",
+    illustrative, with the HUD note.
+  - Behaviour: Esc closes the card, and so does the start of a whirl.
+  - Layout: at 375 px the card is a sheet (top 351, bottom 676) above the bar (top 686), below the HUD year (bottom 134);
+    at 768 px it ends at 608 against the bar's 618.
+- **The footer:** the Gaia credit with the Pleiades up; OpenNGC, EDD and XHIP only at Giza at 3000 BCE (M31 and Uranus
+  drawn). The home view's line comes back on exit.
+- **3000 BCE and back** through the real buttons (Turn back the sky, then Back to the whole sky): the input layer, HUD
+  and card hide on exit. The home sky view's footer, place markers and drift are as before.
+- **Jupiter where the ephemerides overlap:** its direction in `solarSystem` (rewind, light time) against the 3D Stars
+  scene's placement (server-anchored, geometric) on four 2026 dates (the payload's and three others): **8.6–8.7″**
+  (bound 60″).
+- **3D moving stars:**
+  - Barnard's star, as above, from a 0.5° cone (cold load 14 s). Its card: "Position epoch 2016.0 (Gaia DR3)" and
+    "Motion: proper motion and radial velocity applied (drawn at 31 Dec 2099)".
+  - The time bar reads "Stars moved by their measured motions (radial velocities for 3911 of 9793)".
+  - The exoplanet group follows its host.
+- **Frame time:**
+  - The 3D view at the Pleiades (20,000 Gaia stars), mean and p95:
+
+    | Build | Paused | Clock at 10 yr/s | Motion cost |
+    |---|---|---|---|
+    | New | 16.67 / 16.7 ms | 16.81 / 16.7 ms | `motionMs` 0.263, `starPosMs` 0.295 |
+    | Old (`e4b6943`) | 16.67 / 16.7 ms | 17.02 / 16.8 ms | `motionMs` 2.924 |
+
+    The cold load was 40.4 s against the old build's 5.8 s warm, because the cache bump makes every cone cold once.
+  - "Turn back the sky", Giza tonight to 3000 BCE, then 3 s landed: headed Chromium, real-time rAF, the new and old
+    builds alternated twice. The rAF interval swings between runs on both builds alike (whirl mean 45–55 ms, landed
+    29–39 ms on a laptop whose load was still falling), so the rewind's own cost was timed inside `rewind.frame`:
+
+    | Build | Whirl, `rewind.frame` mean / p95 | Landed, mean / p95 |
+    |---|---|---|
+    | New | 2.63 / 4.1 ms, 2.50 / 3.9 ms | 1.87 / 2.7 ms, 1.86 / 2.4 ms |
+    | Old (`e4b6943`) | 2.49 / 3.6 ms, 2.77 / 4.1 ms | 1.89 / 2.8 ms, 1.89 / 2.3 ms |
+
+    The clock, cards, hit list and credit footer add nothing measurable. The rest of the interval is the sphere's
+    tile drawing, the same on both builds.
+  - The Galactic Centre's 3D frame time was not measured: its cone did not load (see Left rough).
+- **Regression:**
+  - TRAPPIST-1 with the clock playing: "Moving: 7 planets and the Moon · 2,003 small bodies · 9 exoplanets ◌ · Stars
+    moved by their measured motions (radial velocities for 8536 of 23094)".
+  - The Pleiades member highlight: 580 highlighted.
+  - Orion: no errors.
+  - M31: the Andromeda Galaxy's card; 20,000 stars; no errors.
+  - M87: its card; the flight to it passes into `cosmos` and ends there.
+  - The LMC: its card; the flight ends in the `galaxy` frame, as it should at about 50 kpc (inside the 40–60 kpc
+    band, entered from the galaxy side).
+  - The Galactic Centre: the Sgr A* card, 2,361 records, no page errors, but 0 Gaia stars. GAVO answered HTTP 500 and
+    every ESA tile failed, so `/api/scene3d` returned 502 after about 10 minutes; the old build gave the same 502 for
+    the same cone (10 m 49 s). The LMC's cone failed the same way in this session (0 stars after 600 s), and the old build's GAVO query for it got the same HTTP 500. The page
+    stays usable with "Gaia stars loading…".
+  - These four ran in headless Chromium (SwiftShader): the headed windows were closed under the runs (no crash and no
+    OOM in the logs), so the functional checks moved off the desktop. Frame times stayed headed.
+- **The Evidence view** at each patch: at all seven (TRAPPIST-1, the Pleiades, Orion, the Galactic Centre, M31, M87, the LMC)
+  the evidence chip shows, there are no page errors, and the stars keep moving with Evidence on (the clock at 10 yr/s
+  for 2 s moved `_dtYears` by 8.8–20 years, the spread being SwiftShader's frame rate). At the Galactic Centre the
+  count of exoplanets drawn drops from 112 to 110 with Evidence on, the illustrative ones leaving; the other counts are
+  unchanged, as the rule says.
+- **Credits line** at 375, 768 and 1280 px on both pages: no horizontal scroll at any width (`scrollWidth` equals
+  the window); nothing overlaps the bar or the time bar.
+  - Home view: one line.
+  - Rewind at Giza, 2026, Pleiades up: 713 characters. Three lines at 1280 px (718–776, bar bottom 708); at 768 px
+    682–785 (bar bottom 672). At 375 px it is a 48 px scroll box under the bar (750–798, bar bottom 740), the same
+    behaviour as the 3D view's credits line there (560–610 under the time bar's 554).
+  - The home view's click-to-fly still opens `scene3d.html` at the clicked point.
+
+**Left rough**
+- **Gaia upstreams.** GAVO's TAP answered HTTP 500 to the Galactic Centre cone (old and new column sets alike, about a
+  20 s upstream timeout) and sometimes to Barnard's 3° cone. The ESA tile fallback is slow or incomplete there: 18 tiles
+  failed for the Barnard cone, and the old build had 0 stars at the Galactic Centre after 406 s. This is not a Phase 6
+  regression, but the cache bump means every cone is cold once after deploy. In this session the Galactic Centre and the LMC cones failed outright on both builds (502), so on the deployed site those patches may load without Gaia stars until the upstreams recover. Only cones that succeed are stored, so a later visit retries (a failed ESA tile after 10 minutes, `GAIA3D_TILE_FAIL_TTL_S`).
+- **The footer is verbose** (three lines at 1280 px), with the Gaia credit repeated per dataset. This is the same
+  function as the 3D view, and its §19.15 "payload, not drawn" issue is left alone (§21.18 item 4).
+- **The harness covers only priority-1 labels**; priority-2 and -3 labels rely on the browser checks.
+- **The greyed Moon** before 13,201 BCE uses the same grey palette as the planets. It reads, but it is plain.
+- **`starPosMs`** refills 20,000 positions on every date change, so a playing clock pays it every frame (0.3 ms here).
+  A lazy refill on pick would remove that.
+- **The rewind's whirl frame time** on this machine was not a clean 16.7 ms on either build: the rAF interval during the whirl is 45–55 ms, with the rewind's own work
+  at 2.5–2.8 ms. The remainder is the sphere's tile drawing, which Phase 6 did not touch.
+- **At 375 px the rewind footer** is a 48 px scroll box under the bar, as the 3D view's is. It works, but three lines
+  of credits in a scroll box are easy to miss..

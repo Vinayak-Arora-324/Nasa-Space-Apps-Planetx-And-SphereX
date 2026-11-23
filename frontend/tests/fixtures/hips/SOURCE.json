@@ -1,0 +1,30 @@
+{
+  "file": "hips-fixture.json",
+  "made": "2026-11-23",
+  "generator": "frontend/dev/make_hips_fixture.py",
+  "command": "uv run --with astropy-healpix --with numpy python frontend/dev/make_hips_fixture.py   (add --with pillow --with scipy and --measure-stars [DIR] to redo the real-star measurement; needs network)",
+  "packages": { "astropy-healpix": "2.0.1", "numpy": "2.5.4", "pillow": "13.0.0", "scipy": "1.18.1", "python": "3.13" },
+  "hips_package": "not used: `uv run --with hips` fails to build (needs the unavailable `imp`); the tile layout is implemented in the generator from the standard and confirmed on real tiles",
+  "contents": {
+    "samples": "200 (k, n, x, y) -> (ra, dec): pixel centres of order k+9 from astropy_healpix.healpix_to_lonlat (NESTED), index n*4^9 + interleave(row -> even bits, col -> odd bits)",
+    "ang2pix": "120 random positions at nside 2^0..2^18 -> NESTED index (lonlat_to_healpix)",
+    "ellipses": "24 cases (12 objects x 2 orders): the order-k tiles of HEALPix.cone_search_lonlat on the bounding circle (radius = major/2), and the subset whose tile centre is inside the gnomonic ellipse",
+    "stars": "11 (star, order) measurements on real tiles, below"
+  },
+  "convention": {
+    "pixel_index": "nested index at order k+9 = n * 4^9 + s; s = Z-order interleave, row bits at EVEN positions (HEALPix ix), column bits at ODD positions (iy)",
+    "image": "row = ix, column = iy; row 0 is the TOP of the JPEG as a browser decodes it; no flips",
+    "tileDir_coordinates": "x = column / 512, y = row / 512 (y = 0 at the top). Texture: createImageBitmap, UNPACK_FLIP_Y false -> u = x, v = y"
+  },
+  "real_data_verification": {
+    "done": "2026-11-23, once, offline afterwards",
+    "tiles": "https://irsa.ipac.caltech.edu/data/hips/CDS/DSS2/color/Norder{k}/Dir{d}/Npix{n}.jpg (HiPS release 2019-05-07), k = 3..6; not committed (kept in the session scratchpad)",
+    "method": "Pillow decode to luminance, gaussian blur 1 px, the connected region above 0.9 x max around the global maximum, luminance-weighted centroid (row, col, row 0 at top) against the catalogue (ra, dec) mapped through the astropy layout (and, in the JS test, through tileDir). Catalogue positions are J2000 as typed, proper motion not applied.",
+    "result": "the stars sit at row = ix, col = iy to 0.1-0.8 tile px (Betelgeuse 0.81, Rigel 0.55, Vega 0.22 / 0.24, Aldebaran 0.27, Regulus 0.20, Bellatrix 0.39, Saiph 0.11, Mintaka 0.18, Alnilam 0.38); Sirius 1.8 px at k=3 (51.5 arcsec/px) = its proper motion over the plates' ~50 years (about 1.3 arcsec/yr)",
+    "excluded": {
+      "k=6 for every star and k>=5 for the brightest (Rigel, Sirius, Arcturus)": "the saturated blob is 8,000 to 48,000 px with an asymmetric halo, so its centroid is biased by 10 to 30 px (the pixel scale is 6.4 arcsec at k=6 and the star is a disc of ~1 arcmin)",
+      "Alnitak, Mintaka and Alnilam at k=3,4": "the tile holds several saturated Orion stars and the Horsehead region; the global maximum is another object",
+      "Arcturus": "proper motion 2.3 arcsec/yr, about 2 arcmin since the plates"
+    }
+  }
+}

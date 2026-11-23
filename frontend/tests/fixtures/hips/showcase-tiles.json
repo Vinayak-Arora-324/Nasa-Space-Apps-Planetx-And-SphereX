@@ -1,0 +1,222 @@
+[
+ {
+  "label": "M42",
+  "id": "ongc:NGC1976",
+  "device": "desktop",
+  "order": 5,
+  "tiles": [
+   5359,
+   5701
+  ]
+ },
+ {
+  "label": "M42",
+  "id": "ongc:NGC1976",
+  "device": "phone",
+  "order": 4,
+  "tiles": [
+   1339,
+   1425
+  ]
+ },
+ {
+  "label": "M31",
+  "id": "ongc:NGC0224",
+  "device": "desktop",
+  "order": 4,
+  "tiles": [
+   163,
+   166,
+   169,
+   172
+  ]
+ },
+ {
+  "label": "M31",
+  "id": "ongc:NGC0224",
+  "device": "phone",
+  "order": 3,
+  "tiles": [
+   40,
+   41,
+   42,
+   43
+  ]
+ },
+ {
+  "label": "M51",
+  "id": "ongc:NGC5194",
+  "device": "desktop",
+  "order": 8,
+  "tiles": [
+   176429,
+   176431,
+   176440,
+   176442
+  ]
+ },
+ {
+  "label": "M51",
+  "id": "ongc:NGC5194",
+  "device": "phone",
+  "order": 7,
+  "tiles": [
+   44107,
+   44110
+  ]
+ },
+ {
+  "label": "Crab",
+  "id": "ongc:NGC1952",
+  "device": "desktop",
+  "order": 9,
+  "tiles": [
+   1547855,
+   1547877,
+   1547888
+  ]
+ },
+ {
+  "label": "Crab",
+  "id": "ongc:NGC1952",
+  "device": "phone",
+  "order": 8,
+  "tiles": [
+   386963,
+   386969,
+   386972
+  ]
+ },
+ {
+  "label": "LMC",
+  "id": "ongc:ESO056-115",
+  "device": "desktop",
+  "order": 2,
+  "tiles": [
+   129,
+   132,
+   146,
+   152
+  ]
+ },
+ {
+  "label": "LMC",
+  "id": "ongc:ESO056-115",
+  "device": "phone",
+  "order": 1,
+  "tiles": [
+   32,
+   33,
+   36,
+   38
+  ]
+ },
+ {
+  "label": "SMC",
+  "id": "ongc:NGC0292",
+  "device": "desktop",
+  "order": 4,
+  "tiles": [
+   2080,
+   2081,
+   2082,
+   2083
+  ]
+ },
+ {
+  "label": "SMC",
+  "id": "ongc:NGC0292",
+  "device": "phone",
+  "order": 3,
+  "tiles": [
+   520
+  ]
+ },
+ {
+  "label": "M33",
+  "id": "ongc:NGC0598",
+  "device": "desktop",
+  "order": 6,
+  "tiles": [
+   2154,
+   2155,
+   2240,
+   2241
+  ]
+ },
+ {
+  "label": "M33",
+  "id": "ongc:NGC0598",
+  "device": "phone",
+  "order": 5,
+  "tiles": [
+   538,
+   560
+  ]
+ },
+ {
+  "label": "M8",
+  "id": "ongc:NGC6523",
+  "device": "desktop",
+  "order": 6,
+  "tiles": [
+   28890,
+   28891
+  ]
+ },
+ {
+  "label": "M8",
+  "id": "ongc:NGC6523",
+  "device": "phone",
+  "order": 5,
+  "tiles": [
+   7222
+  ]
+ },
+ {
+  "label": "Centaurus A",
+  "id": "ongc:NGC5128",
+  "device": "desktop",
+  "order": 7,
+  "tiles": [
+   173049,
+   173051,
+   173052,
+   173054
+  ]
+ },
+ {
+  "label": "Centaurus A",
+  "id": "ongc:NGC5128",
+  "device": "phone",
+  "order": 6,
+  "tiles": [
+   43262,
+   43263
+  ]
+ },
+ {
+  "label": "NGC 253",
+  "id": "ongc:NGC0253",
+  "device": "desktop",
+  "order": 7,
+  "tiles": [
+   66615,
+   66621,
+   66658,
+   66664
+  ]
+ },
+ {
+  "label": "NGC 253",
+  "id": "ongc:NGC0253",
+  "device": "phone",
+  "order": 6,
+  "tiles": [
+   16653,
+   16655,
+   16664,
+   16666
+  ]
+ }
+]

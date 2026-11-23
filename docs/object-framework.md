@@ -1,6 +1,6 @@
 # Object framework for the 3D view (Phase 0)
 
-Status: **approved 2026-11-18** (with the decisions in §14). Phase 0 is implemented; see §15 for what changed during implementation. **Phase 1 (exoplanets, clusters) is designed in §16, approved and implemented 2026-11-18 (decisions in §16.18, implementation notes in §16.19). Phase 2 (nebulae, black holes) is designed in §17, approved and implemented 2026-11-19 (conditions in §17.16, implementation notes in §17.18). Phase 3 (the `cosmos` frame, galaxies, the Milky Way, supermassive black holes) is designed in §18, approved 2026-11-19 (decisions in §18.18) and implemented (§18.19). Phase 4 (fixes and data quality) is designed in §19, approved 2026-11-20 (decisions in §19.14) and implemented (§19.15). Phase 5 (time and behaviour: orbit animation, the general evidence rule for hosted kinds, the cluster member highlight) is designed in §20, approved 2026-11-20 (decisions in §20.17) and implemented (§20.18). Phase 6 ("Turn back the sky" on the shared catalogues, and star motion) is designed in §21, approved 2026-11-20 (decisions in §21.18) and implemented (§21.19).**
+Status: **approved 2026-11-18** (with the decisions in §14). Phase 0 is implemented; see §15 for what changed during implementation. **Phase 1 (exoplanets, clusters) is designed in §16, approved and implemented 2026-11-18 (decisions in §16.18, implementation notes in §16.19). Phase 2 (nebulae, black holes) is designed in §17, approved and implemented 2026-11-19 (conditions in §17.16, implementation notes in §17.18). Phase 3 (the `cosmos` frame, galaxies, the Milky Way, supermassive black holes) is designed in §18, approved 2026-11-19 (decisions in §18.18) and implemented (§18.19). Phase 4 (fixes and data quality) is designed in §19, approved 2026-11-20 (decisions in §19.14) and implemented (§19.15). Phase 5 (time and behaviour: orbit animation, the general evidence rule for hosted kinds, the cluster member highlight) is designed in §20, approved 2026-11-20 (decisions in §20.17) and implemented (§20.18). Phase 6 ("Turn back the sky" on the shared catalogues, and star motion) is designed in §21, approved 2026-11-20 (decisions in §21.18) and implemented (§21.19). Phase 7 (true gravitational lensing, real image billboards, credits shown once) is designed in §22, awaiting approval (open questions in §22.15).**
 
 This document defines how every kind of object gets into the 3D fly-through (`frontend/scene3d.html`): one record
 schema shared by backend and frontend, one endpoint that merges live and prebuilt sources, a frontend registry that
@@ -1871,6 +1871,12 @@ So a source exists, and Phase 2 still ships procedural looks. Real images need:
 
 That is a feature of its own, recorded in §17.15.
 
+**Phase 7 change (§22.7.2–§22.7.3):** DSS is no longer excluded. One rule now covers every non-commercial term: an NC
+source (Gaia DR3, EDD, DSS) is accepted while Space Maps is non-commercial education, if it is credited and labelled
+wherever it is shown, recorded in `LICENSE.md`, and listed under LICENSE's "Before any commercial use". For DSS this
+includes the CC BY-NC-SA 4.0 share-alike duty for renders we share, and the ODbL notice for the CDS HiPS. Phase 7
+uses the DSS2 colour HiPS (pending Q3); press images stay a possible later item.
+
 ### 17.7 Schema and validator changes (changes §2, §3, §6)
 
 All additive; the schema stays at version 1.
@@ -3173,8 +3179,9 @@ and SMBHs; (9) docs and mock server.
   preferring tiled sky surveys.
 
 - [x] §18.19's "Left rough" list (Phase 4, §19.3.3–§19.3.8 and §19.15).
-- [ ] (Phase 7) Real image billboards (§17.6.4), preferring tiled sky surveys with proper sky alignment over press images, licence permitting.
-- [ ] (Phase 7) True gravitational lensing of the background (§17.9).
+- [ ] (Phase 7) Real image billboards (§17.6.4), preferring tiled sky surveys with proper sky alignment over press images, licence permitting (designed in §22.7–§22.10).
+- [ ] (Phase 7) True gravitational lensing of the background (§17.9; designed in §22.4–§22.6).
+- [ ] (Phase 7) Shared credits shown once in both views (§22.3).
 - [x] `EVIDENCE_HIDES_FEATURES` (Phase 4, §19.3.1).
 - [x] The README `online` marker (Phase 4, §19.3.2).
 - [x] The cluster member-star highlight (§16.12; Phase 5, §20.9 and §20.18).
@@ -3182,6 +3189,7 @@ and SMBHs; (9) docs and mock server.
 - [x] (Phase 6) Migrating "Turn back the sky" onto the shared catalogues (§21.4–§21.5, §21.7–§21.9 and §21.19).
 - [x] (Phase 6) Proper motion and space motion of the star layer (Gaia, XHIP context stars, curated star records), which Phase 5 leaves at the catalogue epoch (§20.7, §20.17 item 1; Phase 6, §21.6 and §21.19: Gaia and XHIP stars move; no curated star record carries a proper motion yet, so those stay fixed and say so).
 - [ ] (Later) HR24 mean cluster motions: a re-snapshot of Hunt & Reffert 2024 with each cluster's mean proper motion and radial velocity, so clusters move by their own motion in both views instead of riding with a member star (§21.18 item 3).
+- [ ] (Later) Turn back the sky: whirl frame time (45–55 ms rAF on both builds, the sphere's tile drawing; §21.19).
 - [ ] (Later, possible; not designed) The five dwarf planets and the brightest asteroids in "Turn back the sky" near the present, from fixed osculating elements, greyed beyond a window (§21.17 Q6, §21.18 item 6).
 - [x] A general evidence rule for all hosted kinds (§17.15, approval condition 2; Phase 5, §20.8 and §20.18).
 - [x] Gaia-parallax-based HII-region distances (§17.4; Phase 4, §19.4: Shen et al. 2025).
@@ -5723,3 +5731,731 @@ Results:
   at 2.5–2.8 ms. The remainder is the sphere's tile drawing, which Phase 6 did not touch.
 - **At 375 px the rewind footer** is a 48 px scroll box under the bar, as the 3D view's is. It works, but three lines
   of credits in a scroll box are easy to miss..
+
+## 22. Phase 7: lensing and real images (design)
+
+Status: **designed 2026-11-23, awaiting approval** (open questions in §22.15). Sections of §1–§21 that Phase 7
+changes will carry a "Phase 7 change" note pointing here. Where this section and an earlier one disagree, this one wins.
+
+Phase 7 is the last follow-up phase of §18.16. It has two checklist items and one fix:
+- **slice 0, credits:** the 3D view and "Turn back the sky" repeat the Gaia credit once per dataset, so the 3D footer
+  runs to three lines at 1280 px. Each shared credit is shown once (§22.3);
+- **true gravitational lensing** of what lies behind a black hole: stars, the Milky Way glow, and the cluster, nebula
+  and galaxy billboards, from the point-lens deflection (§22.4–§22.6);
+- **real image billboards** from tiled sky surveys (HiPS), placed on the catalogue ellipse as seen from the Sun (§22.7–§22.10).
+
+Out of scope:
+- the whirl frame time of "Turn back the sky" (a later item in §18.16);
+- HR24 mean cluster motions;
+- small bodies in the rewind;
+- images or lensing in "Turn back the sky": nothing new there this phase.
+
+§19.15's "payload, not drawn" issue in the 3D credits stays as it is (§22.3.3, Q6).
+
+Every external fact below was checked live on **2026-11-23, 12:13–12:35 UTC**. The CDS HiPS servers were down for the
+whole window (§22.2), so facts that only CDS serves are marked unchecked.
+
+### 22.1 Decisions at a glance
+
+| Question | Decision |
+|---|---|
+| Repeated credits | A client table splits each dataset's credit into its own part and named **shared parts** (Gaia, OpenNGC, Cosmicflows-4). Each shared part is shown once, in both views. A test reads every manifest and fails if a name in its credit is covered by neither part (§22.3). |
+| Where lensing is computed | **In each layer's own shader, not in a post-process pass.** Stars use a forward map in `STAR_VS`, with each star's own distance. The Milky Way glow uses an inverse map in `SKY_FS`, with sources at infinity. Billboards use an inverse map in their fragment shaders, with each item's own distance. No new render target (§22.4). Q1. |
+| The deflection | Point lens. The Schwarzschild weak-field series runs to third order for impact parameters ≥ 2 b_crit. Inside that, the existing illustrative shadow and photon ring remain. The halo goes; the real bending replaces it (§22.5). |
+| Sources: at infinity or at their own distance | At their own distance (D_ds/D_s per source) for stars and billboards; at infinity for the Milky Way glow. A source in the lens's own system (D_ds ≈ 0: its host galaxy, its companion star) is not bent (§22.4.2). |
+| Moving stars | Bent in the vertex shader after the §21.6.2 motion, so they need no CPU pass. Each frame uploads only the lens uniforms (≤ 4 × 2 vec4) (§22.4.3). |
+| True scale or enlarged | Lensing is **real** exactly when the look is at true size (factor 1, shadow ≥ 9 px, not capped). When **enlarged ×N**, it is drawn "as seen from N times closer": θ_E,drawn = √N · θ_E,true. It is tapered to zero between 3 and 6 θ_E,drawn, and it is illustrative. When **capped**, the bending is confined to the look's 4·px quad. A **marker-only** black hole gets none (§22.5.3). Q2. |
+| Evidence view | Only true-scale bending is shown (tier `inferred`: catalogue mass and GR), with the marker. The shadow, ring, disc and any enlarged bending are off (§22.11). |
+| Cost and fallback | Lensing needs no float or render-target support, so it also runs on the LDR path. Budget: +1 ms mean and +2 ms p95 at 1280 × 800. An automatic fallback to the §17.9 look (no bending) applies on slow GPUs, with `?lens=0` to force it (§22.6). |
+| Image survey | **DSS2 colour** (the CDS HiPS: optical, whole sky, 0.8″ at order 9), served by 6 hosts: IRSA, ESA, MAST S3, CASDA, CDS and CDS-bis. 2MASS colour and SPHEREx DR1 were considered (§22.7). Q3. |
+| Licence rule | A single rule covers NC terms: **non-commercial and share-alike terms are accepted, labelled everywhere, and listed in LICENSE's "Before any commercial use" list**. This is the same rule as for Gaia DR3 (§18.18 item 1), and it revises §17.6.4's DSS exclusion. What share-alike and ODbL oblige is in §22.7.3. |
+| Delivery | A **runtime backend proxy**, `/api/hips/…`. It passes the tile bytes through (no decoding, no new dependency), tries the hosts in order, keeps a size-capped disk cache and prewarms the showcase objects. If every host fails it never returns a 5xx, and the procedural look stays. Shipped cutouts were rejected (about 47 MB) (§22.8). Q4. |
+| Projection | HEALPix tiles are drawn natively as 8 × 8 meshes. Each vertex is put where its sky direction, seen from the Sun, meets the object's plane: through its centre, facing the Sun. The image is therefore exact from the Sun at every depth, and clipped to the catalogue ellipse (§22.9). |
+| Off-axis | The image is full strength up to ψ = 10° (ψ is the angle at the object between the Sun and the camera) and gone at 30°. It is hidden when the camera is inside 3 semi-major axes or behind the plane. The procedural look shows through as the image fades (§22.9.3). |
+| Foreground stars | The image is masked to the ellipse. The drawn star layer's bright foreground stars inside the footprint are removed by sampling a coarse mip (≤ 64 stars per image). A card note covers the faint ones that remain (§22.9.4). Q5. |
+| Scope | Eligible: nebulae with a major axis ≥ 10′ (250) and galaxies ≥ 5′ with a mean surface brightness ≤ 24 mag/arcsec² (219). At most 12 images are resident on desktop and 4 on a phone, ranked by on-screen size, each needing ≥ 24 px semi-major axis on screen. The tile order is chosen so the major axis is 362–724 texture px (181–362 on a phone) (§22.10). Q5. |
+| Cards | New rows: *Image* (`measured`), *Image placement* (`illustrative`), and *Lensing* (`inferred`, true scale only). The enlargement note now covers the bending too (§22.11). |
+| Credits for images | Through `creditsFor`'s `extra`, only while an image is drawn: the survey, its licences, the host and the HiPS release date (§22.11.2). |
+
+### 22.2 Sources, facts and dates (checked 2026-11-23)
+
+**Lensing**
+
+| Fact | Checked how | Used for |
+|---|---|---|
+| Point-lens deflection α̂ = 4GM/(c²ξ) (eq. 11, 7). Reduced deflection α = (D_ds/D_s)·α̂ (eq. 13). Lens equation β = θ − α(θ) (eq. 14). "eqs. (13), (14) are valid only when [angular-diameter] distances are used. Note that in general D_ds ≠ D_s − D_d." Einstein radius θ_E = (4GM/c² · D_ds/(D_d D_s))^½ (eq. 21; eq. 22 gives 0.9 mas for 1 M☉ at D = 10 kpc). β = θ − θ_E²/θ (eq. 23). Images θ± = ½(β ± √(β² + 4θ_E²)) (eq. 24). μ = (θ/β)(dθ/dβ) (eq. 26). μ± = [u² + 2]/[2u√(u² + 4)] ± ½ (eq. 27), with u = β/θ_E. μ = 1.34 at u = 1 (eq. 29). "Gravitational light deflection preserves surface brightness (because of Liouville's theorem)". | Narayan & Bartelmann, *Lectures on Gravitational Lensing*, arXiv:astro-ph/9606001v2, §2.1.2–2.1.5, read in full. | §22.5 |
+| Schwarzschild deflection series α̂(b) = A1(m/b) + A2(m/b)² + A3(m/b)³ + …, m = GM/c². A1 = 4, A2 = 15π/4, A3 = 128/3, A4 = 3465π/64, A5 = 3584/5. Valid for m/b ≪ 1. | Keeton & Petters 2005, arXiv:gr-qc/0511019, eqs. 24–25. | §22.5.2 |
+| G, c, M☉ | astropy 8.0.2 `constants` (CODATA 2022; IAU 2015 Resolution B3). | every number in §22.5 |
+| Shadow radius √27 GM/c² = 2.598 r_s; `LENS_MIN_PX` 9, `LENS_FLOOR_PX` 1.5, `LENS_CAP` 0.05 | `scene3d-objects.js` (§17.9, §19.3.3). | §22.5.3 |
+| Masses and distances of the black holes | the committed `bh-curated` and `smbh-curated` tiles: M87\* 6.4876 × 10⁹ M☉ at 16.768 Mpc; Sgr A\* 4.297 × 10⁶ M☉ at 8277 pc; Gaia BH1 9.62 M☉; M31\* 1.4 × 10⁸ M☉ at 0.759 Mpc. | §22.5 |
+
+**Images**
+
+| Fact | Checked how | Used for |
+|---|---|---|
+| **DSS2 colour** (`CDS/P/DSS2/color`): order 9, JPEG. `hips_license = ODbL-1.0`, release 2019-05-07. "`obs_copyright` = Digitized Sky Survey - STScI/NASA, Colored & Healpixed by CDS". Built from DSS2-red (POSS-II F, AAO-SES, SR, SERC-ER) and DSS2-blue (POSS-II J, SERC-J, EJ); "The 11 missing blue plates (mainly in galactic plane) have not been replaced (only red component)". The `hips_pixel_scale` it gives (0.229) is wrong for order 9; the formula gives 0.805″. | MocServer record (CDS's MocServer answered record queries); the `properties` file of every host. | §22.7 |
+| DSS2 colour hosts: IRSA `irsa.ipac.caltech.edu/data/hips/CDS/DSS2/color` (200, 0.45 s), ESA `skies.esac.esa.int/DSSColor` (200, 0.18 s), MAST `stpubdata.s3.us-east-1.amazonaws.com/mast/skybackgrounds/DSSColor` (200, 0.52 s), CASDA `casda.csiro.au/hips/DSS2/color` (200, 0.73 s), CDS `alasky.cds.unistra.fr/DSS/DSSColor` (**404 "Page unavailable"**), `alaskybis` (**timed out**, 20 s). All five that answered send `Access-Control-Allow-Origin: *`. | `curl` of `properties` from each host, 12:31 UTC. | §22.8 |
+| DSS2 colour tiles: Norder6/Npix1000 79,564 B in 1.09 s; Norder9/Npix5000 49,221 B in 0.89 s (IRSA). Coverage at order 6 of M42, M31, M51, the Crab, the LMC and the SMC on IRSA, ESA, CASDA and MAST: all present. | Tile probes (`tools/cover.py`, astropy-healpix `lonlat_to_healpix`). | §22.8, §22.10 |
+| MAST: DSS "may be used freely for all scientific, educational, and non-profit purposes including publication of scientific articles, textbooks, software applications, and websites. The use of these images and catalogs are covered under the Creative Commons Attribution-NonCommercial-ShareAlike license (CC BY-NC-SA 4.0); note that this license (among other stipulations) forbids the for-profit use of this data." "These derived images retain the data rights of all the original plates used to create them." "Most data hosted at MAST are in the public domain. Per NASA policy, they are licensed under CC0". | `archive.stsci.edu/dss/copyright.html` (the `obs_copyright_url`). | §22.7.3 |
+| CC BY-NC-SA 4.0 §1: "Adapted Material means material … derived from or based upon the Licensed Material and in which the Licensed Material is translated, altered, arranged, transformed, or otherwise modified …"; §3(b): "if You Share Adapted Material You produce … The Adapter's License You apply must be a Creative Commons license with the same License Elements, this version or later, or a BY-NC-SA Compatible License." "NonCommercial means not primarily intended for or directed towards commercial advantage or monetary compensation." | `creativecommons.org/licenses/by-nc-sa/4.0/legalcode.en`. | §22.7.3 |
+| ODbL 1.0 summary: "Attribute: You must attribute any public use of the database, or works produced from the database …"; "Share-Alike: If you publicly use any adapted version of this database, or works produced from an adapted database, you must also offer that adapted database under the ODbL." | `opendatacommons.org/licenses/odbl/summary/`. | §22.7.3 |
+| **2MASS colour** (`CDS/P/2MASS/color`): order 9 (0.805″), JPEG, `hips_license = ODbL-1.0`, release 2024-10-09, whole sky. Hosts: CDS, CDS-bis, IRSA `irsa.ipac.caltech.edu/data/hips/CDS/2MASS/Color`. `obs_copyright` UMass & IPAC/Caltech. IRSA: "Most data served by IRSA is public, with no usage restrictions". | MocServer record; `irsa.ipac.caltech.edu/data_use_terms.html`; tile probes (all six objects present). | §22.7 |
+| **SPHEREx DR1 cube** (`irsa.ipac.caltech.edu/data/hips/SPHEREx/spherex_allsky_cube`): order 5 (12.88″), 512 px PNG tiles, 102 frames (0.753–4.988 µm; frames 50–51 blank), release 2026-11-01, `hips_copyright` Caltech/IPAC, `obs_copyright` NASA/SPHEREx, no `hips_license`, IRSA only. SPHEREx image policy: images on its public web sites "may be used for any purpose without prior permission", "Courtesy NASA/JPL-Caltech". | `properties` (200); `spherex.caltech.edu/page/image-use-policy`; tile probes (all six present). | §22.7 |
+| **SPHEREx QR2 colour** (`CDS/P/SPHEREx/QR2/color`): order 7 (3.22″), PNG, release 2026-06-12, "Courtesy NASA/JPL-Caltech", CDS only. | MocServer record. **Coverage and tiles unchecked: CDS down.** | §22.7 |
+| **SDSS9 colour**: order 10, ODbL-1.0, sky fraction 0.356; hosts CDS, CDS-bis, IRSA, ESA. SDSS: "may be downloaded, linked to, or otherwise used for any purpose, provided that you maintain the image credits … We provide all images on a Creative Commons Attribution license (CC-BY)". Covers M42, M31 and M51, but not the Crab, the LMC or the SMC. | MocServer record; the SDSS image-use page; tile probes on IRSA and ESA. | §22.7 |
+| **Pan-STARRS DR1 colour**: order 11, ODbL, sky fraction 0.781, CDS only. MAST: "Sky coverage North of declination -30 degree", "Saturation 12-14 mag". | MocServer record; the MAST PS1 page. **Tiles unchecked: CDS down.** | §22.7 |
+| **DESI Legacy Surveys DR10 / DR11 colour**: order 11, PNG, ODbL, sky fraction 0.673 and 0.760, released 2026-07-19 and 2026-10-16, CDS only. legacysurvey.org: "Images are licensed under a Creative Commons Attribution 4.0 International License"; the credit is to stay "unaltered as 'Legacy Surveys / D. Lang (Perimeter Institute)'". | MocServer records; legacysurvey.org acknowledgment page. **Tiles unchecked: CDS down.** | §22.7 |
+| Mellinger colour: "All rights reserved". DECaPS DR2: sky fraction 0.066. HST PHAT: M31 only, order 14. Spitzer colour: sky fraction 0.012. AllWISE and unWISE colour: order 8. | MocServer records. | §22.7 (excluded) |
+| HiPS pixel scale s_k = √(4π / (12 · 4^(k+9))) rad for 512-px tiles (HEALPix has 12 N_side² equal-area pixels; a tile at order k holds 2⁹ × 2⁹ pixels at N_side = 2^(k+9)). It matches the published scales of SPHEREx at order 5 (0.0035786°) and 2MASS at order 9 (2.236 × 10⁻⁴°). | Computed; compared with both `properties` files. | §22.10 |
+| Object sizes and magnitudes | the committed `nebulae` (697 records) and `galaxies` (11,449) tiles: M42 90′ × 60′, the Crab 8′ × 4′, M31 177.8′ × 69.7′ (PA 35°), M51 13.7′ × 11.7′, the LMC 646′ × 550′, the SMC 299.9′ × 179.9′. | §22.10 |
+
+### 22.3 Slice 0: credits shown once
+
+#### 22.3.1 What repeats today
+
+Credit strings of the manifests, as they reach `creditItems` (which de-duplicates only identical strings):
+
+| Dataset | Credit | Shared parts inside it |
+|---|---|---|
+| `bh-curated` | "Credit: ESA/Gaia/DPAC" | Gaia |
+| `galaxies`, `smbh-curated` | "Credits: Mattia Verga … OpenNGC; distances: Cosmicflows-4 (Tully et al. 2023), Extragalactic Distance Database" (identical, so already shown once) | OpenNGC, CF4 |
+| `hr23-clusters` | "Hunt & Reffert 2024, from Gaia DR3 (Credit: ESA/Gaia/DPAC)" | Gaia |
+| `nea-exoplanets` | "NASA Exoplanet Archive; Gaia DR3 values: Credit: ESA/Gaia/DPAC" | Gaia |
+| `nebulae` | "Credits: Mattia Verga …; PN distances (Chornay & Walton 2021, Gaia EDR3) and HII-region distances (Shen et al. 2025, Gaia DR3): Credit: ESA/Gaia/DPAC" | OpenNGC, Gaia |
+| star layer (`starCreditItem`) | "Stars: Gaia DR3 · Credit: ESA/Gaia/DPAC · CC BY-NC 3.0 IGO" | Gaia |
+| `MW_CREDIT` | "Milky Way glow: NASA/GSFC Scientific Visualization Studio · Gaia DR2: ESA/Gaia/DPAC" | Gaia |
+
+With everything on screen, "ESA/Gaia/DPAC" appears up to five times and OpenNGC twice. The rewind's `rewindCreditItems` has the
+same repeats for the Pleiades, the clusters and the galaxies.
+
+#### 22.3.2 The change
+
+- `scene3d-registry.js` gains `CREDIT_PARTS`: `{ [dataset]: { own: '<text without the shared part>', shared: ['gaia', 'openngc', 'cf4'] } }`,
+  and `SHARED_CREDITS`, with one text and licence for each shared part:
+  - Gaia: "Gaia: Credit: ESA/Gaia/DPAC (CC BY-NC 3.0 IGO)";
+  - OpenNGC: "OpenNGC (Mattia Verga), CC BY-SA 4.0";
+  - CF4: "Cosmicflows-4 (Tully et al. 2023), EDD terms".
+  The exact wording is settled in the slice and kept verbatim where a licence requires it. "Credit: ESA/Gaia/DPAC" is ESA's form.
+- `creditItems` (3D) and `creditsFor` (rewind) emit each dataset's own part, then each shared part once, in a fixed
+  order. The star layer and the Milky Way glow name their own part ("Stars: Gaia DR3"; "Milky Way glow: NASA/GSFC SVS,
+  from Gaia DR2") and add `gaia` to the shared set. A licence that differs between datasets stays in the dataset's own
+  part. For example, the nebulae's Gaia-based distances keep their CC BY-NC 3.0 IGO note: the shared Gaia part carries
+  the same licence, so nothing is lost.
+- A dataset missing from `CREDIT_PARTS` falls back to its manifest text unchanged, so a new dataset is never uncredited.
+- `credits.test.mjs` (new) reads every `frontend/data/objects/*/manifest.json` and `rewind-dso.json`'s `credit` map. For
+  each, every name of the form `Name et al. YYYY`, every `X/Y/Z` organisation and every survey name in the manifest
+  credit must be covered by its `own` part or one of its shared parts. Otherwise the test fails, naming the dataset, so
+  an edited manifest cannot silently lose a credit.
+- Target: one line at 1280 px with the usual Orion set (stars, clusters, nebulae), and at most two lines with every
+  dataset on screen. Measured at 375, 768 and 1280 px before and after (§22.14).
+
+#### 22.3.3 §19.15's "payload, not drawn" issue
+
+The 3D view counts the payload (`datasetCounts(scene.store, { skyScope: true })`), so a dataset that is loaded but
+not drawn is still credited. The rewind already counts drawn records. Removing the repeats does not make this trivial.
+"Drawn" changes every frame during a flight, so the footer would flicker unless it were debounced and held for a
+minimum time, and that is a feature of its own. Recommendation: leave it (Q6).
+
+### 22.4 Lensing: where it is computed
+
+#### 22.4.1 Why not a post-process pass
+
+A screen-space pass would copy the finished scene into a texture and resample it around each lens. It was rejected
+because:
+- it has **no per-source distance**: the pass has no depth buffer for points, billboards or the sky, so it would have to
+  treat everything behind one depth cut as being at one distance. A star 10 pc behind Gaia BH1 and a galaxy 10 Mpc behind
+  it need different D_ds/D_s;
+- it **cannot see off-screen sources**: an image of a source just outside the viewport would be a hole;
+- it needs a **render target** the LDR path does not have (`supportsHdr` false), so weak GPUs would lose it first;
+- it would bend the lens's own host and companion (D_ds ≈ 0), which must not bend.
+
+Each layer instead applies the same lens model in its own shader, with the distances it knows.
+
+#### 22.4.2 One lens model, three uses
+
+Each frame, the CPU sends up to `MAX_LENSES = 4` active lenses as uniforms: the direction l̂ from the eye, D_d, the
+drawn θ_E at infinity (θ_E∞ = √(2 r_s,drawn/D_d), in radians), the strong-field radius θ_c = 2·b_crit/D_d, the taper
+(inner and outer radius, or none) and a mode (real, illustrative or capped).
+
+For a source at distance D_s along a direction near l̂:
+
+- **ratio** ρ_s = D_ds/D_s, where D_ds = |r_s − r_l| if the source is behind the lens plane (dot(r_s − r_l, l̂) > 0), and
+  ρ_s = 0 otherwise. In the scene's flat space, the angular-diameter distances of N&B eq. 13 are the Euclidean
+  distances between the placed positions. For extragalactic sources these are the catalogue distances the galaxies
+  are drawn at (§18.4). This is the same approximation the placement makes, not a new one;
+- **Einstein radius for that source** θ_E = θ_E∞ · √ρ_s (N&B eq. 21 with D_ds/D_s = ρ_s);
+- the deflection rotates the direction on the unit sphere, about the axis l̂ × n, so it stays correct at the
+  tens-of-degrees θ_E that Gaia BH1 reaches close in (§22.5.4). There is no flat-screen small-angle step.
+
+The layers:
+
+| Layer | Map | Distance of the sources | Notes |
+|---|---|---|---|
+| Stars (`STAR_VS`, also `_drawDynStars`) | **forward**: β (the star's true offset from l̂) → the two image angles θ±, each with its flux × \|μ±\| | each star's own (`rel` after §21.6.2 motion) | A second draw of the same buffer, made only while a lens is active, places the θ− images. Images with θ < θ_c are dropped, because the illustrative ring covers them. Each star uses the lens with the largest θ_E/\|β\|. |
+| Milky Way glow (`SKY_FS`) | **inverse**: pixel direction θ → source direction β = θ − α(θ) | infinity (ρ = 1) | Only black holes inside the Milky Way bend it (bh-curated, and Sgr A\*). For an extragalactic black hole the glow is foreground. |
+| Cluster, nebula and galaxy billboards (`BB_FS`, `NEBULA_FS`, `GALAXY_FS`), and image billboards (§22.9) | **inverse**: the fragment samples its own pattern or texture at uv' = v_uv + J·(p_β − p_θ) | each item's own: a per-vertex ρ attribute | J = ∂uv/∂(screen) comes from `dFdx`/`dFdy`, which is exact for the affine NDC quads of nebulae and galaxies. For camera-facing cluster quads it is first order; a test bounds the error (§22.12). The quad grows by θ_E on every side, and a second quad covers the inner-image disc of radius θ_E around the lens, whenever the lens lies within its grown bounds. |
+
+Several lenses: the inverse maps sum the deflections of the active lenses (the single-plane approximation of N&B
+eq. 10). The forward star map uses one lens per star. These agree when the lenses are more than about 6 θ_E apart; no
+two catalogued black holes are ever that close on screen with a sizeable θ_E. A test still checks the sum, and the card
+says nothing about multiple lenses.
+
+#### 22.4.3 Moving stars
+
+`STAR_VS` already computes `rel = a_pos + a_vel·u_dtYears − u_eye` (§21.6.2). The lens step uses that `rel`, so every
+moving star is bent at its position on the clock's date with no CPU work. The lens uniforms come from the same
+`framePos` the marker uses. A hosted black hole on an animated orbit (§20.3) therefore moves its lens with its marker.
+The CPU updates ≤ 4 × 2 vec4 per frame.
+
+### 22.5 Lensing: the physics drawn
+
+#### 22.5.1 The formulas
+
+With r_s = 2GM/c² (N&B eq. 8) and m = GM/c² = r_s/2:
+
+- **Einstein radius** (N&B eq. 21): θ_E = √(2 r_s · D_ds/(D_d D_s)). For a source at infinity, θ_E∞ = √(2 r_s/D_d).
+- **Point-lens images and magnifications** (N&B eqs. 23, 24, 27): θ± = ½(β ± √(β² + 4θ_E²)), and
+  μ± = [u² + 2]/[2u√(u² + 4)] ± ½, with u = β/θ_E. A star's drawn flux is multiplied by |μ±|. This is the point-source
+  limit, clamped at μ = 10⁴ only for numerical safety: the tonemap saturates long before that, so the clamp never shows.
+- **Extended sources (the glow, the billboards):** brightness is conserved (N&B §2.1.5, Liouville), so the inverse map
+  only resamples. Magnification shows up as stretched area, with no brightness change.
+- **Unit test of the scale:** 1 M☉ at D = 10 kpc gives 0.90 mas, as in N&B eq. 22.
+
+#### 22.5.2 Beyond first order
+
+The first-order deflection 4m/b becomes less accurate as the ray passes closer. Keeton & Petters (eqs. 24–25) give
+α̂(b) = 4(m/b) + (15π/4)(m/b)² + (128/3)(m/b)³ + …, so the second-order term is (15π/16)(m/b) of the first.
+
+- The renderer uses the series **through A3**, for **b ≥ 2 b_crit**, where b_crit = 3√3 m = 2.598 r_s, the shadow
+  radius.
+- At b = 2 b_crit, m/b = 0.0962. The terms are 0.385, 0.109, 0.038; the dropped A4 and A5 terms are 0.0146 and 0.0059.
+  Truncating after A3 therefore errs by 3.7 % of the sum through A5, at the inner limit, and less further out.
+- Inside 2 b_crit, the bending is held at its value at 2 b_crit, scaled by (2 b_crit/b), and covered by the
+  illustrative shadow and photon ring of §17.9 (`LENS_FS`, unchanged apart from removing the halo).
+- The images then come from solving β = θ − α(θ) for the series α (N&B eq. 14):
+  - **forward (stars):** start from the point-lens θ± and take two Newton steps. dβ/dθ = 1 − α′(θ) gives μ = (θ/β)/(dβ/dθ) (N&B eq. 26);
+  - **inverse:** direct.
+
+Where it matters:
+
+| Where | b_E / b_crit | Second-order term |
+|---|---|---|
+| Gaia BH1 at 5,680 km (shadow 9 px) | 20 | 7.4 % |
+| Gaia BH1 at 1,000 km | 8.4 | 17.5 % |
+| Gaia BH1 at 383 km (the weak-field limit) | 2.0 | 28 % |
+
+So the higher orders are visible, and kept.
+
+#### 22.5.3 True scale against enlarged
+
+`lensingItems` already gives each black hole truePx (its shadow at true size), px (drawn) and factor N = px/truePx
+(§17.9, §19.3.3). Phase 7 adds `thetaE` (drawn θ_E∞ in px), `taper` and `mode`:
+
+| Mode | When | Bending |
+|---|---|---|
+| **real** | N = 1: truePx ≥ 9 and not capped | θ_E from the true mass and distances, **no taper**: the whole screen bends, as it would. Tier `inferred`. |
+| **enlarged** | N > 1, not capped | **As seen from N times closer**, which is the same as scaling the mass by N: θ_E,drawn = √N · θ_E,true (θ_E ∝ D_d^(−½) at a fixed mass; eq. 21). Equivalently θ_E,px = √(2 · px · P / 2.598), with P = pxPerRad. This is continuous at N = 1. Tapered by 1 − smoothstep(3 θ_E, 6 θ_E, θ). Illustrative. |
+| **capped** | an SMBH against its galaxy, px = capPx ≥ 1.5 | As enlarged, but the taper ends at min(6 θ_E, 4·px), so the bending stays inside the look's own quad, which §19.3.3 already keeps within a fifth of the galaxy. Illustrative. |
+| **marker-only** | capped below 1.5 px | **None.** The marker is unchanged (`lensVisible`). |
+
+With P = 1000 (an 800 px tall canvas at about a 44° field), a 9 px shadow always has θ_E = √(2 · 9 · 1000/2.598) = 83 px,
+whatever the mass. In the system frame (60° field, P = 400/tan 30° = 693) it is 69 px.
+
+| Black hole, place | truePx | Mode | θ_E drawn |
+|---|---|---|---|
+| Sgr A\* from the Sun (8277 pc, P = 1000) | θ_E,true = 9.97 × 10⁻⁶ rad = 2.06″ = 0.010 px; shadow 1.3 × 10⁻⁷ px | enlarged (×7 × 10⁷), never capped (§19.3.3) | 83 px, fading out to 500 px. **This changes the Galactic Centre view**: intended, listed in §22.14 |
+| Sgr A\* within 24.5 AU (P = 1000) | ≥ 9 px | real | ≥ 83 px; b_E/b_crit = 9.3 |
+| M87\* from afar (16.77 Mpc, outside M87) | θ_E,true = 1.78″; shadow 9.6 × 10⁻¹¹ rad | capped (×N, ≤ 5 % of M87's drawn semi-major axis) or marker-only | inside the look's quad |
+| M87\* within 0.179 pc (P = 1000) | ≥ 9 px | real | ≥ 83 px. At 0.01 pc (the galaxy frame's range minimum): shadow 161 px, θ_E = 0.352 rad = 352 px, b_E/b_crit = 2.18 |
+| M31\*, M32\* from the Sun | — | marker-only (§19.3.3: M31's drawn semi-major axis is about 20 px, so capPx ≈ 1) | none |
+| Gaia BH1, approaching in its `system` frame | < 9 px beyond 5,680 km | enlarged | 69 px (fixed by the 9 px floor), fading out to 6 θ_E |
+| Gaia BH1 within 5,680 km (P = 693) | ≥ 9 px | real | 69 px at 5,680 km; 165 px (0.238 rad) at 1,000 km; 267 px (0.385 rad) at 383 km |
+
+**What the user sees at Gaia BH1.** On the approach, the 9 px enlarged look has a 69 px illustrative Einstein zone
+fading out by about 420 px. The card says "Drawn enlarged ×N". At 5,680 km the factor reaches 1, and the bending
+switches from tapered to untapered, with the same θ_E.
+
+From there in, the lensing is real:
+- the star field forms an Einstein ring;
+- stars within about θ_E of the line of sight show two images, each brightened;
+- the Milky Way glow is stretched into arcs;
+- the companion star (0.93 M☉, catalogue orbit) is bent only when it is behind, and then with its own ρ_s ≈ 1 (D_d ≪ D_s).
+
+The card gains a *Lensing* row. Inside 383 km (13.5 r_s, where b_E = 2 b_crit), the Einstein zone lies within the
+strong-field radius θ_c and the illustrative ring covers it. The system frame allows 150 km, where the shadow is
+341 px.
+
+#### 22.5.4 What the pass cannot do
+
+- **No strong-field images.** Higher-order images near the photon ring (b < 2 b_crit) are not traced; the illustrative
+  ring stands in for them.
+- **No finite-source caustics.** Stars are points with a clamped μ.
+- **No time delay, no microlensing light curves.**
+- **No bending of foreground objects.** This is correct physics, not a limitation: ρ_s = 0 in front of the lens.
+- **Opaque things in the shader only:** the 3D spheres (bodies) and markers are drawn after the lens and are not bent.
+  Inside the system frame, a planet behind a stellar black hole is not bent. The card says nothing about this: no
+  catalogued black hole has a planet.
+- The glow has **no depth**: it is bent as if at infinity. That is exact for the real modes, where D_d ≪ D_s. For the
+  illustrative enlarged Sgr A\* seen from the Sun, it treats bulge light in front of Sgr A\* as behind it, which the
+  enlargement already makes illustrative.
+
+### 22.6 Lensing: cost and fallback
+
+Per-frame work:
+- **Stars:** about 40 extra ALU operations per vertex. The second draw happens only while some lens has θ_E ≥ 0.5 px.
+  A 50,000-star cone is a second 50,000-point draw;
+- **Sky glow and billboards:** about 30 operations per fragment, plus one texture fetch at the deflected uv, only
+  where a lens is within reach (a uniform early-out against the taper radius, or nothing in the real mode);
+- **CPU:** ≤ 4 lens structs.
+
+Budget, at 1280 × 800, headed, in a foreground tab, with real-time rAF on the development machine:
+- lensing on adds at most **+1.0 ms to the mean** and **+2.0 ms to the p95**, compared with off;
+- it adds no frame over 33 ms that was not there before.
+
+These are measured at Sgr A\* (enlarged) and Gaia BH1 (real), with the clock at 10 yr/s.
+
+Fallback:
+- **No new GPU feature.** Lensing needs WebGL2's `dFdx`/`dFdy` (core) and uniforms only. It runs on the LDR path
+  (no `EXT_color_buffer_float`) unchanged.
+- **Weak GPU.** If the mean frame time with a lens active is above 20 ms, and above 1.5 × its value just before the lens
+  became active, over 3 s, lensing switches to the **§17.9 look without bending**, halo included, and says so once in
+  the HUD ("lensing simplified for this device"). It does not switch back during the session.
+- `?lens=0` forces the fallback, for the checks and for users.
+- Software rendering (Chromium `--disable-gpu`, SwiftShader) is the forced weak-GPU check (§22.14).
+
+### 22.7 Real images: the survey and the licence rule
+
+#### 22.7.1 Candidates
+
+| Survey | Band | Order (scale) | Sky | Hosts | Licence of the HiPS / of the data | Fit |
+|---|---|---|---|---|---|---|
+| **DSS2 colour** | optical (B, R; G their mean) | 9 (0.805″) | 1.0 (11 Galactic-plane fields red only) | IRSA, ESA, MAST S3, CASDA, CDS, CDS-bis (4 up today) | ODbL-1.0 / **CC BY-NC-SA 4.0** (MAST) | Optical, like the procedural looks; resolves the Crab (8′ → 596 px) and M51; the most hosts. |
+| 2MASS colour | near-IR J, H, Ks | 9 (0.805″) | 1.0 | CDS, CDS-bis, IRSA | ODbL-1.0 / public (IRSA) | No NC. Emission nebulae are faint in the near-IR, and galaxies show mostly their bulge. |
+| SPHEREx DR1 cube | 0.75–5.0 µm, 102 frames | 5 (12.88″) | 1.0 | IRSA only | none stated / NASA public, "any purpose" for the web images | The project's own mission, the cleanest licence, already shown in the 2D view. But it is greyscale per frame (a three-frame composite needs three fetches per tile), too coarse below about 20′ (M51 is 64 px across), and served by one host. |
+| SPHEREx QR2 colour | 6 bands composited by CDS | 7 (3.22″) | — (unchecked) | CDS only | none stated / "Courtesy NASA/JPL-Caltech" | Down today; one host. |
+| SDSS9 colour | g, r, i | 10 (0.403″) | 0.356 | CDS, CDS-bis, IRSA, ESA | ODbL / CC BY | No Crab, LMC or SMC. |
+| Pan-STARRS DR1 colour | g, z | 11 (0.201″) | 0.781 (Dec > −30°) | CDS only | ODbL / not stated on the PS1 page | No LMC or SMC; saturates at 12–14 mag; one host, down today. |
+| DESI Legacy DR10/DR11 | g, r, z | 11 | 0.673 / 0.760 | CDS only | ODbL / CC BY 4.0 | Avoids the Galactic plane (no M42, no Crab); one host, down today. |
+| Mellinger, DECaPS, PHAT, Spitzer, WISE | — | — | — | — | — | Excluded: all rights reserved, or small coverage, or too coarse. |
+
+**Recommendation (Q3): DSS2 colour** for every image this phase. It is the only candidate that is optical, whole-sky,
+fine enough for the small showcase objects, and served by more than two hosts. Its NC-SA terms fall under the licence
+rule below. If the rule is rejected, the fallback is **2MASS colour** (same order, ODbL, no NC), at the cost of weaker
+nebulae. SPHEREx, as an infrared alternative image, is a later item.
+
+#### 22.7.2 One licence rule for NC terms (revises §17.6.4)
+
+§17.6.4 excluded DSS because "NC blocks any later commercial use", and §18.18 item 1 then accepted Gaia DR3's
+CC BY-NC 3.0 IGO by treating Space Maps as non-commercial education, labelling everything and listing Gaia under
+LICENSE's "Before any commercial use". Those are two rules for the same situation. The single rule:
+
+> A source whose terms forbid commercial use (NC) is accepted while Space Maps is non-commercial education, if it is
+> credited wherever it is shown, labelled in the card or credits with its licence, recorded in `LICENSE.md`, and listed
+> under LICENSE's "Before any commercial use". Any commercial use first needs either the rights-holder's permission or
+> the removal of every source on that list.
+
+Under this rule DSS2 is accepted, Gaia stays accepted, and EDD's "research and education" terms (§18.18) are in the same
+list.
+
+#### 22.7.3 What share-alike and ODbL oblige here
+
+**CC BY-NC-SA 4.0 (DSS):**
+- **Tiles the proxy caches and serves unchanged** are copies, not Adapted Material (§1 of the licence). The obligation
+  is attribution plus the licence notice, which the credit item (§22.11.2) and `LICENSE.md` give.
+- **A render of the 3D view with a DSS image in it** (a frame, a screenshot) combines and transforms the image. It is
+  Adapted Material, so if Space Maps shares one, for example in the README or a talk, §3(b) applies: it must be offered
+  under CC BY-NC-SA 4.0 or a compatible licence, with the credit. `LICENSE.md` says so for any committed screenshot.
+- **The code that displays the image** is not derived from the image. Share-alike does not reach it, and the MIT
+  licence of the code is unchanged.
+
+**ODbL 1.0 (the CDS HiPS database):**
+- Showing tiles is a public use of the database. It needs **attribution**: "contains information from the DSS2 colour
+  HiPS (CDS), made available under the ODbL".
+- The proxy's cache is an **extract**, not an adapted database: the tiles are unchanged. If that cache is ever
+  published, it is offered under the ODbL. A **produced work** (a render) needs the same notice.
+- If we ever adapt the database (for example, store re-encoded tiles), that adaptation must be offered under the ODbL.
+  This design re-encodes nothing.
+
+§17.6.4 gets a "Phase 7 change" note: DSS is accepted under this rule, with its notice text. The press-image route
+(ESA/Hubble, CC BY 4.0, per-image registration) stays a possible later item.
+
+### 22.8 Real images: delivery
+
+#### 22.8.1 Options weighed
+
+| | Runtime proxy (recommended) | Direct browser fetch | Shipped cutouts |
+|---|---|---|---|
+| Licence | serves unchanged tiles; notice in credits | the same | NC-SA files committed to a public repository; allowed, but every file is a redistributed copy |
+| Reliability | 6 hosts tried in order; cache survives an outage | 6 hosts tried by the client (all send `ACAO: *`), with no cache across users | none needed at runtime |
+| Privacy | users' browsers talk only to Space Maps | every user's IP goes to IRSA, ESA, AWS, CSIRO and CDS | none |
+| Repository size | 0 | 0 | 469 objects × 5 tiles × ~65 KB ≈ 150 MB as tiles, or ≈ 47 MB as one 512 px JPEG each: against "never commit large downloads" |
+| Cold cost | ≈ 1 s per tile from IRSA today (0.89–1.09 s), 4 in parallel, so 1–3 s per object with the procedural look meanwhile | the same, with no shared warm cache | none |
+| Warm cost | a disk read | the browser cache only | none |
+
+The proxy is the §17.17 pattern, with a host list tried in order, applied to tiles. **Recommendation (Q4): proxy.**
+
+#### 22.8.2 The proxy
+
+- **Route:** `GET /api/hips/{survey}/Norder{k}/Dir{d}/Npix{n}.{ext}`. It mirrors the HiPS path, so any HiPS client logic
+  can point at it.
+- **Allowlist:** `survey` comes from `config.HIPS_SURVEYS` (this phase: `dss2-color`), each with its host list, maximum
+  order, tile format and release date. It is not an open proxy.
+- **Validation:** k ≤ the survey's maximum order, 0 ≤ n < 12·4^k, d = 10000·⌊n/10000⌋, and ext is the survey's format.
+  Anything else returns a 4xx; these are the only 4xx.
+- **Hosts, in order:** IRSA, ESA, MAST S3, CASDA, CDS, CDS-bis. A host is skipped for 5 minutes after an upstream
+  failure: a timeout of 8 s, a connection error, a 5xx, or a 404 or HTML body from a survey whose coverage is the whole
+  sky. Today's CDS fails exactly this way, with a 404 "Page unavailable".
+  `SPHEREX_HIPS_HOSTS_<SURVEY>` overrides the list; the environment override follows §17.17.
+- **Response:** the upstream bytes unchanged, with the format's `Content-Type`, `Cache-Control: public, max-age=31536000,
+  immutable` (the release date is part of the key), and `X-Hips-Host` naming the host.
+  - **Every host failed:** `204 No Content` with `X-Upstream: unavailable`. Never a 5xx (§4.2); the client keeps the procedural look.
+  - **Body checks:** a body that is not a JPEG/PNG (by magic bytes) counts as a failure.
+- **Cache:**
+  - `cache.put_bytes('hips', key_hash(survey, release, k, n), body)`, with no TTL: tiles are immutable per release.
+  - A new `cache.prune(kind, max_bytes)` keeps the `hips` kind under `SPHEREX_HIPS_CACHE_MB` (default 256 MB), least
+    recently used by mtime. A hit touches its file. Pruning runs at most once a minute, after a write.
+  - Single-flight per key (the existing helper), so a burst of the same tile makes one upstream request.
+- **Concurrency:** at most 6 upstream requests at a time per host.
+- **Prewarm:** `prewarm.py` gains the tiles of the showcase objects (M42, M31, M51, the Crab, the LMC, the SMC, M33, M8,
+  Centaurus A and NGC 253) at the desktop and phone orders. That is an estimated 70 tiles, about 4.5 MB at the measured 50–80 KB per tile.
+- **No new dependency:** the proxy passes bytes through with `httpx` and never decodes. No Pillow.
+
+### 22.9 Real images: projection
+
+#### 22.9.1 Tiles as meshes
+
+A HiPS tile at order k, index n (NESTED) is a curvilinear HEALPix quad holding 512 × 512 pixels.
+
+- `hips-tiles.js` (new, pure) gives the sky direction of any point (x, y) ∈ [0, 1]² of a tile, from the HEALPix
+  nested-to-(x, y, face) map and the face projection. It follows the tile pixel order of the HiPS standard.
+- A fixture of directions for ~200 (k, n, x, y) samples, made once with the `hips` package's tile WCS
+  (`uv run --with hips`, kept out of `pyproject.toml`), checks it to 0.05 tile pixels. The slice also checks the result
+  visually against Aladin Lite on the 2D page.
+- Each tile is drawn as an 8 × 8 grid of vertices, with texture coordinates linear in (x, y). The direction of each
+  vertex is exact; between vertices, the texture is interpolated over 64 tile pixels. A test bounds the error at cell
+  centres against the exact direction: ≤ 0.5 tile px at the orders used.
+
+#### 22.9.2 On the catalogue ellipse, exact from the Sun
+
+The image is a photograph taken from the Earth, so it is placed where it is exact from there, and from the Sun: the
+offset between them is nothing at these distances.
+
+- Each vertex direction **n̂** (ICRS, unit) is extended from the Sun until it meets the object's **image plane**. That
+  plane passes through the object's centre **C** (its placed position, heliocentric, in pc) with normal **Ĉ** (facing the Sun).
+  The vertex is P = n̂ · |C| / (n̂ · Ĉ).
+- From the Sun, the image therefore lies exactly on its sky position at any depth: this is a gnomonic projection onto
+  the plane. Its outline seen from the Sun is the catalogue ellipse, because the clip below is the catalogue ellipse
+  drawn in that plane. From the Sun it covers the same footprint as the procedural billboard.
+- **Clip:** the fragment shader gets each vertex's coordinates in the plane (along the position angle's major and minor
+  axes, in units of the semi-axes). It draws inside the ellipse, with a soft edge over the outer 10 %, so the image's
+  footprint is the catalogue ellipse. Records without a PA are clipped by a circle of the major axis.
+- The image billboard is drawn in the same pass slot as its kind's procedural billboard (§22.4.2, so it is lensed
+  too), additively over a darkened procedural look. As the image fades, the procedural look comes back.
+
+#### 22.9.3 Off-axis: the fade and when it is hidden
+
+The plane is a guess about depth: the image is measured light, its depth placement is not. Seen from elsewhere, the
+plane is foreshortened by cos ψ, where ψ is the angle at C between the directions to the Sun and to the camera. A flat
+picture of a 3D object then looks increasingly wrong.
+
+- **Normal view:** image alpha = 1 − smoothstep(10°, 30°, ψ). Foreshortening is 1.5 % at 10° and 13 % at 30°.
+- **Hidden** when:
+  - the camera is within 3 semi-major axes of C (inside or close, the plane is meaningless);
+  - the camera is behind the plane (n̂_camera · Ĉ < 0);
+  - the object's on-screen semi-major axis is below 24 px.
+- **Evidence view:** the image is shown only while the depth it lacks cannot show. An object of linear semi-major axis a
+  seen at ψ moves its parts by up to a·sin ψ, which on screen is θ_a·sin ψ·P px, with θ_a its angular semi-major axis
+  from the camera. The image is shown at full strength while that is ≤ 1 px and faded out by 2 px.
+  - For M31 at P = 1000: θ_a = 0.026 rad, so the image stays up to ψ = 2.2°.
+  - Within the Milky Way, at the Sun's neighbourhood, ψ is zero to the precision shown.
+
+#### 22.9.4 Foreground stars
+
+DSS images contain the Milky Way's foreground stars. From the Sun, each lies on top of the same star in the drawn layer.
+Off-axis, the layer's stars move with their own parallax while the image's stay in the plane, so they double.
+
+| Option | Effect | Cost |
+|---|---|---|
+| Mask by the ellipse | removes the field outside the object (most stars) | free; needed anyway |
+| **Remove the drawn layer's foreground stars** | inside the footprint, the fragment samples a coarse mip (level 4, a 16 px blur) over a disc at each of the ≤ 64 brightest drawn stars, placed by their Sun-view direction and sized by magnitude. The drawn star layer is already foreground: its Gaia query keeps `parallax_over_error > 5` (`config.py`, §21.2), so the LMC's and M31's own stars (parallax ≈ 0) are never removed. | 64 uniforms, a loop on image fragments only |
+| Brightness cut | DSS saturates both stars and galaxy cores, so a cut removes the cores too | rejected |
+| Accept, with a card note | doubling once off-axis | free |
+
+**Recommendation (Q5):** mask by the ellipse, remove the drawn layer's bright foreground stars, and add a card note for
+the rest: "Contains foreground Milky Way stars; the brightest are removed".
+
+Limits, which the browser check shows at M31 and the LMC:
+- the drawn layer is a 3° cone, so the LMC (10.8°) is cleaned only near the cone's centre;
+- faint stars remain as specks.
+
+### 22.10 Real images: scope and cost
+
+**Eligible** (a pure `imageEligible(rec)` in `hips-tiles.js`, from the record's own fields):
+- nebulae with a major axis ≥ 10′: **250**. 175 of them are HII regions, most with no magnitude, so no
+  surface-brightness cut is applied;
+- galaxies with a major axis ≥ 5′ and a mean surface brightness ≤ 24 mag/arcsec²: **219** of 266. The surface
+  brightness is m + 2.5 log₁₀(π a b), with a and b the semi-axes in arcseconds, computed from the record's magnitude (`render.mag`) and
+  size. The cut drops the ultra-faint dwarfs (UMa II 29.7, Boötes III 29.5, Draco 26.9, the Sag dSph 25.6), whose DSS
+  images are only foreground stars;
+- clusters and black holes get no image.
+
+**Order:** k = min(k_max, round(log₂(T · s₀ / A))). Here A is the major axis in arcseconds and s₀ = 412.2″ is the order-0
+pixel scale, so the major axis spans T/√2 to T·√2 texture pixels. T = 512 on desktop and 256 on a phone (a viewport
+≤ 768 css px wide or `navigator.deviceMemory` < 4).
+
+| Object | Major axis | k (desktop) | Pixel | Major in px | Tile width |
+|---|---|---|---|---|---|
+| the Crab | 8′ | 9 (k_max) | 0.805″ | 596 | 6.9′ |
+| M51 | 13.7′ | 8 | 1.61″ | 511 | 13.7′ |
+| M42 | 90′ | 6 | 6.44″ | 838 | 55′ |
+| M31 | 177.8′ | 5 | 12.9″ | 828 | 110′ |
+| the SMC | 299.9′ | 4 | 25.8″ | 698 | 220′ |
+| the LMC | 646′ | 2 | 103″ | 376 | 880′ |
+
+- **Tiles per object:** those whose quad meets the ellipse. These are found by sampling the ellipse at the tile scale
+  and collecting nested indices; this is exact for convex footprints, and a test compares it with astropy-healpix
+  `cone_search_lonlat` on the bounding circle.
+- **Limits:** at most **12 tiles**, otherwise one order lower. The cap applies only to objects larger than a cone
+  (the LMC, SMC and M31 are handled by their order, not by the cone: the tile list comes from the ellipse, not from
+  the 3D view's star cone).
+- **Texture memory:** a tile is one 512² RGBA8 texture with mipmaps, 1.33 MiB, so a typical object (≤ 4–6 tiles) takes
+  5–8 MiB.
+  - **Desktop** budget: 96 MiB and **12 images**.
+  - **Phone** budget: 24 MiB and **4 images**, at T = 256, so one order lower and about ¼ the tiles.
+  - At 375 css px and a device pixel ratio of 3, a phone-order image that fills the screen is soft. This is accepted,
+    and recorded in "Left rough" if it shows.
+- **Which images are resident:** the eligible objects on screen with ≥ 24 px semi-major axis, ranked by on-screen size.
+- **Loads:** at most 4 tile requests in flight from the client. Each is decoded with `createImageBitmap`, off the main
+  thread, and uploaded at one `texImage2D` per frame.
+  - An image appears only when **all** its tiles have loaded (no patchwork), and fades in over 400 ms.
+  - A 204 or failed tile leaves the procedural look, and is retried after 60 s, at most 3 times per session.
+- **Eviction:** least recently drawn, once over budget, with a 30 s grace period. An evicted image falls back to the
+  procedural look.
+- **Budget:** 12 resident images add at most **+2 ms to the mean and +3 ms to the p95**, compared with images off, at
+  1280 × 800. Uploads cause no long task over 50 ms. `?images=0` turns images off.
+
+### 22.11 Evidence and tiers of every new card row
+
+#### 22.11.1 Rows
+
+| Row | Shown when | Value | Tier | Evidence of the drawn thing |
+|---|---|---|---|---|
+| *Lensing* | a black hole in **real** mode | "Einstein radius X px (Y°) for sources far behind; bending drawn from the mass (GR, weak field to third order)" | `inferred` (catalogue mass + GR) | the bending is shown in the Evidence view |
+| enlargement note (changed) | enlarged or capped | "Drawn enlarged ×N: its shadow would be X px and its Einstein ring Y px from here; the bending is drawn as seen from N times closer." | — (illustrative note) | the bending is hidden in the Evidence view |
+| marker-only note | unchanged | §19.3.3 text | — | no bending |
+| *Look* (changed) | every black hole | "illustrative: a shadow and a photon ring[, and an accretion disc]" (the halo is gone) | `illustrative` | hidden in the Evidence view |
+| *Image* | an image is drawn | "DSS2 colour (B, R plates), order 9, 0.8″/px, via IRSA" | `measured` (light from the plates) | shown (Evidence: only within the 1 px rule of §22.9.3) |
+| *Image placement* | an image is drawn | "a flat picture on a plane through the object facing the Sun: exact from the Sun, depth not measured" | `illustrative` | — |
+| *Image date* | an image is drawn | "DSS plates (copyright 1976–2004, MAST); HiPS 2019-05-07; tiles fetched YYYY-MM-DD" | `catalogue` | — |
+| foreground note | an image is drawn | "Contains foreground Milky Way stars; the brightest are removed." | — | — |
+
+The years are the copyright years MAST lists for the DSS plates (1976–2004), not the plate epochs, which the HiPS does
+not carry per tile. The fetch date is the proxy's cache mtime, sent in `X-Hips-Fetched`.
+
+#### 22.11.2 Credits for images
+
+While at least one image is drawn, `creditsFor`'s `extra` gets an item:
+"Images: Digitized Sky Survey – STScI/NASA, colored & HEALPixed by CDS (HiPS 2019-05-07, via IRSA) · CC BY-NC-SA 4.0 ·
+HiPS ODbL".
+
+- The host shown is the one that answered most often.
+- The full `obs_ack` of the DSS plates goes into `LICENSE.md` and the technical reference, not the footer.
+- The item leaves with the last image.
+
+### 22.12 Test plan
+
+**Backend** (`uv run pytest`, offline):
+- `test_hips.py` (new), with a stubbed client:
+  - path validation (the order, n and Dir rules, an unknown survey, a bad extension);
+  - host order;
+  - CDS's 404 HTML counted as a failure;
+  - skip for 5 minutes after a failure;
+  - every host down → 204 with `X-Upstream`, never 5xx;
+  - a non-image body rejected;
+  - a cache hit makes no upstream request;
+  - `prune` keeps the kind under its cap and removes the oldest by mtime;
+  - single-flight;
+  - the immutable `Cache-Control`.
+- `test_prewarm.py` (extended): the showcase tile list for both orders.
+- `test_objects_api.py`: `--check` on all eleven datasets, unchanged. No dataset changes this phase.
+
+**Frontend** (`node --test frontend/tests/*.test.mjs`, which includes the rewind parity harness, unchanged):
+- `credits.test.mjs` (new, §22.3.2):
+  - every manifest's names are covered;
+  - each shared part appears once with every dataset on;
+  - an unknown dataset falls back;
+  - the rewind's items for the Pleiades plus M31 show Gaia once.
+- `lensing.test.mjs` (new, `lensing.js`, the JS reference of the shader maths):
+  - 1 M☉ at 10 kpc gives 0.90 mas (N&B eq. 22);
+  - μ(u = 1) = 1.34 (eq. 29), and |μ+| − |μ−| = 1 (from eq. 27);
+  - forward then inverse returns β to 10⁻⁹;
+  - series against first order at b = 2 b_crit, with the A2 and A3 terms as in §22.5.2;
+  - Newton convergence;
+  - ρ_s = 0 in front;
+  - the enlargement rule's continuity at N = 1 and θ_E,px = √(2 · px · P/2.598);
+  - the taper, and the capped taper ≤ 4·px;
+  - rotation on the sphere against the flat formula for θ ≤ 1°;
+  - perspective error of the cluster-quad J ≤ 0.5 px for a 20° quad.
+- `scene3d-objects.test.mjs`:
+  - `lensingItems` modes: real, enlarged, capped, marker-only;
+  - Evidence returns only real lenses;
+  - `thetaE` for the §22.5.3 rows (Sgr A\* from the Sun, Gaia BH1 at 5,680 and 1,000 km, M31\* marker-only).
+- `hips-tiles.test.mjs` (new):
+  - the direction fixture to 0.05 tile px;
+  - the mesh error ≤ 0.5 tile px;
+  - the order table of §22.10;
+  - the tile cover against the fixture;
+  - the image plane is exact from the Sun (a vertex projects back to its direction to 10⁻¹²);
+  - the fade, hide and Evidence 1 px rules;
+  - `imageEligible` counts of 250 and 219 over the committed tiles.
+- `scene3d-images.test.mjs` (new): the resident set, the budget and eviction, all-tiles-before-show, retry limits, and the phone T.
+- `scene3d-registry.test.mjs`: the new and changed rows and notes; the image credit item.
+- `scene3d-renderer.test.mjs`:
+  - the shader sources compile-check (existing harness);
+  - the uniform layout of `MAX_LENSES`;
+  - the second star draw only while a lens has θ_E ≥ 0.5 px;
+  - `?lens=0` and `?images=0`.
+
+**Browser-only check:** `frontend/dev/lens-check.html` (new) renders a synthetic star grid and a checker billboard
+behind a lens with known θ_E. `readPixels` must agree with `lensing.js` to 1 px for the images and the checker edges,
+on both the HDR and LDR paths.
+
+### 22.13 Work split
+
+One owner of `scene3d.js` and `scene3d-shaders.js` at a time: L2, then I3. No slice touches `rewind.js`; C0 touches only
+`rewind-card.js` on the rewind side.
+
+| Slice | Model | Files (exclusive) | Depends on |
+|---|---|---|---|
+| C0. Credits once | Sonnet | `scene3d-registry.js` (credit functions only), `rewind-card.js` (`rewindCreditItems`), `scene3d-main.js` (`refreshCredits`), `credits.test.mjs`, `scene3d-registry.test.mjs` (credit cases) | this design |
+| L1. Lens maths and items | Sonnet, after C0 | `lensing.js` (new), `scene3d-objects.js` (`lensingItems` modes, `thetaE`, taper), `scene3d-registry.js` (Lensing row, notes, Look row), `lensing.test.mjs`, `scene3d-objects.test.mjs`, `scene3d-registry.test.mjs` (lens cases) | C0 |
+| L2. Lens rendering | Sonnet, after L1 | `scene3d.js`, `scene3d-shaders.js` (STAR, SKY, BB, NEBULA, GALAXY, LENS), `scene3d-renderer.test.mjs`, `frontend/dev/lens-check.html` | L1 |
+| H. HiPS proxy | Sonnet, in parallel with L1 and L2 | `backend/spherex_app/hips.py` (new), `main.py` (route), `config.py` (`HIPS_SURVEYS`), `cache.py` (`prune`), `backend/scripts/prewarm.py`, `frontend/dev/mock_server.py`, `test_hips.py`, `test_prewarm.py` | this design, Q3, Q4 |
+| T. Tile maths | Sonnet, in parallel with L1 and L2 | `hips-tiles.js` (new), `frontend/dev/make_hips_fixture.py` (one-off, `uv run --with hips`), `frontend/tests/fixtures/hips/**`, `hips-tiles.test.mjs` | this design |
+| I3. Image rendering | Sonnet, after L2, H and T | `scene3d-images.js` (new: loader, budget, eviction), `scene3d.js`, `scene3d-shaders.js` (IMAGE program, star mask), `scene3d-images.test.mjs`, `scene3d-renderer.test.mjs` (image cases) | L2, H, T |
+| I4. Image cards and credits | Sonnet, after I3 | `scene3d-registry.js` (image rows, credit item), `scene3d-main.js` (image credit `extra`), `LICENSE`, `LICENSE.md` (new notice for DSS2 and ODbL), `scene3d-registry.test.mjs` (image cases) | I3, C0 |
+| D. Docs, integration, review | me | this doc (§17.6.4 note, §18.16, implementation notes), `docs/technical-reference.md`, `README.md` | all |
+
+Slices that share `scene3d-registry.js` (C0, L1, I4) run strictly one after the other.
+
+After each slice, Haiku runs:
+- `uv run pytest` (in `backend/`);
+- `node --test frontend/tests/*.test.mjs`, which includes the rewind parity harness;
+- `--check` on all eleven datasets (the seven `build_objects_*`, `build_rewind_dso`, `build_rewind_sky`,
+  `build_rewind_stars`, `measure_ephem_de441`).
+
+No build script changes this phase. The only new committed data is the HEALPix direction fixture (a few KB, with a
+`SOURCE.json` naming the `hips` package version and the date).
+
+Commits:
+1. this design;
+2. credits shown once;
+3. lens maths and items;
+4. lens rendering;
+5. the HiPS proxy;
+6. tile maths;
+7. image rendering;
+8. image cards, credits and licence files;
+9. docs.
+
+### 22.14 Browser checks
+
+All checks are made on a fresh backend, in a headed Chromium on the real display, in a foreground tab with real-time
+rAF, at 1280 × 800 unless stated. "Before" is `deb3dc2` on its own port. Frame times are given as mean and p95 over
+10 s.
+
+- **Credits:** the line at 375, 768 and 1280 px, before and after slice 0, at Orion (stars, clusters, nebulae) and at M31
+  with every dataset on. In "Turn back the sky": the Pleiades card with M31 up.
+- **M87\*:**
+  - from afar: capped look, and the bending inside the look's quad;
+  - close up, as near as the frames allow: real mode, θ_E and a stretched background of galaxies;
+  - each with the clock at 10 yr/s, and the card in each mode.
+- **Sgr A\*:**
+  - from the Sun: enlarged, the 83 px illustrative zone and the bent glow. **This is an intended change of the Galactic
+    Centre regression view**, recorded with screenshots before and after;
+  - within 24 AU: real;
+  - with the clock at 10 yr/s: the star field moves and stays bent, with no CPU spike in `scene.perf`.
+- **Gaia BH1, down to true size:**
+  - the approach in its `system` frame: enlarged, then at 5,680 km the switch to real with the same θ_E;
+  - at 1,000 km (165 px θ_E, double star images);
+  - at 383 km (the strong-field ring takes over), and at 150 km;
+  - the card's rows throughout.
+- **M31\* and M32\* from the Sun:** still markers, with no bending (and the marker-only note).
+- **Images:** for M42, M31, M51, the Crab and the LMC:
+  - from the Sun: registration against the drawn stars to ≤ 1 px at the image's centre and edge;
+  - off-axis at ψ = 5°, 15°, 25° and 35°: through the fade to hidden;
+  - with the camera inside 3 semi-major axes: hidden;
+  - each also in the Evidence view (shown at the Sun, gone by the 2 px rule).
+  - At M31 and the LMC, the foreground-star removal: before and after screenshots at the Sun, and off-axis at 15°.
+- **Phone:** 375 × 812 with a device pixel ratio of 3 (emulated): the order drop, at most 4 images, and the M31 image
+  softness.
+- **Frame time,** images and lensing on against off:
+  - at Sgr A\*, Gaia BH1 (real), and at M31 and Orion with images;
+  - with the clock at 10 yr/s;
+  - on the GPU and with `--disable-gpu` (SwiftShader, the forced weak GPU): the automatic lensing fallback and its HUD
+    note;
+  - with `?lens=0` and `?images=0`.
+- **Image server down:**
+  - IRSA, ESA, MAST, CASDA and CDS blocked (DevTools request blocking on the backend's hosts, via the env override in
+    `mock_server.py`): 204s and the procedural look, with no console errors and no retry storm;
+  - IRSA alone blocked: the next host answers, and `X-Hips-Host` shows it;
+  - **a slow tile** (8 s delay on one host): no patchwork, then a fade-in, or the next host after the timeout.
+- **Regression** (from the standing list):
+  - TRAPPIST-1 with the clock playing;
+  - Barnard's star at 1900 and 2100;
+  - the Pleiades with its member highlight;
+  - Orion;
+  - the Galactic Centre (the intended change above);
+  - M31;
+  - M87 with the flight out into `cosmos`;
+  - the LMC across 60/40 kpc;
+  - the home view;
+  - the rewind to 3000 BCE and back with one card opened;
+  - the Evidence view at each patch;
+  - the credits at 375, 768 and 1280 px.
+
+  A Gaia upstream failure on both builds is reported as upstream, not as a regression.
+
+### 22.15 Open questions
+
+1. **Where lensing is computed.**
+   - *Recommendation:* in each layer's own shader (§22.4):
+     - a forward map for stars, at their own distances, moving for free;
+     - an inverse map for the glow (at infinity) and the billboards (at their own distances);
+     - no new render target, so it also works on the LDR path.
+   - *Alternative:* one post-process pass over the finished frame. It is simpler to write, but it has one depth cut for
+     everything, holes at the screen edge, and needs a float render target.
+2. **Lensing of an enlarged black hole.**
+   - *Recommendation:* draw it "as seen from N times closer" (θ_E ∝ √N), continuous with the real lensing at N = 1,
+     tapered out by 6 θ_E, illustrative, and hidden in the Evidence view; confined to the look's quad when capped
+     (§22.5.3).
+   - This **changes the Galactic Centre view from the Sun**: Sgr A\* gets an 83 px illustrative Einstein zone that bends
+     the glow out to about 500 px.
+   - *Alternative:* no bending unless at true scale (the §17.9 look as today when enlarged). Lensing then appears only
+     close in: within 24 AU of Sgr A\*, 0.18 pc of M87\* or 5,700 km of Gaia BH1.
+3. **The image survey and the NC rule.**
+   - *Recommendation:* DSS2 colour for every image, accepted under one NC rule shared with Gaia: non-commercial
+     education, labelled, and listed under "Before any commercial use" (§22.7). This revises §17.6.4.
+   - *Alternatives:*
+     - 2MASS colour (ODbL, no NC, near-IR: weak nebulae);
+     - SPHEREx DR1 (the project's mission, cleanest terms, but 12.9″, greyscale frames and one host), which could
+       later become a second, infrared image.
+4. **Delivery.**
+   - *Recommendation:* a runtime proxy that passes tiles through, with 6 hosts, a 256 MB disk cache and a prewarmed
+     showcase (§22.8).
+   - *Alternatives:*
+     - direct browser fetch (all hosts allow CORS, but it shares users' IPs and has no shared cache);
+     - shipped cutouts (≈ 47 MB committed).
+5. **Image scope and foreground stars.**
+   - *Recommendation:*
+     - nebulae ≥ 10′ and galaxies ≥ 5′ with a mean surface brightness ≤ 24 mag/arcsec² (469 objects);
+     - 12 resident images on desktop and 4 on a phone;
+     - a mask by the ellipse, removal of the drawn layer's ≤ 64 brightest foreground stars, and a card note
+       (§22.9.4, §22.10).
+   - *Alternatives:*
+     - a hand-picked showcase list only (about 10 objects);
+     - accepting the foreground stars with only a note.
+6. **§19.15's "payload, not drawn" credits.**
+   - *Recommendation:* leave it. Removing the repeats does not make it trivial, and counting what is drawn needs a
+     debounced footer to avoid flicker during flights (§22.3.3).
+   - *Alternative:* fix it in slice 0 with a 2 s hold.

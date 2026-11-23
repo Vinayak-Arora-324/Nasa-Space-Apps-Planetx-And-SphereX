@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { ObjectStore, visibleObjects, framePos, groupState, pickObjects, choosePick, labelCandidates, planGo, kindsPhrase, groupTarget, pickPriority, billboardItems, markerPoints, markerSize, isHollowSize, mergeStarSystem, countPhrase, capNotes, hostCountText, bpRpFromTeff, objectStarParams, starValuesFromRecord, resolveStarAliases, starSignature,
   skyFade, INF_PC, MW_FADE_PC, SKY_FADE_PC, nebulaItem, lensingItems, LENS_MIN_PX, fromYouFor, visibleCounts, creditItems, creditsLine, datasetCounts,
   preferredStarDistance, preferredStarPlacement, galaxyFade, smbhVisible, withSmbh, starCreditItem, skyFadeOf,
@@ -1566,4 +1567,69 @@ test('records of a host whose layer is off are not in its group; the layers of t
   const vis = visibleObjects(st, gctx({ layers: { ...defaultLayers(), exoplanets: false } }));
   assert.equal(groupState(st, vis, cam, 1000)[HOST], undefined);
   assert.equal(groupState(st, vis, cam, 1000, 8, { layers: {} })[HOST].count, 7, 'explicit layers win');
+});
+
+// ------------------------------------------------------------------ Phase 7 (section 22.5.3): lens modes, the drawn Einstein radius, the taper
+// r_s and distances from the committed tiles (compact quantities: [value, src index, lo, hi]).
+const tileObj = (dataset, tile, id) => JSON.parse(readFileSync(new URL(`../data/objects/${dataset}/tiles/${tile}.json`, import.meta.url))).objects.find((o) => o.id === id);
+const rsOf = (o) => ({ v: o.size.radius[0], unit: 'km', src: 't', tier: 'inferred' });
+const SGR_RS = rsOf(tileObj('bh-curated', 'sky', 'bh:Sgr A*')), BH1_RS = rsOf(tileObj('bh-curated', '8-26', 'bh:Gaia BH1')), M31_RS = rsOf(tileObj('smbh-curated', 'sky', 'bh:M31*'));
+const KM_AU = 149597870.7;
+function bh1At(km, P) {
+  const host = bh2Star(), b = bh('bh:Gaia BH1', { size: { radius: BH1_RS, angular: null } }), s = store([b, host]), hostPc = M.radecToXyz(262.17, -0.58, 1164.1);
+  s.setHostResolver(resolver({ [BH_HOST]: BH_HOST }, { [BH_HOST]: hostPc }));
+  const vis = visibleObjects(s, { layers: defaultLayers(), evidence: false, frame: 'system', inHost: (h) => h === BH_HOST });
+  const cam = F.makeCam({ frame: 'system', host: { key: BH_HOST, pc: hostPc }, pos: [vis[0].sysAu[0] + km / KM_AU, vis[0].sysAu[1], vis[0].sysAu[2]] });
+  const evis = visibleObjects(s, { layers: defaultLayers(), evidence: true, frame: 'system', inHost: (h) => h === BH_HOST });
+  return { it: lensingItems(vis, cam, { pxPerRad: P })[0], ev: lensingItems(evis, cam, { evidence: true, pxPerRad: P }), cam };
+}
+
+test('lensingItems modes (section 22.5.3): Sgr A* from the Sun is enlarged with theta_E 83 px; the committed r_s gives theta_E,true = 9.97e-6 rad', () => {
+  const sgr7 = { ...sgr(), size: { radius: SGR_RS, angular: null } }, cam = camAtPc([0, 0, 0]);
+  const it = lensingItems(visibleObjects(store([sgr7]), gctx()), cam, { pxPerRad: 1000 })[0];
+  assert.equal(it.mode, 'enlarged'); assert.equal(it.px, 9);
+  const thetaETrue = it.thetaETruePx / 1000; assert.ok(Math.abs(thetaETrue / 9.97e-6 - 1) < 2e-3, `${thetaETrue}`);
+  assert.ok(Math.abs(thetaETrue * 180 / Math.PI * 3600 - 2.06) < 0.01); assert.ok(it.thetaETruePx > 0.0099 && it.thetaETruePx < 0.0101);
+  assert.ok(Math.abs(it.thetaEPx - 83.2) < 0.2, `${it.thetaEPx}`); assert.ok(Math.abs(it.thetaEPx / Math.sqrt(2 * it.px * 1000 / 2.598) - 1) < 1e-3);
+  assert.ok(Math.abs(it.thetaEPx / it.thetaETruePx / Math.sqrt(it.factor) - 1) < 1e-9, 'theta_E,drawn = sqrt(N) theta_E,true'); assert.ok(it.factor > 6e7 && it.factor < 8e7, `${it.factor}`);
+  assert.ok(Math.abs(it.taper.inPx / (3 * it.thetaEPx) - 1) < 1e-12 && Math.abs(it.taper.outPx / (6 * it.thetaEPx) - 1) < 1e-12);
+  assert.ok(it.truePx < 2e-7 && it.truePx > 1e-7, `shadow ${it.truePx} px`); assert.ok(Math.abs(it.thetaE * 1000 / it.thetaEPx - 1) < 1e-12);
+  assert.ok(Math.abs(it.thetaC - 2 * 9 / 1000) / it.thetaC < 1e-3); assert.ok(it.rs > 0 && it.rsDrawn / it.rs / it.factor > 0.999999 && it.rsDrawn / it.rs / it.factor < 1.000001);
+  console.log(`Sgr A*: thetaE true ${thetaETrue} rad (${it.thetaETruePx} px), drawn ${it.thetaEPx} px, factor ${it.factor}, taper ${it.taper.inPx}..${it.taper.outPx}`);
+});
+
+test('lensingItems modes: Gaia BH1 in its system frame is real from 5,680 km (shadow 9 px, theta_E 69 px, no taper) and enlarged outside; 165 px at 1,000 km', () => {
+  const at = bh1At(5680, 693), it = at.it;
+  assert.equal(it.mode, 'real'); assert.equal(it.enlarged, false); assert.equal(it.taper, null); assert.equal(it.factor, 1);
+  assert.ok(Math.abs(it.truePx - 9) < 0.05 && it.truePx >= 9, `shadow ${it.truePx} px`); assert.ok(Math.abs(it.thetaEPx - 69) < 1, `${it.thetaEPx}`);
+  assert.equal(it.thetaEPx, it.thetaETruePx, 'real: drawn = true'); assert.ok(Math.abs(it.thetaEPx / Math.sqrt(2 * it.px * 693 / 2.598) - 1) < 5e-3);
+  const out = bh1At(20000, 693).it; assert.equal(out.mode, 'enlarged'); assert.ok(Math.abs(out.thetaEPx - 69.3) < 1, `${out.thetaEPx}`); assert.ok(out.taper.outPx > 400);
+  const near = bh1At(1000, 693).it; assert.equal(near.mode, 'real');
+  assert.ok(Math.abs(near.thetaEPx - 165) < 1, `${near.thetaEPx}`); assert.ok(Math.abs(near.thetaE - 0.238) < 1e-3, `${near.thetaE}`);
+  const edge = bh1At(383, 693).it; assert.ok(Math.abs(edge.thetaEPx - 267) < 2, `${edge.thetaEPx} px at 383 km`); assert.ok(Math.abs(edge.thetaE - 0.385) < 2e-3);
+  console.log(`Gaia BH1: 5,680 km shadow ${it.truePx} px, thetaE ${it.thetaEPx} px; 1,000 km thetaE ${near.thetaEPx} px = ${near.thetaE} rad; 383 km ${edge.thetaEPx} px = ${edge.thetaE} rad; 20,000 km enlarged thetaE ${out.thetaEPx} px, taper out ${out.taper.outPx}`);
+});
+
+test('lensingItems: the Evidence view returns only real-mode lenses, bendOnly; enlarged and marker-only ones are not returned', () => {
+  const at = bh1At(5680, 693);
+  assert.equal(at.ev.length, 1); assert.equal(at.ev[0].bendOnly, true); assert.equal(at.ev[0].mode, 'real'); assert.deepEqual(at.ev.markerOnly, []);
+  assert.equal(bh1At(20000, 693).ev.length, 0, 'enlarged: no bending in the Evidence view'); assert.equal(at.it.bendOnly, undefined, 'the normal view carries no bendOnly');
+  const sg = lensingItems(visibleObjects(store([{ ...sgr(), size: { radius: SGR_RS, angular: null } }]), gctx({ evidence: true })), camAtPc([0, 0, 0]), { evidence: true, pxPerRad: 1000 });
+  assert.equal(sg.length, 0);
+  const m31 = lensingItems(visibleObjects(store([m31G(), m31Bh({ size: { radius: M31_RS, angular: null } })]), gctx({ cam: camAtPc([0, 0, 0]), evidence: true })), camAtPc([0, 0, 0]), { evidence: true, items: [{ id: 'ongc:NGC0224', semiMajorPx: 20, inside: false }] });
+  assert.equal(m31.length, 0); assert.deepEqual(m31.markerOnly, []);
+});
+
+test('lensingItems modes: capped (the taper ends inside the look\'s own quad), marker-only (M31* from the Sun, no lensing numbers), enlarged otherwise', () => {
+  const o = () => m31Bh({ size: { radius: M31_RS, angular: null } });
+  const far = lensAt([{ id: 'ongc:NGC0224', semiMajorPx: 20, inside: false }], o());
+  assert.equal(far.length, 0); const m = far.markerOnly[0]; assert.equal(m.mode, 'marker-only'); assert.equal(m.markerOnly, true); assert.equal(m.thetaEPx, null);
+  assert.ok(m.thetaETruePx > 0 && m.thetaETruePx < 0.01, `${m.thetaETruePx}`); assert.ok(m.rs > 0);
+  const capped = lensAt([{ id: 'ongc:NGC0224', semiMajorPx: 120, inside: false }], o())[0];   // the cap is 6 px, below the 9 px floor of the look
+  assert.equal(capped.mode, 'capped'); assert.equal(capped.px, 6); assert.ok(Math.abs(capped.thetaEPx - Math.sqrt(2 * 6 * 1000 / 2.598)) < 0.2, `${capped.thetaEPx}`);
+  assert.ok(capped.taper.outPx <= 4 * capped.px + 1e-9, `${capped.taper.outPx}`); assert.equal(capped.taper.outPx, 24); assert.equal(capped.taper.inPx, 12); assert.ok(capped.taper.inPx < capped.taper.outPx);
+  const enl = lensAt([{ id: 'ongc:NGC0224', semiMajorPx: 200, inside: false }], o())[0];   // cap 10 px, drawn 9 px: not capped
+  assert.equal(enl.mode, 'enlarged'); assert.equal(enl.taper.outPx, 6 * enl.thetaEPx);
+  const wide = lensAt([{ id: 'ongc:NGC0224', semiMajorPx: 2000, inside: false }], o())[0]; assert.equal(wide.mode, 'enlarged');
+  console.log(`M31*: marker-only thetaE true ${m.thetaETruePx} px; capped px ${capped.px}: thetaE ${capped.thetaEPx} px, taper ${capped.taper.inPx}..${capped.taper.outPx}`);
 });

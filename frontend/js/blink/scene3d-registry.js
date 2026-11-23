@@ -73,7 +73,9 @@
 //   nebulaSemiMajorPc(o) -> pc | null     distance x tan(major / 2) of a placed nebula
 //   NEBULA_CREDIT, SH2_CREDIT             the Data row's text ('OpenNGC (Mattia Verga), CC BY-SA 4.0', 'Sharpless 1959 via VizieR')
 //   isAccreting(o) -> bool                the state says it accretes (a disc is drawn); 'dormant: no accretion detected' is false
-//   enlargementNote({ factor, truePx }) -> 'Drawn enlarged ×3e9: its shadow would be 3e-9 px from here.'
+//   enlargementNote({ factor, truePx, thetaETruePx? }) -> 'Drawn enlarged ×3e9: its shadow would be 3e-9 px from here.'; with thetaETruePx (Phase 7, section 22.11.1):
+//                    '... its shadow would be X px and its Einstein ring Y px from here; the bending is drawn as seen from N times closer.'
+//   lensingRow(item) -> ['Lensing', ...] | null   the real-mode row of a black hole card (item = ctx.lensing: mode 'real', thetaEPx, thetaE); ctx.lensSimplified (the weak-GPU fallback) drops it and restores the halo in the Look row
 //   childLine(o, fmt) -> { line, tier}    one line of a host's child list (planetLine for exoplanets, 'mass M☉ · period d' for black holes)
 //   childGroups(kids, fmt) -> [{ kind, noun, title: 'Exoplanets · 7', items: [{ o, name, line, tier }] }]   the host card's child list, one
 //                                         heading per kind from the registry nouns, in registry order
@@ -932,8 +934,24 @@ const ACCRETING = /accret/i, NOT_ACCRETING = /dormant|no accretion/i;
 export function isAccreting(o) { const s = String((prop(o, 'state') || {}).v || ''); return ACCRETING.test(s) && !NOT_ACCRETING.test(s); }
 const isHostedBh = (o) => !!o.host;
 const sci = (x) => (Number.isFinite(x) ? x.toExponential(0).replace('e+', 'e') : 'n/a');
-/** The enlargement note of a lensing item { factor, truePx }: 'Drawn enlarged ×3e9: its shadow would be 3e-9 px from here.' */
-export const enlargementNote = ({ factor, truePx }) => `Drawn enlarged ×${sci(factor)}: its shadow would be ${sci(truePx)} px from here.`;
+/**
+ * The enlargement note of a lensing item { factor, truePx, thetaETruePx? }: 'Drawn enlarged ×3e9: its shadow would be 3e-9 px and its Einstein ring 1e-2 px from here;
+ * the bending is drawn as seen from 3e9 times closer.' Without thetaETruePx (the Phase 2 callers): 'Drawn enlarged ×3e9: its shadow would be 3e-9 px from here.'
+ */
+export const enlargementNote = ({ factor, truePx, thetaETruePx }) => (Number.isFinite(thetaETruePx)
+  ? `Drawn enlarged ×${sci(factor)}: its shadow would be ${sci(truePx)} px and its Einstein ring ${sci(thetaETruePx)} px from here; the bending is drawn as seen from ${sci(factor)} times closer.`
+  : `Drawn enlarged ×${sci(factor)}: its shadow would be ${sci(truePx)} px from here.`);
+
+/**
+ * The Lensing row of a black hole drawn in real mode (section 22.11.1): its drawn Einstein radius in px and degrees for sources far behind, tier inferred
+ * (catalogue mass + GR). l = the lensingItems item (thetaEPx, thetaE in rad). null when the item is not in real mode or has no finite Einstein radius.
+ */
+export function lensingRow(l) {
+  if (!l || l.mode !== 'real' || !Number.isFinite(l.thetaEPx) || !Number.isFinite(l.thetaE)) return null;
+  const f = (x) => (x >= 100 ? String(Math.round(x)) : String(Number(x.toPrecision(2))));
+  return ['Lensing', `Einstein radius ${f(l.thetaEPx)} px (${f(l.thetaE * 180 / Math.PI)}°) for sources far behind; bending drawn from the mass (GR, weak field to third order)`, 'inferred',
+    'catalogue mass and general relativity; the bending is shown in the Evidence view'];
+}
 
 /** The note of a supermassive black hole too small to draw against its galaxy (section 19.3.3). */
 export const markerOnlyNote = ({ truePx, parentName }) => `Too small to draw against ${parentName || 'its galaxy'} from here: shown as a marker; its shadow would be ${sci(truePx)} px.`;
@@ -971,7 +989,10 @@ function blackHoleCard(o, ctx) {
     if (place && place.sysAu) rows.push(['From its companion now', `${f(hypot3(place.sysAu))} AU`, p.phase_known === false ? 'illustrative' : ot, 'where it is drawn on its orbit']);
   } else { const cp = prop(o, 'companion'); if (cp && cp.v) rows.push(['Companion', String(cp.v), cp.tier || 'catalogue', srcOf(cp)]); }
   rows.push(...fromYouRow(ctx));
-  rows.push(['Look', 'illustrative: a shadow, a photon ring and a halo' + (isAccreting(o) ? ', and an accretion disc' : ''), 'illustrative', 'drawn by the renderer, not catalogued']);
+  const lr = ctx.lensSimplified ? null : lensingRow(ctx.lensing);
+  if (lr) rows.push(lr);
+  rows.push(['Look', ctx.lensSimplified ? 'illustrative: a shadow, a photon ring and a halo' + (isAccreting(o) ? ', and an accretion disc' : '')
+    : 'illustrative: a shadow and a photon ring' + (isAccreting(o) ? ', and an accretion disc' : ''), 'illustrative', 'drawn by the renderer, not catalogued']);
   const mo = hosted ? orbitMotion(o, ctx, el, f) : null;
   if (mo) rows.unshift(...mo.rows);
   pushData(rows, o, ctx);

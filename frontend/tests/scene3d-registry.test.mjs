@@ -963,3 +963,30 @@ test('ephemerisRows: valid-range boundaries given as JDs read as calendar years 
   assert.match(R.ephemerisRows({ body: 'Moon', jd: -3200000, validity: v, convention: 'apparent' }).rows[0][1], /before 13,201 BCE/);
   assert.match(R.ephemerisRows({ body: 'Moon', jd: 7300000, validity: v, convention: 'apparent' }).rows[0][1], /after 15,000 CE/);
 });
+
+// ---- Phase 7 (section 22.11.1): the Lensing row, the Look row without the halo, the enlargement note with the Einstein ring
+test('enlargementNote with thetaETruePx: shadow, Einstein ring and "as seen from N times closer"; the one-argument form is unchanged', () => {
+  assert.equal(R.enlargementNote({ factor: 7e7, truePx: 1.3e-7, thetaETruePx: 0.0099685 }),
+    'Drawn enlarged ×7e7: its shadow would be 1e-7 px and its Einstein ring 1e-2 px from here; the bending is drawn as seen from 7e7 times closer.');
+  assert.equal(R.enlargementNote({ factor: 3e9, truePx: 3e-9, thetaETruePx: undefined }), 'Drawn enlarged ×3e9: its shadow would be 3e-9 px from here.');
+  assert.equal(R.enlargementNote({ factor: 3e9, truePx: 3e-9, thetaETruePx: null }), 'Drawn enlarged ×3e9: its shadow would be 3e-9 px from here.');
+});
+
+test('black hole card, Phase 7: the Look row drops the halo; the Lensing row only in real mode (inferred, shown in the Evidence view); ctx.lensSimplified restores the old look text and no Lensing row', () => {
+  const card = (lensing, o = {}) => R.kindSpec('black_hole').card(bhRec(), ctx({ lensing, ...o }));
+  const real = { mode: 'real', enlarged: false, factor: 1, truePx: 9, thetaEPx: 69.3, thetaE: 0.1, thetaETruePx: 69.3 };
+  const c = card(real), lr = row(c, 'Lensing');
+  assert.deepEqual(lr.slice(0, 3), ['Lensing', 'Einstein radius 69 px (5.7°) for sources far behind; bending drawn from the mass (GR, weak field to third order)', 'inferred']);
+  assert.ok(lr[3] && /Evidence view/.test(lr[3])); assert.equal(c.rows.findIndex((r) => r[0] === 'Lensing'), c.rows.findIndex((r) => r[0] === 'Look') - 1, 'just before the Look row');
+  assert.equal(row(c, 'Look')[1], 'illustrative: a shadow and a photon ring'); assert.doesNotMatch(row(c, 'Look')[1], /halo/);
+  assert.equal(row(R.kindSpec('black_hole').card(sgrRec(), ctx({ lensing: real })), 'Look')[1], 'illustrative: a shadow and a photon ring, and an accretion disc');
+  assert.match(row(card({ ...real, thetaEPx: 165.2, thetaE: 0.2384 }), 'Lensing')[1], /^Einstein radius 165 px \(14°\)/);
+  const ev = card(real, { evidence: true }); assert.ok(row(ev, 'Lensing'), 'kept in the Evidence view'); assert.equal(row(ev, 'Look'), undefined);
+  for (const l of [{ ...real, mode: 'enlarged', enlarged: true, factor: 7e7, truePx: 1e-7 }, { ...real, mode: 'capped' }, { mode: 'marker-only', markerOnly: true, truePx: 1e-3, thetaEPx: null }, null]) assert.equal(row(card(l), 'Lensing'), undefined);
+  const simple = card(real, { lensSimplified: true });
+  assert.equal(row(simple, 'Lensing'), undefined); assert.equal(row(simple, 'Look')[1], 'illustrative: a shadow, a photon ring and a halo');
+  assert.equal(row(R.kindSpec('black_hole').card(sgrRec(), ctx({ lensSimplified: true })), 'Look')[1], 'illustrative: a shadow, a photon ring and a halo, and an accretion disc');
+  const enl = card({ mode: 'enlarged', enlarged: true, factor: 7e7, truePx: 1.3e-7, thetaETruePx: 0.0099 });
+  assert.match(enl.notes[0], /^Drawn enlarged ×7e7: its shadow would be 1e-7 px and its Einstein ring 1e-2 px from here; the bending is drawn as seen from 7e7 times closer\.$/);
+  assert.equal(card({ mode: 'marker-only', markerOnly: true, truePx: 3e-9, parentName: 'M31' }).notes[0], 'Too small to draw against M31 from here: shown as a marker; its shadow would be 3e-9 px.');
+});

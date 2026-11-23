@@ -965,42 +965,62 @@ export const LENS_MIN_PX = 9, SHADOW_PER_RS = 2.598;   // the shadow's radius is
 export const LENS_FLOOR_PX = 1.5, LENS_CAP = 0.05;     // below LENS_FLOOR_PX a capped look is a marker only; the cap is LENS_CAP of the parent's drawn semi-major axis
 /**
  * Items for the lensing renderer (pure data; the renderer draws a screen quad of radius 4 * px per item). Entries whose renderer is 'lensing' with a
- * size.radius (r_s); none in the Evidence view (marker only, markerPoints draws it). item = { id, kind, rel, dist, rShadow, truePx, px, enlarged,
- * factor, disc, incl, inclAssumed, capPx, screen? }
+ * size.radius (r_s). item = { id, kind, rel, dist, rShadow, truePx, px, enlarged, factor, disc, incl, inclAssumed, capPx, mode, rs, rsDrawn, thetaEPx,
+ * thetaETruePx, thetaC, taper, screen? }
  *   rShadow  2.598 r_s in frame units (system: AU, galaxy: pc);  truePx  atan(rShadow / dist) * pxPerRad;  px  max(truePx, LENS_MIN_PX), capped below
  *   enlarged px > truePx;  factor  px / truePx, what is drawn over the truth (1 when not enlarged): the card says "Drawn enlarged ×3e9: ..."
  *   disc     the state is accreting (isAccreting);  incl  degrees, i_deg when known else 60 (illustrative; inclAssumed)
+ * Phase 7 (section 22.5.3), for the lens maths of lensing.js:
+ *   rs            r_s in frame units;  rsDrawn  r_s * px / truePx: the mass drawn, "as seen from N times closer" (N times the mass)
+ *   mode          'real' (px = truePx, not capped: the true mass and distance, no taper) | 'enlarged' (px > truePx) | 'capped' (the cap of section 19.3.3 set px) | 'marker-only'
+ *   thetaEPx      the drawn Einstein radius for sources at infinity, in px: pxPerRad * sqrt(2 rsDrawn / dist), which is sqrt(2 px P / 2.598) to the atan of the shadow
+ *   thetaE        the same in rad (thetaEPx / pxPerRad, exactly);  thetaETruePx the same in px for the true mass: pxPerRad * sqrt(2 rs / dist);  thetaC  2 b_crit / dist for the drawn mass (rad), inside which the illustrative ring stands in
+ *   taper         null in real mode; else { inPx, outPx }: the bending fades with 1 - smoothstep(inPx, outPx, theta). Enlarged: 3 and 6 thetaE. Capped: the outer radius
+ *                 min(6 thetaE, 4 px) keeps the bending inside the look's own quad (radius 4 px), the inner min(3 thetaE, outer / 2) is a smooth half-way start
  * opts.items (the billboardItems of the frame): a supermassive black hole whose parent galaxy has an item that is not `inside` (the camera is outside that galaxy) is
  * capped to LENS_CAP (a twentieth) of that item's semiMajorPx: px = min(max(truePx, 9), capPx), so the whole look (radius 4 px) stays within a fifth of the galaxy.
  * Sgr A* inside the Milky Way (its item `inside`) and stellar-mass black holes are never capped. Below LENS_FLOOR_PX no item is made: the black hole is a marker.
- * The result array carries `.markerOnly`: those black holes as { id, kind, markerOnly: true, truePx, px: 0, factor: null, enlarged: false, capPx, parentId,
- * parentName, rel, dist, screen? }. The renderer keeps their markers (lensVisible) and passes the entry to the card as ctx.lensing, like a drawn item.
+ * The result array carries `.markerOnly`: those black holes as { id, kind, markerOnly: true, mode: 'marker-only', truePx, px: 0, factor: null, enlarged: false, capPx, parentId,
+ * parentName, rel, dist, rs, thetaETruePx, screen? }. The renderer keeps their markers (lensVisible) and passes the entry to the card as ctx.lensing, like a drawn item.
+ * Evidence view: only the real-mode items, each with bendOnly: true (the renderer draws the bending of the true mass and no illustrative look); .markerOnly is empty.
  */
+export const LENS_TAPER_IN = 3, LENS_TAPER_OUT = 6, LENS_TAPER_QUAD = 4;   // multiples of thetaE (inner, outer) and of px (the capped look's quad radius)
 export function lensingItems(visible, cam, { evidence = false, pxPerRad = 1000, project = null, items = [] } = {}) {
   const out = [], marks = [], upc = F.unitsPerPc(cam);
   out.markerOnly = marks;
-  if (evidence) return out;
   for (const e of visible) {
     if (e.renderer !== 'lensing') continue;
-    const rel = framePos(e, cam), rs = toKm(e.o.size && e.o.size.radius);
-    if (!rel || !(rs > 0)) continue;
-    const rShadow = SHADOW_PER_RS * (rs / (F.AU_PER_PC * KM_PER_AU)) * upc, dist = Math.hypot(rel[0], rel[1], rel[2]);
+    const rel = framePos(e, cam), rsKm = toKm(e.o.size && e.o.size.radius);
+    if (!rel || !(rsKm > 0)) continue;
+    const rs = (rsKm / (F.AU_PER_PC * KM_PER_AU)) * upc, rShadow = SHADOW_PER_RS * rs, dist = Math.hypot(rel[0], rel[1], rel[2]);
     const truePx = dist > 0 ? Math.atan(rShadow / dist) * pxPerRad : Infinity;
     let px = Math.max(truePx, LENS_MIN_PX), capPx = null, parent = null;
     if (isSupermassive(e.o) && e.o.parent && Number.isFinite(truePx)) {
       parent = items.find((i) => i.id === e.o.parent) || null;
       if (parent && !parent.inside && Number.isFinite(parent.semiMajorPx)) { capPx = LENS_CAP * parent.semiMajorPx; px = Math.min(px, capPx); } else parent = null;
     }
+    const thetaETruePx = dist > 0 ? Math.sqrt(2 * rs / dist) * pxPerRad : Infinity;
     if (capPx != null && px < LENS_FLOOR_PX) {
-      const pe = visible.find((v) => v.id === e.o.parent), m = { id: e.id, kind: e.kind, markerOnly: true, truePx, px: 0, factor: null, enlarged: false, capPx, parentId: e.o.parent,
-        parentName: pe ? pe.o.name : null, rel, dist, alpha: presenceOf(e) };
+      if (evidence) continue;
+      const pe = visible.find((v) => v.id === e.o.parent), m = { id: e.id, kind: e.kind, markerOnly: true, mode: 'marker-only', truePx, px: 0, factor: null, enlarged: false, capPx, parentId: e.o.parent,
+        parentName: pe ? pe.o.name : null, rel, dist, rs, thetaETruePx, thetaEPx: null, alpha: presenceOf(e) };
       if (project) m.screen = project(rel);
       marks.push(m);
       continue;
     }
     const iq = e.o.position && e.o.position.elements && e.o.position.elements.i_deg, known = !!iq && Number.isFinite(iq.v), enlarged = px > truePx;
+    const capped = capPx != null && px === capPx, real = !capped && !enlarged;
+    if (evidence && !real) continue;
+    const rsDrawn = Number.isFinite(truePx) && truePx > 0 ? rs * (px / truePx) : rs, thetaEPx = dist > 0 ? Math.sqrt(2 * rsDrawn / dist) * pxPerRad : Infinity;
+    let taper = null;
+    if (!real) {
+      const outer = capped ? Math.min(LENS_TAPER_OUT * thetaEPx, LENS_TAPER_QUAD * px) : LENS_TAPER_OUT * thetaEPx;
+      taper = { inPx: capped ? Math.min(LENS_TAPER_IN * thetaEPx, outer / 2) : LENS_TAPER_IN * thetaEPx, outPx: outer };
+    }
     const item = { id: e.id, kind: e.kind, rel, dist, rShadow, truePx, px, enlarged, factor: enlarged ? px / truePx : 1, capPx,
-      disc: isAccreting(e.o), incl: known ? iq.v : 60, inclAssumed: !known, alpha: presenceOf(e) };
+      disc: isAccreting(e.o), incl: known ? iq.v : 60, inclAssumed: !known, alpha: presenceOf(e),
+      mode: real ? 'real' : capped ? 'capped' : 'enlarged', rs, rsDrawn, thetaE: dist > 0 ? Math.sqrt(2 * rsDrawn / dist) : 0, thetaEPx, thetaETruePx, thetaC: dist > 0 ? 2 * SHADOW_PER_RS * rsDrawn / dist : 0, taper };
+    if (evidence) item.bendOnly = true;
     if (project) item.screen = project(rel);
     out.push(item);
   }

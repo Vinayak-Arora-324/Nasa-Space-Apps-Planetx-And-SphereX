@@ -172,3 +172,204 @@ test('pathsToBuf: 9 floats a vertex (x y z r g b a t mode), t runs 0..1 by chord
   const polys = linesToBuf([[[0, 0, 0], [1, 0, 0], [1, 1, 0]]], [1, 1, 1, 1]);
   assert.equal(polys.n, 4); assert.equal(polys.data[8], 0, 'solid');
 });
+
+// ------------------------------------------------------------------ Phase 7: lens rendering (docs/object-framework.md sections 22.4 to 22.6, slice L2)
+import * as S from '../js/blink/scene3d-shaders.js';
+import * as LN from '../js/blink/lensing.js';
+import { Scene3D, lensOffFromSearch, lensBendsGlow, newLensMonitor, lensMonitorStep, LENS_FALLBACK, lensGrowRect } from '../js/blink/scene3d.js';
+
+globalThis.window = globalThis.window || { addEventListener() {}, removeEventListener() {}, devicePixelRatio: 1 };
+globalThis.document = globalThis.document || { addEventListener() {}, removeEventListener() {} };
+globalThis.fetch = globalThis.fetch || (() => Promise.reject(new Error('offline')));
+
+// A recording WebGL stub: every call goes into `log` as [name, ...args]; constants are their own names; uniform locations carry their name.
+const recGl = () => {
+  const log = [], t = {};
+  const gl = new Proxy(t, { get: (o, k) => {
+    if (k in o) return o[k];
+    if (/^[A-Z][A-Z_0-9]+$/.test(String(k))) return String(k);
+    if (k === 'getShaderParameter' || k === 'getProgramParameter') return () => true;
+    if (k === 'getExtension') return () => null;
+    if (k === 'getParameter') return () => [1, 64];
+    if (k === 'getUniformLocation') return (p, name) => ({ name });
+    return (...a) => { log.push([String(k), ...a]); return {}; };
+  }, set: (o, k, v) => { o[k] = v; return true; } });
+  return { gl, log };
+};
+const elOf = (gl) => ({ addEventListener() {}, removeEventListener() {}, getContext: (n) => (n === 'webgl2' ? gl : {}), style: {}, classList: { toggle() {}, add() {} },
+  matches: () => false, hidden: true, getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 600 }), width: 800, height: 600, clientWidth: 800, clientHeight: 600 });
+const lensScene = (opts = {}) => {
+  const { gl, log } = recGl();
+  const sc = new Scene3D({ canvas: elOf(gl), labels: elOf(gl), card: elOf(gl), ra: 269.45, dec: 4.69, radius: 3, ...opts });
+  sc.pxPerRad = 1000; sc.cssW = 800; sc.cssH = 600; log.length = 0;
+  return { sc, log };
+};
+const lensItem = (thetaEPx, over = {}) => {
+  const Dd = 1000, th = thetaEPx / 1000, rs = Dd * th * th / 2;
+  return { id: 'bh:x', kind: 'black_hole', rel: [0, 0, -Dd], dist: Dd, rs, rsDrawn: rs, factor: 1, mode: 'real', thetaEPx, taper: null, px: 9, screen: [400, 300], disc: false, incl: 60, ...over };
+};
+
+test('lens shaders: the lens chunk is in every layer that bends, the sources are well formed, and the old halo is behind u_halo', () => {
+  const need = { STAR_VS: S.STAR_VS, SKY_FS: S.SKY_FS, BB_FS: S.BB_FS, NEBULA_FS: S.NEBULA_FS, GALAXY_FS: S.GALAXY_FS };
+  for (const [name, src] of Object.entries(need)) {
+    assert.match(src, /uniform vec4 u_lens\[12\];/, name); assert.match(src, /uniform int u_lensCount;/, name);
+    assert.match(src, /u_lens\[3\*i\]/, name); assert.match(src, /float alphaHat\(/, name); assert.match(src, /vec3 deflectVec\(/, name);
+  }
+  assert.match(S.STAR_VS, /forwardImage\(/); assert.match(S.STAR_VS, /uniform int u_img;/);
+  assert.match(S.SKY_FS, /inverseDirSum\(w, u_skyRho\)/);
+  for (const fs of [S.BB_FS, S.NEBULA_FS, S.GALAXY_FS]) { assert.match(fs, /lensShift\(v_rho\)/); assert.match(fs, /dFdx\(v_uv\)/); assert.match(fs, /in vec4 v_rho;/); }
+  assert.match(S.BB_VS, /layout\(location=4\) in vec4 a_rho/); assert.match(S.NEBULA_VS, /layout\(location=4\) in vec4 a_rho/); assert.match(S.GALAXY_VS, /layout\(location=6\) in vec4 a_rho/);
+  for (const [n, src] of Object.entries(S).filter(([, v]) => typeof v === 'string' && v.startsWith('#version 300 es'))) {
+    assert.doesNotMatch(src, /undefined|\[object|\$\{/, `${n} has a template leftover`);
+    const open = (src.match(/\{/g) || []).length, close = (src.match(/\}/g) || []).length, po = (src.match(/\(/g) || []).length, pc = (src.match(/\)/g) || []).length;
+    assert.equal(open, close, `${n}: braces`); assert.equal(po, pc, `${n}: parentheses`);
+    assert.match(src, /void main\(\)/, n);
+  }
+  // the shadow, ring and disc stay; the halo needs u_halo
+  assert.match(S.LENS_FS, /uniform float u_halo;/); assert.match(S.LENS_FS, /float halo = u_halo\*/);
+});
+
+test('lens uniform layout: MAX_LENSES = 4, 12 vec4 (3 per lens), the GLSL reads the same slots packLenses writes, and every program lists the names it binds', () => {
+  assert.equal(LN.MAX_LENSES, 4); assert.equal(LN.LENS_FLOATS, 12);
+  assert.match(S.LENS_GLSL, /const int MAX_LENSES = 4;/);
+  assert.equal(LN.MAX_LENSES * LN.LENS_FLOATS / 4, 12, 'u_lens holds MAX_LENSES x 3 vec4');
+  const g = S.LENS_GLSL;
+  assert.match(g, /vec4 A = u_lens\[3\*i\], B = u_lens\[3\*i \+ 1\], C = u_lens\[3\*i \+ 2\];/);
+  assert.match(g, /Lens\(A\.xyz, A\.w, B\.x, B\.y, B\.z, B\.w, C\.y\)/, 'dir, Dd | thetaEInf, thetaC, taperIn, taperOut | rsDrawn');
+  const items = [lensItem(80), lensItem(30, { id: 'b', rel: [0, 1000, 0] })], pk = LN.packLenses(items, 1000);
+  assert.equal(pk.data.length, 48); assert.equal(pk.count, 2);
+  const p = LN.lensParams(pk.items[0], 1000);
+  assert.deepEqual([...pk.data.subarray(0, 4)], [0, 0, -1, 1000].map(Math.fround));
+  assert.equal(pk.data[4], Math.fround(p.thetaEInf)); assert.equal(pk.data[5], Math.fround(p.thetaC)); assert.equal(pk.data[9], Math.fround(p.rsDrawn)); assert.equal(pk.data[8], 0);
+  assert.deepEqual([...pk.data.subarray(24)], new Array(24).fill(0), 'zero-filled after count');
+  assert.deepEqual(S.LENS_UNIFORMS, ['u_lens', 'u_lensCount']);
+  for (const n of ['u_lens', 'u_lensCount', 'u_res', 'u_tan', 'u_v2w']) assert.ok(S.LENS_FRAG_UNIFORMS.includes(n), n);
+  for (const n of ['u_lens', 'u_lensCount', 'u_img']) assert.ok(S.SPRITE_UNIFORMS_STAR.includes(n), n);
+  const { sc } = lensScene();
+  for (const k of ['star', 'sky', 'bb', 'nebula', 'galaxy']) assert.ok(sc.prog[k], k);
+});
+
+test('the second star draw is made only while a lens has theta_E >= 0.5 px (static buffer and dynamic stars alike)', () => {
+  const { sc, log } = lensScene();
+  sc.gpu.stars = { b: {}, n: 7 };
+  const draws = () => log.filter((c) => c[0] === 'drawArrays' && c[1] === 'POINTS');
+  const img = () => log.filter((c) => c[0] === 'uniform1i' && c[1].name === 'u_img').map((c) => c[2]);
+  sc._lensFrame = sc._lensFrameOf([]); sc._drawStars('stars', new Int32Array(16).fill(-1));
+  assert.equal(draws().length, 1, 'no lens: one draw'); assert.deepEqual(img(), [0]);
+  log.length = 0; sc._lensFrame = sc._lensFrameOf([lensItem(0.4)]); assert.equal(sc._lensFrame.count, 0, 'under 0.5 px is not packed');
+  sc._drawStars('stars', new Int32Array(16).fill(-1)); assert.equal(draws().length, 1);
+  log.length = 0; sc._lensFrame = sc._lensFrameOf([lensItem(0.5)]); assert.equal(sc._lensFrame.count, 1);
+  sc._drawStars('stars', new Int32Array(16).fill(-1));
+  assert.equal(draws().length, 2, 'one lens at 0.5 px: two draws'); assert.deepEqual(img(), [0, 1]); assert.deepEqual(draws().map((c) => c[3]), [7, 7], 'the same buffer both times');
+  log.length = 0; sc._drawDynStars(new Float32Array(30)); assert.equal(draws().length, 2, 'the near stars too'); assert.deepEqual(draws().map((c) => c[3]), [3, 3]);
+  const lensBlock = log.find((c) => c[0] === 'uniform4fv' && c[1].name === 'u_lens'), count = log.find((c) => c[0] === 'uniform1i' && c[1].name === 'u_lensCount');
+  assert.equal(lensBlock[2].length, 48); assert.equal(count[2], 1);
+  log.length = 0; sc.lensSimplified = true; sc._lensFrame = sc._lensFrameOf([lensItem(80)]); sc._drawStars('stars', new Int32Array(16).fill(-1));
+  assert.equal(draws().length, 1, 'the simplified look bends nothing: one draw');
+});
+
+test('which lenses bend the glow: stellar-mass black holes and Sgr A* (inside the Milky Way), never an extragalactic supermassive one', () => {
+  const bh = (type, parent) => ({ kind: 'black_hole', o: { props: { type: { v: type } }, parent } });
+  assert.equal(lensBendsGlow(bh('stellar', null)), true);
+  assert.equal(lensBendsGlow(bh('supermassive', 'gal:milky_way')), true, 'Sgr A*');
+  assert.equal(lensBendsGlow(bh('supermassive', 'ongc:M87')), false);
+  assert.equal(lensBendsGlow({ kind: 'star', o: { props: {} } }), false); assert.equal(lensBendsGlow(null), false);
+  const { sc } = lensScene();
+  sc._visAll = [{ id: 'bh:in', kind: 'black_hole', o: { props: { type: { v: 'supermassive' } }, parent: 'gal:milky_way' } }, { id: 'bh:out', kind: 'black_hole', o: { props: { type: { v: 'supermassive' } }, parent: 'ongc:M87' } }];
+  const f = sc._lensFrameOf([lensItem(90, { id: 'bh:out' }), lensItem(80, { id: 'bh:in', rel: [1000, 0, 0] })]);
+  assert.deepEqual([...f.skyRho], [0, 1, 0, 0], 'packed order is largest theta_E first: the 90 px extragalactic lens is slot 0, the 80 px Sgr A* slot 1');
+});
+
+test('?lens=0 forces the simplified look from the start; the card context says so; nothing is packed', () => {
+  assert.equal(lensOffFromSearch('?lens=0'), true); assert.equal(lensOffFromSearch('?ra=1&lens=0'), true);
+  assert.equal(lensOffFromSearch('?lens=1'), false); assert.equal(lensOffFromSearch(''), false); assert.equal(lensOffFromSearch(undefined), false);
+  assert.equal(lensScene().sc.lensSimplified, false);
+  assert.equal(lensScene({ lensOff: true }).sc.lensSimplified, true);
+  globalThis.location = { search: '?lens=0' };
+  try { const { sc } = lensScene(); assert.equal(sc.lensSimplified, true); assert.equal(sc._lensMon.simplified, true); assert.equal(sc._lensFrameOf([lensItem(80)]).count, 0); }
+  finally { delete globalThis.location; }
+  const { sc } = lensScene(); assert.equal(sc._lensFrameOf([lensItem(80)]).count, 1);
+});
+
+test('the fallback decision (section 22.6): above 20 ms and above 1.5 x the frame time just before, over 3 s; never back', () => {
+  const run = (base, lens, { seconds = 3.2, baseFrames = 60 } = {}) => {
+    const m = newLensMonitor();
+    for (let i = 0; i < baseFrames; i++) lensMonitorStep(m, base, false);
+    for (let t = 0; t < seconds * 1000; t += lens) lensMonitorStep(m, lens, true);
+    return m;
+  };
+  assert.equal(run(16.7, 40).simplified, true, '40 ms against 16.7: slow and 2.4 x');
+  assert.equal(run(16.7, 18).simplified, false, 'above 1.5 x but under 20 ms');
+  assert.equal(run(16.7, 24).simplified, false, 'above 20 ms but only 1.44 x the frame time before');
+  assert.equal(run(16.7, 26).simplified, true, '26 ms: 1.56 x');
+  assert.equal(run(33.3, 45).simplified, false, 'a device that was already slow is not blamed on the lens');
+  assert.equal(run(16.7, 40, { seconds: 2.8 }).simplified, false, 'less than 3 s of lens frames');
+  assert.equal(run(0, 25, { baseFrames: 0 }).simplified, true, 'no frames before the lens (it was there from the start): the 20 ms alone decides');
+  assert.equal(run(0, 18, { baseFrames: 0 }).simplified, false);
+  const m = newLensMonitor();                                                // a gap (hidden tab) is not a slow frame; a lens that goes away restarts the window
+  for (let i = 0; i < 60; i++) lensMonitorStep(m, 16.7, false);
+  for (let i = 0; i < 90; i++) lensMonitorStep(m, 30, true);
+  lensMonitorStep(m, 5000, true); for (let i = 0; i < 60; i++) lensMonitorStep(m, 30, true);
+  assert.equal(m.simplified, false, '90 + 60 frames of 30 ms never made 3 s in a row: the gap restarted the window');
+  lensMonitorStep(m, 30, false); for (let i = 0; i < 60; i++) lensMonitorStep(m, 30, true);
+  assert.equal(m.simplified, false);
+  for (let i = 0; i < 60; i++) lensMonitorStep(m, 30, true);
+  assert.equal(m.simplified, true); const n = m.n;
+  lensMonitorStep(m, 5, false); lensMonitorStep(m, 5, true); assert.equal(m.simplified, true, 'does not switch back'); assert.equal(m.n, n);
+  assert.deepEqual([LENS_FALLBACK.windowMs, LENS_FALLBACK.slowMs, LENS_FALLBACK.ratio], [3000, 20, 1.5]);
+  // the scene: the switch notes the HUD once, clears the packed lenses and flags the card
+  const notes = [], { sc } = lensScene({ onLensSimplified: (t) => notes.push(t) });
+  sc._lensFrame = sc._lensFrameOf([lensItem(80)]);
+  for (let i = 0; i < 60; i++) sc._lensMonitor(16.7);
+  for (let i = 0; i < 150; i++) sc._lensMonitor(40);
+  assert.equal(sc.lensSimplified, true); assert.deepEqual(notes, ['lensing simplified for this device']); assert.equal(sc._lensFrame.count, 0);
+  for (let i = 0; i < 100; i++) sc._lensMonitor(40); assert.equal(notes.length, 1, 'said once');
+});
+
+test('the Evidence view draws no LENS quad for a bend-only lens, and the look keeps its halo only in the simplified look', () => {
+  const { sc, log } = lensScene();
+  const draws = () => log.filter((c) => c[0] === 'drawArrays');
+  sc._drawLensing([lensItem(80, { bendOnly: true })]);
+  assert.equal(draws().length, 0, 'bend-only: no look');
+  sc._drawLensing([lensItem(80)]);
+  assert.equal(draws().length, 1);
+  assert.equal(log.find((c) => c[0] === 'uniform1f' && c[1].name === 'u_halo')[2], 0, 'no halo in the full look');
+  log.length = 0; sc.lensSimplified = true; sc._drawLensing([lensItem(80)]);
+  assert.equal(log.find((c) => c[0] === 'uniform1f' && c[1].name === 'u_halo')[2], 1, 'the section 17.9 halo returns in the fallback');
+  log.length = 0; sc._drawLensing([lensItem(80, { bendOnly: true }), lensItem(80)]); assert.equal(draws().length, 1, 'a bend-only item is skipped, the other drawn');
+});
+
+test('lensGrowRect: grows by theta_E(rho) and covers the inner-image disc when a lens is within theta_E, by the deflection at the nearest edge otherwise, and not at all under 0.05 px', () => {
+  const item = lensItem(80), rec = LN.lensParams(item, 1000), box = [100, 100, 300, 250];
+  const mk = (screen, rho = 1) => [{ screen, rho, thetaEPx: 80, rec }];
+  assert.deepEqual(lensGrowRect(box, [], 1000), box);
+  assert.deepEqual(lensGrowRect(box, mk([200, 150], 0), 1000), box, 'rho 0: in front of the lens, nothing');
+  const g = lensGrowRect(box, mk([200, 150]), 1000);
+  assert.deepEqual(g, [20, 20, 380, 330], 'lens inside: grown by theta_E on every side');
+  const edge = lensGrowRect(box, mk([360, 150]), 1000);                         // 60 px right of the box: within theta_E, so the whole disc [280, 440] x [70, 230] is covered
+  assert.ok(edge[2] >= 440 && edge[0] <= 20 && edge[1] <= 20, `${edge}`);
+  const far = lensGrowRect(box, mk([300 + 400, 150]), 1000);                    // 400 px away: real mode still deflects: by alpha(0.4 rad) in px
+  const a = LN.deflection(Math.atan(400 / 1000), rec, 1) * 1000;
+  assert.ok(a > 0.05 && Math.abs((far[2] - 300) - Math.min(80, a)) < 1e-9 && Math.abs((100 - far[0]) - Math.min(80, a)) < 1e-9, `${far} ${a}`);
+  const tapered = LN.lensParams(lensItem(80, { mode: 'enlarged', taper: { inPx: 240, outPx: 480 } }), 1000);
+  assert.deepEqual(lensGrowRect(box, [{ screen: [900, 150], rho: 1, thetaEPx: 80, rec: tapered }], 1000), box, 'beyond the taper: unchanged');
+  const small = LN.lensParams(lensItem(1), 1000);
+  assert.deepEqual(lensGrowRect(box, [{ screen: [8000, 150], rho: 1, thetaEPx: 1, rec: small }], 1000), box, 'a deflection under 0.05 px does not grow the quad');
+});
+
+test('a nebula vertex stream carries the per-lens rho (14 floats a vertex, rho 0 without a lens) and its quad grows round a lens that is inside it', () => {
+  const { sc, log } = lensScene();
+  sc.tanX = 0.5; sc.tanY = 0.375; sc.R = M.lookRotation([1, 0, 0]);
+  sc.vp = new Float32Array(16); sc.expo = 1; sc.dpr = 1;
+  const neb = { id: 'n', billboard: 'nebula', look: 'emission', rel: [0, 0, -1e5], screen: [400, 300], semiMajorPx: 50, semiMinorPx: 30, angle: 0, alpha: 1, lineAlpha: 1, rgb: [1, 1, 1], seed: 0.3 };
+  sc._lensFrame = sc._lensFrameOf([]); sc._drawNebulae([neb], false);
+  const sizes = () => log.filter((c) => c[0] === 'bufferData').map((c) => c[2].length);
+  assert.deepEqual(sizes(), [6 * 14]);
+  log.length = 0; sc._lensFrame = sc._lensFrameOf([lensItem(80)]); sc._drawNebulae([neb], false);
+  const data = log.find((c) => c[0] === 'bufferData')[2];
+  assert.equal(data.length, 6 * 14);
+  const rho = LN.rhoOf(neb.rel, [0, 0, -1000], [0, 0, -1]);
+  assert.ok(Math.abs(data[10] - rho) < 1e-6 && data[11] === 0, 'rho of lens 0 at floats 10..13');
+  const xs = []; for (let v = 0; v < 6; v++) xs.push((data[v * 14] + 1) / 2 * 800);
+  assert.ok(Math.min(...xs) <= 400 - 79 - 65 && Math.max(...xs) >= 400 + 79 + 65, `the quad was grown by theta_E sqrt(rho) (79.6 px) on each side of its 65 px half-width, as the lens is inside it: ${xs}`);
+});

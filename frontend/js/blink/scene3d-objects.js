@@ -995,7 +995,9 @@ export function lensingItems(visible, cam, { evidence = false, pxPerRad = 1000, 
     const rs = (rsKm / (F.AU_PER_PC * KM_PER_AU)) * upc, rShadow = SHADOW_PER_RS * rs, dist = Math.hypot(rel[0], rel[1], rel[2]);
     const truePx = dist > 0 ? Math.atan(rShadow / dist) * pxPerRad : Infinity;
     let px = Math.max(truePx, LENS_MIN_PX), capPx = null, parent = null;
-    if (isSupermassive(e.o) && e.o.parent && Number.isFinite(truePx)) {
+    // the cap is about the illustrative look against its galaxy's drawn look; the Evidence view draws neither (its galaxy items are markers, `inside` false), and a
+    // real lens (truePx >= 9) is always well inside its galaxy, so the cap is not applied there
+    if (!evidence && isSupermassive(e.o) && e.o.parent && Number.isFinite(truePx)) {
       parent = items.find((i) => i.id === e.o.parent) || null;
       if (parent && !parent.inside && Number.isFinite(parent.semiMajorPx)) { capPx = LENS_CAP * parent.semiMajorPx; px = Math.min(px, capPx); } else parent = null;
     }

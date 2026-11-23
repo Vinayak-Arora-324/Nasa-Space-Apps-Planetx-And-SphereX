@@ -206,6 +206,7 @@ try {
     onHud,
     onEvidence: setEvidenceUi,
     onLayers: syncLayers,
+    onLensSimplified: (text) => setNote(text, 'lens'),   // the weak-GPU fallback of section 22.6, said once (the note key 'lens' keeps it apart from the loads' notes)
     onScene: (name) => {
       if (name !== pageScene) { pageScene = name; refreshWarn(); }
       $('btn-stars').setAttribute('aria-pressed', String(name === 'stars'));

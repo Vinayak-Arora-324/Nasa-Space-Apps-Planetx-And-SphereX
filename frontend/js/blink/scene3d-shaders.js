@@ -31,6 +31,102 @@ float starY(float x){
 // empty corners of a glow's quad get none and its edge does not show (section 19.3.5)
 const DITHER_GLSL = `vec3 dither(vec2 p, vec3 c){ float d = (fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))) - 0.5) / 255.0; return c + d * clamp(max(c.r, max(c.g, c.b)) * 255.0, 0.0, 1.0); }`;
 
+// Gravitational lensing (docs/object-framework.md sections 22.4 to 22.6): the GLSL port of lensing.js, function for function (alphaHat, alphaHatPrime, taperWeight,
+// deflection, deflectionPrime, deflectVec, rotateBy, inverseDirSum, forwardImage). The lens block is what packLenses(items, pxPerRad).data holds:
+//   u_lens[3 i] = (dir.xyz, Dd), u_lens[3 i + 1] = (thetaEInf, thetaC, taperIn, taperOut), u_lens[3 i + 2] = (mode, rsDrawn, 0, 0), i < u_lensCount <= MAX_LENSES (4).
+// Lengths (Dd, rsDrawn, the star's rel) are in the frame's units, whatever they are (pc, AU, Mpc): only ratios matter. Angles are radians.
+// highp throughout: the ratios (rsDrawn / Dd is 1e-13 at 0.01 pc against Mpc distances) stay far inside the float range, and every angle is taken as atan(|n x l|, n . l).
+export const LENS_GLSL = `
+const int MAX_LENSES = 4;
+uniform vec4 u_lens[12];
+uniform int u_lensCount;
+const float LENS_MU_MAX = 1e4, LENS_HALF_PI = 1.5707963, LENS_TINY = 1e-30;
+struct Lens { vec3 dir; float Dd, thetaE, thetaC, taperIn, taperOut, rs; };
+Lens lensAt(int i){
+  vec4 A = u_lens[3*i], B = u_lens[3*i + 1], C = u_lens[3*i + 2];
+  return Lens(A.xyz, A.w, B.x, B.y, B.z, B.w, C.y);
+}
+float alphaHat(float b, float m){                                  // 4 x + 15 pi / 4 x^2 + 128 / 3 x^3, x = m / b, held inside 2 b_crit (= 10.392 m) as K / b
+  float bc2 = 10.392*m, bb = max(b, bc2), x = m/bb;
+  float a = x*(4.0 + x*(11.780972 + 42.666668*x));
+  return b >= bc2 ? a : a*bc2/max(b, LENS_TINY);
+}
+float alphaHatPrime(float b, float m){
+  float bc2 = 10.392*m;
+  if (b < bc2) return -alphaHat(b, m)/max(b, LENS_TINY);
+  float x = m/b;
+  return -x*(4.0 + x*(23.561945 + 128.0*x))/b;
+}
+float taperWeight(float t, Lens L){
+  if (!(L.taperOut > 0.0)) return 1.0;
+  float s = clamp((t - L.taperIn)/(L.taperOut - L.taperIn), 0.0, 1.0);
+  return 1.0 - s*s*(3.0 - 2.0*s);
+}
+float taperWeightPrime(float t, Lens L){
+  if (!(L.taperOut > L.taperIn) || t <= L.taperIn || t >= L.taperOut) return 0.0;
+  float w = L.taperOut - L.taperIn, s = (t - L.taperIn)/w;
+  return -6.0*s*(1.0 - s)/w;
+}
+float deflection(float t, Lens L, float rho){                      // rho w(theta) alphaHat(Dd sin theta), theta >= 0
+  if (!(t > 0.0) || t >= LENS_HALF_PI || !(rho > 0.0)) return 0.0;
+  return rho*taperWeight(t, L)*alphaHat(L.Dd*sin(t), 0.5*L.rs);
+}
+float deflectionPrime(float t, Lens L, float rho){
+  if (!(t > 0.0) || t >= LENS_HALF_PI || !(rho > 0.0)) return 0.0;
+  float b = L.Dd*sin(t), m = 0.5*L.rs;
+  return rho*(taperWeightPrime(t, L)*alphaHat(b, m) + taperWeight(t, L)*alphaHatPrime(b, m)*L.Dd*cos(t));
+}
+vec3 deflectVec(vec3 n, Lens L, float rho){                        // the tangent vector at n of length alpha that points toward the lens axis
+  float c = dot(n, L.dir), s = length(cross(n, L.dir));
+  if (s < 1e-12 || !(rho > 0.0)) return vec3(0.0);
+  float a = deflection(atan(s, c), L, rho)/s;
+  return a*(L.dir - c*n);
+}
+vec3 rotateBy(vec3 n, vec3 v){                                     // Rodrigues: n moved along the great circle toward v by the angle |v|
+  float phi = length(v);
+  if (phi < 1e-20) return n;
+  return n*cos(phi) + v*(sin(phi)/phi);
+}
+vec3 deflectSum(vec3 n, vec4 rhos){                                // the lenses' deflection vectors added (single plane, N&B eq. 10); rhos[i] belongs to lens i
+  vec3 v = vec3(0.0);
+  for (int i = 0; i < MAX_LENSES; i++) { if (i >= u_lensCount) break; v += deflectVec(n, lensAt(i), rhos[i]); }
+  return v;
+}
+vec3 inverseDirSum(vec3 n, vec4 rhos){ return rotateBy(n, deflectSum(n, rhos)); }
+// Image k (0 the + image, 1 the - image) of a point source at the angle bAbs >= 0 from the lens axis: two Newton steps from the point-lens seed.
+// Returns (theta, |mu|, dropped): theta is signed (the - image is negative, on the other side of the axis), mu is 0 when |theta| < thetaC.
+vec3 forwardImage(float bAbs, Lens L, float rho, int k){
+  float tE = L.thetaE*sqrt(rho), root = sqrt(bAbs*bAbs + 4.0*tE*tE);
+  float th = k == 0 ? 0.5*(bAbs + root) : -2.0*tE*tE/(bAbs + root);   // the - seed is (bAbs - root) / 2 written without the cancellation
+  for (int i = 0; i < 2; i++) {
+    float a = abs(th), d = deflection(a, L, rho), al = th < 0.0 ? -d : d, fp = 1.0 - deflectionPrime(a, L, rho);
+    if (abs(fp) > 1e-12) th -= (th - al - bAbs)/fp;
+  }
+  float a = abs(th), fp = 1.0 - deflectionPrime(a, L, rho), mu = LENS_MU_MAX;
+  if (bAbs > 0.0 && fp > 1e-12) mu = min(LENS_MU_MAX, abs(th/bAbs/fp));
+  bool dropped = a < L.thetaC;
+  return vec3(th, dropped ? 0.0 : mu, dropped ? 1.0 : 0.0);
+}
+`;
+// The inverse map for a fragment (billboards): the screen shift in device px (y up) from this pixel to where the source of this pixel's light is seen. The caller adds
+// J . shift to its pattern coordinates, J = (dFdx(uv), dFdy(uv)). Needs the view: u_res (canvas px), u_tan (tan of the half fields) and u_v2w (view to world, as SKY_FS).
+// Nothing happens (0) when no lens is active, no lens has a source in reach (rhos all 0) or the shift is under 0.05 px (section 22.6: the early-out).
+export const LENS_FRAG_GLSL = `
+uniform vec2 u_res, u_tan;
+uniform mat3 u_v2w;
+vec2 lensShift(vec4 rhos){
+  if (u_lensCount == 0 || max(max(rhos.x, rhos.y), max(rhos.z, rhos.w)) <= 0.0) return vec2(0.0);
+  vec2 nd = gl_FragCoord.xy/u_res*2.0 - 1.0;
+  vec3 d = vec3(nd*u_tan, -1.0), n = normalize(u_v2w*d);
+  vec3 v = deflectSum(n, rhos);
+  float S = 0.5*u_res.y/u_tan.y;                                   // device px per radian at the screen centre
+  if (length(v)*S < 0.05) return vec2(0.0);
+  vec3 db = rotateBy(n, v)*u_v2w;                                  // back to view space: the transpose
+  if (db.z > -1e-4) return vec2(0.0);                              // the source direction is not in front of the camera
+  return (db.xy/(-db.z) - d.xy)*S;
+}
+`;
+
 // Stars: 10 floats per vertex (x y z abs r g b vx vy vz): the position at 2016.0 and the velocity (pc/yr in the galaxy buffer, AU/yr relative to the host in a system
 // frame's buffer), drawn at pos + vel * u_dtYears (section 21.6.2). The shader subtracts the eye in the current frame's units and gets the
 // distance in pc from u_toPc. u_skip lists star indices drawn elsewhere (the near-camera stars, drawn from exact doubles).
@@ -44,6 +140,8 @@ uniform mat4 u_vp;
 uniform vec3 u_eye;
 uniform float u_toPc, u_expo, u_limit, u_dpr, u_maxPt, u_sig, u_dtYears;
 uniform int u_skip[16];
+uniform int u_img;                                           // lensing: 0 the first draw (the + image, or the star itself), 1 the second draw (the - image)
+${LENS_GLSL}
 out vec3 v_col;
 out float v_amp;
 out vec4 v_psf;                                              // core sigma, wing radius, sprite radius, sprite size (device px)
@@ -57,6 +155,37 @@ void main(){
   float dist = max(length(rel)*u_toPc, 1e-9);
   float m = a_abs + 2.1714724*log(dist) - 5.0;               // apparent magnitude: 5 log10(d) - 5 + M
   float flux = exp(-0.9210340*(m - u_limit));                // 10^(-0.4 (m - limit)): 1 at the limit
+  // Lensing, the forward map (section 22.4.2): the star's offset beta from the lens with the largest theta_E / beta is replaced by one of its two images, theta+ in
+  // the first draw and theta- in the second, with the flux times |mu|. A star in front of the lens (rho = 0) stays as it is, in the first draw only.
+  if (u_lensCount > 0) {
+    float dRel = max(length(rel), LENS_TINY), bestScore = 0.0, bestRho = 0.0, bestBeta = 0.0;
+    int best = -1;
+    vec3 nS = rel/dRel;
+    for (int i = 0; i < MAX_LENSES; i++) {
+      if (i >= u_lensCount) break;
+      Lens L = lensAt(i);
+      vec3 dd = rel - L.dir*L.Dd;
+      float rho = dot(dd, L.dir) > 0.0 ? min(1.0, length(dd)/dRel) : 0.0;
+      if (!(rho > 0.0)) continue;
+      float beta = atan(length(cross(nS, L.dir)), dot(nS, L.dir));
+      float score = L.thetaE*sqrt(rho)/max(beta, 1e-9);
+      if (score > bestScore) { bestScore = score; best = i; bestRho = rho; bestBeta = beta; }
+    }
+    bool hide = false;
+    if (best < 0) hide = u_img == 1;
+    else {
+      Lens L = lensAt(best);
+      vec3 im = forwardImage(bestBeta, L, bestRho, u_img);
+      if (im.z > 0.5) hide = true;
+      else {
+        float c = dot(nS, L.dir), s = length(cross(nS, L.dir));
+        vec3 t = s > 1e-9 ? (nS - c*L.dir)/s : normalize(cross(L.dir, abs(L.dir.z) < 0.9 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0)));
+        rel = (L.dir*cos(im.x) + t*sin(im.x))*dRel;
+        flux *= im.y;
+      }
+    }
+    if (hide) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 0.0; v_col = vec3(0.0); v_amp = 0.0; v_psf = vec4(1.0); return; }
+  }
   gl_Position = u_vp * vec4(rel, 1.0);
   // Peak display intensity: the intensity law of tier 1 (0.3 sqrt(flux)), times the exposure. Above 1 the core saturates.
   float x = 0.3*sqrt(flux)*u_expo*max(max(a_col.r, a_col.g), a_col.b);
@@ -335,9 +464,12 @@ out vec4 o;
 uniform sampler2D u_sky;
 uniform mat3 u_v2w;
 uniform float u_k;
+uniform vec4 u_skyRho;                                        // lensing: 1 for each packed lens that sits inside the Milky Way, else 0 (an extragalactic lens leaves the glow alone)
 ${TONE_GLSL}
+${LENS_GLSL}
 void main(){
   vec3 w = normalize(u_v2w*v_dir);
+  if (u_lensCount > 0) w = inverseDirSum(w, u_skyRho);          // the inverse map at infinity (section 22.4.2)
   float ra = atan(w.y, w.x), dec = asin(clamp(w.z, -1.0, 1.0));
   vec3 c = texture(u_sky, vec2(fract(0.5 - ra*0.15915494), 0.5 - dec*0.31830989)).rgb*u_k;
 #ifdef LDR
@@ -357,24 +489,33 @@ layout(location=0) in vec3 a_pos;
 layout(location=1) in vec2 a_uv;
 layout(location=2) in vec4 a_col;
 layout(location=3) in float a_mode;
+layout(location=4) in vec4 a_rho;                             // lensing: D_ds / D_s of this item for each packed lens
 uniform mat4 u_vp;
 out vec2 v_uv;
 out vec4 v_col;
 out float v_mode;
+out vec4 v_rho;
 void main(){
   gl_Position = u_vp * vec4(a_pos, 1.0);
-  v_uv = a_uv; v_col = a_col; v_mode = a_mode;
+  v_uv = a_uv; v_col = a_col; v_mode = a_mode; v_rho = a_rho;
 }`;
 export const BB_FS = `#version 300 es
 precision highp float;
 in vec2 v_uv;
 in vec4 v_col;
 in float v_mode;
+in vec4 v_rho;
 out vec4 o;
 uniform float u_k, u_dpr;
 ${TONE_GLSL}
+${LENS_GLSL}
+${LENS_FRAG_GLSL}
 void main(){
-  float rho = length(v_uv);
+  vec2 ux = dFdx(v_uv), uy = dFdy(v_uv);                                // d uv / d screen: first order for a camera-facing quad (section 22.4.2)
+  float w0 = fwidth(length(v_uv));                                      // the unlensed line width: bounds the lensed one
+  vec2 sh = lensShift(v_rho);
+  vec2 uv = v_uv + ux*sh.x + uy*sh.y;                                   // the inverse map: the pattern is sampled where this pixel's light came from
+  float rho = length(uv);
   vec3 c;
   if (v_mode < 0.5) {
     // Plummer profile with its value at the quad edge (rho = 4) subtracted and rescaled, so it is exactly 0 there, times a taper
@@ -383,11 +524,11 @@ void main(){
     float f = max((1.0/(q*q) - 0.00346) / (1.0 - 0.00346), 0.0) * (1.0 - smoothstep(3.0, 4.0, rho));
     c = v_col.rgb * (v_col.a * u_k * f);
   } else {
-    float w = fwidth(rho);                                           // rho change per device px
+    float w = min(fwidth(rho), 4.0*w0);                              // rho change per device px (of the lensed image: a line keeps its width on screen; bounded where the map compresses)
     float hw = 0.75*u_dpr*w;                                     // half of ~1.5 CSS px, in rho units
     float ring = 1.0 - smoothstep(hw - w, hw + w, abs(rho - 1.0));
     if (v_mode > 1.5) {                                              // dashed: 24 dashes around the ring, half on
-      float ang = atan(v_uv.y, v_uv.x);
+      float ang = atan(uv.y, uv.x);
       ring *= step(0.5, fract(ang * 3.8197186));
     }
     c = v_col.rgb * (v_col.a * u_k * ring);
@@ -409,22 +550,27 @@ layout(location=0) in vec2 a_pos;
 layout(location=1) in vec2 a_uv;
 layout(location=2) in vec4 a_col;
 layout(location=3) in vec2 a_p;
+layout(location=4) in vec4 a_rho;                             // lensing: D_ds / D_s of this item for each packed lens
 out vec2 v_uv;
 out vec4 v_col;
 out vec2 v_p;
+out vec4 v_rho;
 void main(){
   gl_Position = vec4(a_pos, 0.0, 1.0);
-  v_uv = a_uv; v_col = a_col; v_p = a_p;
+  v_uv = a_uv; v_col = a_col; v_p = a_p; v_rho = a_rho;
 }`;
 export const NEBULA_FS = `#version 300 es
 precision highp float;
 in vec2 v_uv;
 in vec4 v_col;
 in vec2 v_p;
+in vec4 v_rho;
 out vec4 o;
 uniform float u_k, u_dpr;
 ${TONE_GLSL}
 ${DITHER_GLSL}
+${LENS_GLSL}
+${LENS_FRAG_GLSL}
 float hash21(vec2 p, float s){
   p = fract(p*vec2(123.34, 456.21) + s*17.13);
   p += dot(p, p + 45.32 + s);
@@ -441,19 +587,23 @@ float fbm(vec2 p, float s){   // 3 octaves of value noise, 0..1
   return t/n;
 }
 void main(){
-  float rho = length(v_uv);
+  vec2 ux = dFdx(v_uv), uy = dFdy(v_uv);                                // the quad is affine in screen space: J is exact (section 22.4.2)
+  float w0 = fwidth(length(v_uv));
+  vec2 sh = lensShift(v_rho);
+  vec2 uv = v_uv + ux*sh.x + uy*sh.y;                                   // the inverse map
+  float rho = length(uv);
   float seed = v_p.y, mode = v_p.x;
   vec3 c = vec3(0.0);
   float alpha = v_col.a;
   if (mode > 9.5) {                                                   // Evidence view: the catalogue ellipse at rho = 1
-    float w = fwidth(rho);                                            // rho change per device px
+    float w = min(fwidth(rho), 4.0*w0);                               // rho change per device px (of the lensed image: a line keeps its width on screen; bounded where the map compresses)
     float hw = 0.75*u_dpr*w;                                          // half of ~1.5 CSS px, in rho units
     float ring = 1.0 - smoothstep(hw - w, hw + w, abs(rho - 1.0));
-    if (mode > 10.5) ring *= step(0.5, fract(atan(v_uv.y, v_uv.x) * 3.8197186));   // dashed: 24 dashes
+    if (mode > 10.5) ring *= step(0.5, fract(atan(uv.y, uv.x) * 3.8197186));   // dashed: 24 dashes
     c = v_col.rgb * (alpha * u_k * ring);
   } else {
     float edge = 1.0 - smoothstep(1.0, 1.3, rho);                     // the quad reaches 1.3: nothing may be left at its edge
-    vec2 q = v_uv*2.2;
+    vec2 q = uv*2.2;
     float n = fbm(q, seed);
     float prof;
     vec3 col = v_col.rgb;
@@ -485,6 +635,7 @@ void main(){
 // with premultiplied "over" blending (blendFunc(ONE, ONE_MINUS_SRC_ALPHA)). v_uv is the position in units of the shadow radius, so rho = length(v_uv):
 // a black disc at rho < 1 (alpha 1: it hides the stars behind it), a thin photon ring at rho ~ 1, a soft halo out to ~2.5 and, for an accreting black
 // hole, an inclined annulus from rho 1.5 to 4, brighter on one side (Doppler beaming). The back half of the disc is hidden by the shadow, the front half is not.
+// Phase 7 (section 22.5.2): the halo is drawn only when u_halo is 1 (the weak-GPU fallback); otherwise the real bending of the other layers takes its place.
 // a_p: x = disc (0 or 1), y = cos(inclination), z = the disc's position angle on screen (arbitrary but stable, seeded from the id), w = unused.
 export const LENS_VS = `#version 300 es
 precision highp float;
@@ -502,6 +653,7 @@ precision highp float;
 in vec2 v_uv;
 in vec4 v_p;
 out vec4 o;
+uniform float u_halo;                                                // 1 in the simplified (no bending) look of section 17.9, else 0
 ${TONE_GLSL}
 void main(){
   float rho = length(v_uv);
@@ -509,7 +661,7 @@ void main(){
   float w = max(fwidth(rho), 1e-4);
   float shadow = 1.0 - smoothstep(1.0 - w, 1.0 + w, rho);
   float ring = exp(-pow((rho - 1.035)/0.05, 2.0));
-  float halo = 0.30*exp(-(rho - 1.0)*2.4) * (1.0 - smoothstep(1.6, 2.5, rho)) * step(1.0, rho + w);
+  float halo = u_halo*0.30*exp(-(rho - 1.0)*2.4) * (1.0 - smoothstep(1.6, 2.5, rho)) * step(1.0, rho + w);   // only in the weak-GPU fallback (section 22.6): the bending now shows what the halo stood for
   vec3 c = ring*vec3(1.45, 1.15, 0.80) + halo*vec3(0.95, 0.62, 0.36);
   if (v_p.x > 0.5) {
     float ca = cos(v_p.z), sa = sin(v_p.z);
@@ -549,14 +701,16 @@ layout(location=2) in vec2 a_d;
 layout(location=3) in vec4 a_col;
 layout(location=4) in vec4 a_p;
 layout(location=5) in vec4 a_q;
+layout(location=6) in vec4 a_rho;                             // lensing: D_ds / D_s of this item for each packed lens
 out vec2 v_uv;
 out vec2 v_d;
 out vec4 v_col;
 out vec4 v_p;
 out vec4 v_q;
+out vec4 v_rho;
 void main(){
   gl_Position = vec4(a_pos, 0.0, 1.0);
-  v_uv = a_uv; v_d = a_d; v_col = a_col; v_p = a_p; v_q = a_q;
+  v_uv = a_uv; v_d = a_d; v_col = a_col; v_p = a_p; v_q = a_q; v_rho = a_rho;
 }`;
 export const GALAXY_FS = `#version 300 es
 precision highp float;
@@ -565,10 +719,13 @@ in vec2 v_d;
 in vec4 v_col;
 in vec4 v_p;
 in vec4 v_q;
+in vec4 v_rho;
 out vec4 o;
 uniform float u_k;
 ${TONE_GLSL}
 ${DITHER_GLSL}
+${LENS_GLSL}
+${LENS_FRAG_GLSL}
 float hash21(vec2 p, float s){
   p = fract(p*vec2(123.34, 456.21) + s*17.13);
   p += dot(p, p + 45.32 + s);
@@ -585,7 +742,10 @@ float fbm(vec2 p, float s){
   return t/n;
 }
 void main(){
-  float rho = length(v_uv);
+  vec2 ux = dFdx(v_uv), uy = dFdy(v_uv), dx = dFdx(v_d), dy = dFdy(v_d);   // both coordinate sets are affine in screen space: J is exact (section 22.4.2)
+  vec2 sh = lensShift(v_rho);
+  vec2 uvL = v_uv + ux*sh.x + uy*sh.y, dL = v_d + dx*sh.x + dy*sh.y;       // the inverse map
+  float rho = length(uvL);
   float mode = v_p.x, seed = v_p.y, bulgeShare = v_p.z, face = v_p.w;
   float scl = max(v_q.w, 0.05);
   float edge = 1.0 - smoothstep(0.85, 1.25, rho);                       // the quad reaches 1.3: nothing may be left at its edge
@@ -595,7 +755,7 @@ void main(){
   if (mode < 0.5) {
     float bulge = exp(-pow(rho/0.16, 0.7));
     float disc = exp(-rho/scl);
-    vec2 d = v_d;
+    vec2 d = dL;
     float r = length(d);
     if (v_q.x > 0.0) {                                                   // two log-spiral arms in disc coordinates
       float th = atan(d.y, d.x);
@@ -603,14 +763,14 @@ void main(){
       float clump = 0.7 + 0.6*fbm(d*7.0, seed);
       float amt = face*smoothstep(0.05, 0.2, r)*(1.0 - smoothstep(0.9, 1.2, r));
       disc *= mix(1.0, (0.3 + 1.5*arm)*clump, amt);
-    } else disc *= 0.85 + 0.3*fbm(v_uv*5.0, seed);
+    } else disc *= 0.85 + 0.3*fbm(uvL*5.0, seed);
     float bar = 0.0;
     if (v_q.y > 0.0) {                                                   // a bar along the disc azimuth v_q.z
       float cb = cos(v_q.z), sb = sin(v_q.z);
       vec2 b = vec2(d.x*cb + d.y*sb, -d.x*sb + d.y*cb);
       bar = exp(-pow(abs(b.x)/v_q.y, 4.0) - pow(b.y/(v_q.y*0.3), 2.0))*face;
     }
-    float lane = 1.0 - (1.0 - face)*0.65*exp(-pow(v_uv.y/0.10, 2.0))*smoothstep(0.08, 0.35, abs(v_uv.x));   // edge-on: a dark mid-plane lane
+    float lane = 1.0 - (1.0 - face)*0.65*exp(-pow(uvL.y/0.10, 2.0))*smoothstep(0.08, 0.35, abs(uvL.x));   // edge-on: a dark mid-plane lane
     float wb = bulgeShare*1.6*bulge + bar*0.9;
     float wd = (1.0 - bulgeShare)*disc*lane;
     I = wb + wd;
@@ -618,7 +778,7 @@ void main(){
   } else if (mode < 1.5) {
     I = 1.1*exp(-4.2*pow(rho + 0.003, 0.3));                              // an elliptical: a de Vaucouleurs-like cusp and halo
   } else if (mode < 2.5) {
-    float n = fbm(v_uv*5.5, seed);
+    float n = fbm(uvL*5.5, seed);
     I = exp(-rho/scl)*(0.35 + 1.9*n*n);                                   // an irregular: clumps in an exponential
   } else {
     int nb = int(v_q.x + 0.5);                                            // a group: soft blobs inside the ellipse
@@ -626,7 +786,7 @@ void main(){
       if (i >= nb) break;
       float a = seed*1.7 + float(i)*2.4 + 1.0;
       vec2 c = vec2(cos(a), sin(a))*(0.42 + 0.1*float(i));
-      vec2 q = v_uv - c;
+      vec2 q = uvL - c;
       I += exp(-dot(q, q)/(0.045 + 0.02*float(i - 2*(i/2))));
     }
   }
@@ -640,6 +800,9 @@ void main(){
   o = vec4(c, 1.0);
 }`;
 
-export const SPRITE_UNIFORMS_STAR =['u_vp', 'u_eye', 'u_toPc', 'u_expo', 'u_limit', 'u_dpr', 'u_maxPt', 'u_sig', 'u_skip', 'u_dtYears'];
+// Uniform names per program (the lens block of LENS_GLSL, and the view for LENS_FRAG_GLSL)
+export const LENS_UNIFORMS = ['u_lens', 'u_lensCount'];
+export const LENS_FRAG_UNIFORMS = [...LENS_UNIFORMS, 'u_res', 'u_tan', 'u_v2w'];
+export const SPRITE_UNIFORMS_STAR =['u_vp', 'u_eye', 'u_toPc', 'u_expo', 'u_limit', 'u_dpr', 'u_maxPt', 'u_sig', 'u_skip', 'u_dtYears', 'u_img', ...LENS_UNIFORMS];
 export const BODY_UNIFORMS = ['u_rect', 'u_tan', 'u_c', 'u_col', 'u_light', 'u_pole', 'u_v2w', 'u_kind', 'u_u', 'u_surf', 'u_glow', 'u_time',
   'u_evid', 'u_w', 'u_ext', 'u_pix', 'u_ring', 'u_band', 'u_atm', 'u_gran', 'u_gamp', 'u_spots', 'u_seed'];

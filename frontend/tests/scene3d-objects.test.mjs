@@ -1633,3 +1633,14 @@ test('lensingItems modes: capped (the taper ends inside the look\'s own quad), m
   const wide = lensAt([{ id: 'ongc:NGC0224', semiMajorPx: 2000, inside: false }], o())[0]; assert.equal(wide.mode, 'enlarged');
   console.log(`M31*: marker-only thetaE true ${m.thetaETruePx} px; capped px ${capped.px}: thetaE ${capped.thetaEPx} px, taper ${capped.taper.inPx}..${capped.taper.outPx}`);
 });
+
+test('lensingItems: in the Evidence view Sgr A* close in is a real lens even though the Milky Way item there is a marker (no cap in the Evidence view)', () => {
+  const s = { ...sgr(), parent: 'gal:milky_way', size: { radius: SGR_RS, angular: null } };
+  const pc = M.radecToXyz(266.4168371, -29.0078106, 8277), d = Math.hypot(...pc), back = 10 / 206264.806;   // 10 AU short of Sgr A*, on the line of sight
+  const cam = camAtPc(pc.map((v) => v * (1 - back / d)));
+  const mwEv = [{ id: 'gal:milky_way', semiMajorPx: 0, inside: false, markerOnly: true }];
+  const ev = lensingItems(visibleObjects(store([s]), gctx({ cam, evidence: true })), cam, { evidence: true, pxPerRad: 1000, items: mwEv });
+  assert.equal(ev.length, 1, 'bent in the Evidence view'); assert.equal(ev[0].mode, 'real'); assert.equal(ev[0].bendOnly, true); assert.deepEqual(ev.markerOnly, []);
+  const normal = lensingItems(visibleObjects(store([s]), gctx({ cam })), cam, { pxPerRad: 1000, items: [{ id: 'gal:milky_way', inside: true }] });
+  assert.equal(normal[0].mode, 'real'); assert.ok(Math.abs(normal[0].thetaEPx - ev[0].thetaEPx) < 1e-9);
+});

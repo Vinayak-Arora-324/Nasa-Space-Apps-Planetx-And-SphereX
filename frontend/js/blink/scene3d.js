@@ -16,12 +16,13 @@ import { renderStarCard, renderBodyCard } from './scene3d-card.js';
 import { SkyClock, jdNow } from './skyclock.js';
 import { VIEW_JD_RANGE, oscPath, motionSummary } from './scene3d-motion.js';
 import { planetOrbitPath, PLANET_IDS, EARTH_ORBIT_NP, ephemValidity, MOON_MEAN_DIAMETER_DEG } from './ephem.js';
-import { loadLayers, saveLayers, layerOf, kindSpec, layers as layerDefs, fmtNum as regFmtNum, childGroups, preferredStarDistance, preferredDistanceRows, gaiaDataRow, isMilkyWay, starEpochRow, starMotionRow, ephemerisRows } from './scene3d-registry.js';
+import { loadLayers, saveLayers, layerOf, kindSpec, layers as layerDefs, fmtNum as regFmtNum, childGroups, isSupermassive, preferredStarDistance, preferredDistanceRows, gaiaDataRow, isMilkyWay, starEpochRow, starMotionRow, ephemerisRows } from './scene3d-registry.js';
 import { ObjectStore, visibleObjects, framePos, groupState, groupTarget, pickObjects, choosePick, labelCandidates, planGo, hostCountText, kindsPhrase,
   objectStarParams, starValuesFromRecord, resolveStarAliases, preferredStarPlacement, starSignature, billboardItems, lensingItems, lensVisible, homeMarkers, markerPoints, mergeStarSystem,
   MW_FADE_PC, skyFadeOf, fromYouFor, visibleCounts, galaxyFade, withSmbh, presenceOf, GALAXY_PICK_MIN, GREY_ALPHA, greyRgb } from './scene3d-objects.js';
-import { galaxyQuad, galaxySurfacePc, GALAXY_VERTEX_FLOATS } from './scene3d-galaxy.js';
+import { galaxyQuad, galaxyCoords, galaxyShaderParams, galaxySurfacePc, GALAXY_VERTEX_FLOATS } from './scene3d-galaxy.js';
 import { fmtDistPc } from './scene3d-format.js';
+import { packLenses, lensParams, deflection, rhoOf, MAX_LENSES } from './lensing.js';
 import { orbitPath } from './scene3d-orbits.js';
 import { makeProgram, supportsHdr, HdrChain } from './scene3d-gl.js';
 import * as S from './scene3d-shaders.js';
@@ -122,19 +123,75 @@ export function pathsToBuf(items) {
 export function linesToBuf(polys, rgba, mode = 0) {
   return pathsToBuf(polys.map((poly) => ({ p: poly.flat(), rgba, mode })));
 }
+
+// ------------------------------------------------------------------ lensing (docs/object-framework.md section 22; the maths is lensing.js, the shaders port it)
+/** The weak-GPU fallback's numbers (section 22.6): the mean frame time with a lens active over `windowMs` must be above `slowMs` and above `ratio` x the mean just before the lens became active. */
+export const LENS_FALLBACK = { windowMs: 3000, slowMs: 20, ratio: 1.5, gapMs: 250, baseFrames: 60, baseMin: 10 };
+/** `?lens=0` forces the simplified look from the start (for the checks and for users); `search` is location.search. */
+export const lensOffFromSearch = (search) => { try { return new URLSearchParams(search || '').get('lens') === '0'; } catch { return false; } };
+/** Which black holes bend the Milky Way glow: the ones inside the Milky Way (stellar-mass ones, and Sgr A*); an extragalactic supermassive black hole leaves it alone (section 22.4.2). */
+export const lensBendsGlow = (entry) => !!entry && entry.kind === 'black_hole' && (!isSupermassive(entry.o) || entry.o.parent === 'gal:milky_way');
+/** The state of the frame-time monitor: the recent frame times without a lens (for the baseline), and the running window with one. */
+export const newLensMonitor = () => ({ base: [], baseline: null, wasActive: false, active: 0, sum: 0, n: 0, mean: 0, simplified: false });
+/**
+ * One frame of the monitor (mutates and returns `m`). dtMs: the frame time; lensActive: a lens was drawn (bending) this frame. A gap over cfg.gapMs (a hidden tab) is ignored.
+ * When a lens becomes active the baseline is the mean of the last frames without one (null while there are fewer than cfg.baseMin: then only the absolute 20 ms counts). After
+ * cfg.windowMs of continuous lens frames: if their mean is above cfg.slowMs and above cfg.ratio x the baseline, `m.simplified` becomes true for good; else a new window starts.
+ */
+export function lensMonitorStep(m, dtMs, lensActive, cfg = LENS_FALLBACK) {
+  if (m.simplified || !(dtMs > 0)) return m;
+  if (dtMs > cfg.gapMs) { m.active = 0; m.sum = 0; m.n = 0; return m; }
+  if (!lensActive) {
+    m.base.push(dtMs); if (m.base.length > cfg.baseFrames) m.base.shift();
+    m.wasActive = false; m.active = 0; m.sum = 0; m.n = 0;
+    return m;
+  }
+  if (!m.wasActive) { m.wasActive = true; m.baseline = m.base.length >= cfg.baseMin ? m.base.reduce((a, b) => a + b, 0) / m.base.length : null; m.active = 0; m.sum = 0; m.n = 0; }
+  m.active += dtMs; m.sum += dtMs; m.n++;
+  if (m.active >= cfg.windowMs) {
+    m.mean = m.sum / m.n;
+    if (m.mean > cfg.slowMs && (m.baseline == null || m.mean > cfg.ratio * m.baseline)) m.simplified = true;
+    else { m.active = 0; m.sum = 0; m.n = 0; }
+  }
+  return m;
+}
+/**
+ * A screen rectangle [x0, y0, x1, y1] (CSS px) grown for the lenses that reach it (section 22.4.2). lenses: [{ screen, rho, thetaEPx, rec }] with thetaEPx the lens's drawn Einstein
+ * radius for infinity and rec its lensParams record. For each lens with a source in reach (rho > 0) the nearest distance d of its screen position to the rectangle gives the growth:
+ * theta_E(rho) when the lens is within theta_E of the rectangle (images move at most theta_E), else the deflection at d (the images of the nearest edge move that far), nothing
+ * under 0.05 px. The rectangle grows by the largest on every side, and covers the inner-image disc (radius theta_E(rho)) of each lens within theta_E of it: one quad in place of the
+ * second "disc" quad of section 22.4.2, so no pixel is drawn twice under additive blending.
+ */
+export function lensGrowRect(rect, lenses, pxPerRad) {
+  let G = 0; const discs = [];
+  for (const l of lenses) {
+    if (!(l.rho > 0) || !l.screen) continue;
+    const [sx, sy] = l.screen, dmin = Math.hypot(Math.max(rect[0] - sx, 0, sx - rect[2]), Math.max(rect[1] - sy, 0, sy - rect[3])), tE = l.thetaEPx * Math.sqrt(l.rho);
+    if (!(tE > 0)) continue;
+    if (dmin <= tE) { G = Math.max(G, tE); discs.push([sx - tE, sy - tE, sx + tE, sy + tE]); }
+    else { const a = deflection(Math.atan(dmin / pxPerRad), l.rec, l.rho) * pxPerRad; if (a >= 0.05) G = Math.max(G, Math.min(tE, a)); }
+  }
+  if (!(G > 0)) return rect;
+  const r = [rect[0] - G, rect[1] - G, rect[2] + G, rect[3] + G];
+  for (const d of discs) { r[0] = Math.min(r[0], d[0]); r[1] = Math.min(r[1], d[1]); r[2] = Math.max(r[2], d[2]); r[3] = Math.max(r[3], d[3]); }
+  return r;
+}
 export class Scene3D {
   /**
    * canvas: WebGL canvas. labels: 2D canvas laid over it. card: element for the picked-object card.
    * ra, dec, radius: the patch (degrees). Throws if WebGL2 is unavailable or a shader fails to build.
    */
-  constructor({ canvas, labels, card, ra, dec, radius = 3, onHud = () => {}, onScene = () => {}, onLost = () => {}, onEvidence = () => {}, onLayers = () => {} }) {
+  constructor({ canvas, labels, card, ra, dec, radius = 3, onHud = () => {}, onScene = () => {}, onLost = () => {}, onEvidence = () => {}, onLayers = () => {}, onLensSimplified = () => {}, lensOff }) {
     this.canvas = canvas; this.labelsEl = labels; this.lab = labels.getContext('2d'); this.card = card;
     this.target = { ra, dec, radius };
     this.fovStars = clamp(radius * 2.5, 20, 70);
     const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false, powerPreference: 'high-performance' });
     if (!gl) throw new Error('WebGL2 is not available in this browser.');
     this.gl = gl;
-    this.hooks = { onHud, onScene, onLost, onEvidence, onLayers };
+    this.hooks = { onHud, onScene, onLost, onEvidence, onLayers, onLensSimplified };
+    // lensing (section 22.6): `?lens=0` (or lensOff) starts in the simplified look; the frame-time monitor may switch to it later and never switches back
+    this.lensSimplified = lensOff != null ? !!lensOff : lensOffFromSearch(typeof location !== 'undefined' ? location.search : '');
+    this._lensMon = newLensMonitor(); this._lensMon.simplified = this.lensSimplified; this._lensFrame = this._noLenses();
     this.cpu = {}; this.gpu = {};
     this.limit = LIMIT_DEFAULT; this.evidence = false; this.bloomK = 1; this.bloomT = 0.45;
     this.ctx = []; this.gaia = null; this.namedIdx = [];
@@ -199,11 +256,11 @@ export class Scene3D {
       point: makeProgram(gl, S.POINT_VS, S.SPRITE_FS, ['u_vp', 'u_eye', 'u_dpr'], d),
       line: makeProgram(gl, S.LINE_VS, S.LINE_FS, ['u_vp', 'u_eye', 'u_a'], d),
       body: makeProgram(gl, S.BODY_VS, S.BODY_FS, S.BODY_UNIFORMS, d),
-      sky: makeProgram(gl, S.SKY_VS, S.SKY_FS, ['u_tan', 'u_sky', 'u_v2w', 'u_k'], d),
-      bb: makeProgram(gl, S.BB_VS, S.BB_FS, ['u_vp', 'u_k', 'u_dpr'], d),
-      nebula: makeProgram(gl, S.NEBULA_VS, S.NEBULA_FS, ['u_k', 'u_dpr'], d),
-      galaxy: makeProgram(gl, S.GALAXY_VS, S.GALAXY_FS, ['u_k'], d),
-      lens: makeProgram(gl, S.LENS_VS, S.LENS_FS, [], d),
+      sky: makeProgram(gl, S.SKY_VS, S.SKY_FS, ['u_tan', 'u_sky', 'u_v2w', 'u_k', 'u_skyRho', ...S.LENS_UNIFORMS], d),
+      bb: makeProgram(gl, S.BB_VS, S.BB_FS, ['u_vp', 'u_k', 'u_dpr', ...S.LENS_FRAG_UNIFORMS], d),
+      nebula: makeProgram(gl, S.NEBULA_VS, S.NEBULA_FS, ['u_k', 'u_dpr', ...S.LENS_FRAG_UNIFORMS], d),
+      galaxy: makeProgram(gl, S.GALAXY_VS, S.GALAXY_FS, ['u_k', ...S.LENS_FRAG_UNIFORMS], d),
+      lens: makeProgram(gl, S.LENS_VS, S.LENS_FS, ['u_halo'], d),
     };
     this.skyTex = null;
     if (this.mwImg) this._uploadSky();
@@ -1358,6 +1415,7 @@ export class Scene3D {
   _frame(t) {
     if (!this.running) return;
     this._raf = requestAnimationFrame(this._frame);
+    const rawMs = this._last ? t - this._last : 0;                // the real frame time, for the lensing fallback monitor
     const dt = this._last ? Math.min(0.05, (t - this._last) / 1000) : 0;
     this._last = t; this._t = t / 1000; this._frameNo++;
     this._resize();
@@ -1382,7 +1440,16 @@ export class Scene3D {
     this.expoTarget = M.exposureFor(this._brightest(cands));
     this.expo = dt > 0 ? M.easeExposure(this.expo, this.expoTarget, dt) : this.expoTarget;
     this._draw(cands, t);
+    this._lensMonitor(rawMs);
     this._overlay(t);
+  }
+  /** Feeds the frame time to the weak-GPU monitor (section 22.6); on the switch the simplified look stays for the session, the card follows and the HUD says so once. */
+  _lensMonitor(ms) {
+    if (this._lensMon.simplified) return;
+    lensMonitorStep(this._lensMon, ms, this._lensFrame.count > 0);
+    if (!this._lensMon.simplified) return;
+    this.lensSimplified = true; this._cardSig = ''; this._lensFrame = this._noLenses();
+    this.hooks.onLensSimplified('lensing simplified for this device');
   }
 
   /**
@@ -1405,6 +1472,8 @@ export class Scene3D {
     const hdr = this.hdr && this.hdr.ok ? this.hdr : null;
     if (hdr) hdr.begin(); else { gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, W, H); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); }
     gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+    const lens = lensingItems(this._vis, cam, { evidence: this.evidence, pxPerRad: this.pxPerRad, project: this._pjAll, items: this._bb });   // black holes: the look and, in every layer, the bending (section 22); capped on a galaxy seen from outside (section 19.3.3)
+    this._lensFrame = this._lensFrameOf(lens);                    // the packed lens block every layer below reads (uniforms), up to MAX_LENSES lenses
     this._drawSky();
     const bb = this._bb;                                          // cluster, nebula and galaxy items (_billboards, once a frame); they also feed markers and picking
     this._drawNebulae(bb, true);                                  // dark nebulae: right after the Milky Way glow, before every other glow and star
@@ -1429,9 +1498,8 @@ export class Scene3D {
       dynStars.push(rel[0], rel[1], rel[2], this.st.gal[SF * c.idx + 3], col[0] * wPoint, col[1] * wPoint, col[2] * wPoint, 0, 0, 0);   // exact position at the clock's date: no velocity
       if (s > 0 && !inside) bodies.push({ kind: 0, rel, dist: distAu, rAu, s, md, idx: c.idx, units: cam.frame === 'system' ? 1 : AU_PER_PC });
     });
-    const lens = lensingItems(vis, cam, { evidence: this.evidence, pxPerRad: this.pxPerRad, project: this._pjAll, items: bb });   // black holes: the lensing look (never in the Evidence view; capped on a galaxy seen from outside, section 19.3.3)
     this._lens = new Map([...lens, ...lens.markerOnly].map((it) => [it.id, it]));   // the card reads enlarged / factor / truePx / markerOnly / parentName
-    for (const it of lens) this.dyn.set(it.id, it.px);            // the pick reach and the selection ring follow the drawn size
+    for (const it of lens) if (!it.bendOnly) this.dyn.set(it.id, it.px);   // the pick reach and the selection ring follow the drawn size (a bend-only lens of the Evidence view keeps its marker's reach)
     for (const e of vis) {
       if (e.renderer === 'sphere') {                              // a point that cross-fades into a ray-traced sphere
         const rAu = e.spec.arriveAu(e.o), relv = framePos(e, cam), dist = Math.hypot(relv[0], relv[1], relv[2]);
@@ -1453,7 +1521,7 @@ export class Scene3D {
     }
     if (bufOk) this._drawPoints(this.gpu.points, cam.pos);
     if (dynPts.length) this._drawDynPoints(new Float32Array(dynPts));
-    this._drawLensing(lens);                                      // after the stars, "over" blending: the black disc hides what is behind it
+    this._drawLensing(lens);                                      // after the stars, "over" blending: the black disc hides what is behind it (not for the Evidence view's bend-only lenses)
     // a lensing entry keeps its marker in the Evidence view and when its look is too small to draw (lensVisible); otherwise its look is the marker
     let marks = markerPoints(lensVisible(vis, lens, this.evidence), groups, cam, bb, { groupPx: GROUP_PX_SIZE, groupRgb: GROUP_RGB });   // galaxy-frame markers, cluster centres, group markers
     this._home = homeMarkers(cam, { project: this._pjAll, galaxyFade: this._gf, store: this.store, evidence: this.evidence });   // "you came from here" (section 19.3.9): hollow rings
@@ -1472,6 +1540,44 @@ export class Scene3D {
     }
     if (hdr) hdr.finish({ strength: this.bloomK * (0.1 + 0.2 * clamp(-Math.log10(this.expo) / 4, 0, 1)), exposure: 1, threshold: this.bloomT });
     else gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+  // ------------------------------------------------------------------ lensing: the per-frame lens block
+  _noLenses() { return { data: new Float32Array(48), count: 0, items: [], recs: [], skyRho: new Float32Array(4) }; }
+  /**
+   * The lenses of this frame for every layer's shader: packLenses(items, pxPerRad) (the uniform block of lensing.js, lens i at floats [12 i, 12 i + 12)), the lens records of the
+   * same items (for the CPU reach tests), and skyRho, 1 for each packed lens inside the Milky Way (it bends the glow) else 0. Empty in the simplified look: no layer bends then.
+   * Units: items' rel and dist are the frame's units (pc in the galaxy frame, AU in a system frame, Mpc in cosmos), the same as the eye-relative vectors STAR_VS builds from
+   * a_pos - u_eye, and as the billboards' rel; the shaders use only the direction, Dd and the ratios, so nothing is converted.
+   */
+  _lensFrameOf(lens) {
+    if (this.lensSimplified || !lens.length) return this._noLenses();
+    const pk = packLenses(lens, this.pxPerRad), byId = new Map(this._visAll.map((e) => [e.id, e])), skyRho = new Float32Array(4);
+    pk.items.forEach((it, i) => { if (lensBendsGlow(byId.get(it.id))) skyRho[i] = 1; });
+    return { data: pk.data, count: pk.count, items: pk.items, recs: pk.items.map((it) => lensParams(it, this.pxPerRad)), skyRho };
+  }
+  _lensUniforms(u) {
+    const gl = this.gl, L = this._lensFrame;
+    gl.uniform4fv(u.u_lens, L.data); gl.uniform1i(u.u_lensCount, L.count);
+  }
+  /** The lens block and the view (the pixel direction of a fragment) for a billboard fragment shader. */
+  _lensFragUniforms(u) {
+    const gl = this.gl;
+    this._lensUniforms(u);
+    gl.uniform2f(u.u_res, this.canvas.width, this.canvas.height); gl.uniform2f(u.u_tan, this.tanX, this.tanY); gl.uniformMatrix3fv(u.u_v2w, false, M.viewToWorld3(this.R));
+  }
+  /** D_ds / D_s of a billboard item for each packed lens (the a_rho attribute): 0 for a lens the item is in front of. */
+  _lensRhos(it, out = [0, 0, 0, 0]) {
+    const L = this._lensFrame;
+    for (let i = 0; i < 4; i++) out[i] = i < L.count && it.rel ? rhoOf(it.rel, L.items[i].rel, L.recs[i].dir) : 0;
+    return out;
+  }
+  /** The item's screen rectangle grown for the lenses in reach (lensGrowRect); returns the rectangle unchanged when no lens reaches it. */
+  _lensRect(rect, rhos) {
+    const L = this._lensFrame;
+    if (!L.count) return rect;
+    const lenses = [];
+    for (let i = 0; i < L.count; i++) if (rhos[i] > 0) lenses.push({ screen: L.items[i].screen, rho: rhos[i], thetaEPx: L.items[i].thetaEPx, rec: L.recs[i] });
+    return lensGrowRect(rect, lenses, this.pxPerRad);
   }
   /**
    * The billboard items for this frame (billboardItems: clusters, nebulae, galaxies and the Milky Way), in the galaxy and cosmos frames. The nearest star's
@@ -1502,19 +1608,33 @@ export class Scene3D {
     const quads = items.filter((it) => !it.billboard && (it.markerOnly ? false : (it.mode === 'outline' ? it.lineAlpha : it.alpha) > 1e-3));   // clusters only: nebulae and galaxies carry `billboard`
     if (!quads.length) return;
     const cam = this.cam, f = M.dirFromYawPitch(cam.yaw, cam.pitch), r = M.norm(M.cross(f, Z_UP)), u = M.cross(r, f);
-    const data = new Float32Array(quads.length * 6 * 10);
+    const BBF = 14;                                               // floats a vertex: x y z, u v, r g b a, mode, rho x4 (lensing: D_ds / D_s per packed lens)
+    const data = new Float32Array(quads.length * 6 * BBF);
     let k = 0;
-    const CORNERS = [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]];
+    const CORNERS = [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]], rhos = [0, 0, 0, 0];
     for (const it of quads) {
       const h = 4 * it.radiusUnits, outline = it.mode === 'outline';
       const a = outline ? it.lineAlpha : it.alpha, mode = outline ? (it.dashed ? 2 : 1) : 0;
+      // The quad is the square [-h, h]^2 in the camera-facing plane, in units of r50 for the shader (u v = 4 at the edges). A lens in reach grows it to the rectangle
+      // lensGrowRect gives (screen px about the item's centre, y up here), converted to world units by the item's depth: world per px = z / pxPerRad (first order).
+      let xa = -h, xb = h, ya = -h, yb = h;
+      this._lensRhos(it, rhos);
+      const z = M.dot(it.rel, f);
+      if (this._lensFrame.count && it.screen && z > 0 && (rhos[0] > 0 || rhos[1] > 0 || rhos[2] > 0 || rhos[3] > 0)) {
+        const hp = h * this.pxPerRad / z, [cxp, cyp] = it.screen;
+        const g = this._lensRect([cxp - hp, cyp - hp, cxp + hp, cyp + hp], rhos), sc = z / this.pxPerRad;   // CSS px, y down
+        xa = (g[0] - cxp) * sc; xb = (g[2] - cxp) * sc; ya = -(g[3] - cyp) * sc; yb = -(g[1] - cyp) * sc;
+      }
+      const r50 = it.radiusUnits;
       for (const [cx, cy] of CORNERS) {
-        for (let j = 0; j < 3; j++) data[k++] = it.rel[j] + h * (cx * r[j] + cy * u[j]);
-        data[k++] = 4 * cx; data[k++] = 4 * cy;
+        const x = cx < 0 ? xa : xb, y = cy < 0 ? ya : yb;
+        for (let j = 0; j < 3; j++) data[k++] = it.rel[j] + x * r[j] + y * u[j];
+        data[k++] = x / r50; data[k++] = y / r50;
         data[k++] = it.rgb[0]; data[k++] = it.rgb[1]; data[k++] = it.rgb[2]; data[k++] = a; data[k++] = mode;
+        data[k++] = rhos[0]; data[k++] = rhos[1]; data[k++] = rhos[2]; data[k++] = rhos[3];
       }
     }
-    const gl = this.gl, pr = this.prog.bb, st = 40;
+    const gl = this.gl, pr = this.prog.bb, st = 4 * BBF;
     const kk = this.evidence ? BB_RING : Math.min(BB_GLOW_K * this.expo, BB_GLOW_MAX);
     gl.useProgram(pr.p);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.dynBuf.bb);
@@ -1523,11 +1643,13 @@ export class Scene3D {
     gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 2, gl.FLOAT, false, st, 12);
     gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 4, gl.FLOAT, false, st, 20);
     gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 1, gl.FLOAT, false, st, 36);
+    gl.enableVertexAttribArray(4); gl.vertexAttribPointer(4, 4, gl.FLOAT, false, st, 40);
     gl.uniformMatrix4fv(pr.u.u_vp, false, this.vp);
     gl.uniform1f(pr.u.u_k, kk);
     gl.uniform1f(pr.u.u_dpr, this.dpr);
-    gl.drawArrays(gl.TRIANGLES, 0, k / 10);
-    gl.disableVertexAttribArray(3);
+    this._lensFragUniforms(pr.u);
+    gl.drawArrays(gl.TRIANGLES, 0, k / BBF);
+    gl.disableVertexAttribArray(3); gl.disableVertexAttribArray(4);
   }
   /**
    * The nebula billboards (docs/object-framework.md section 17.6.2): per item a screen-aligned quad (a rotated rectangle covering NEB_QUAD x its
@@ -1544,9 +1666,10 @@ export class Scene3D {
       if ((ev ? it.lineAlpha : it.alpha) > 1e-3) quads.push(it);
     }
     if (!quads.length) return;
-    const gl = this.gl, pr = this.prog.nebula, W = this.cssW, H = this.cssH, st = 40;   // 10 floats a vertex: clip xy, ellipse uv, rgba, mode and seed
-    const data = new Float32Array(quads.length * 6 * 10);
-    const CORNERS = [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]];
+    const gl = this.gl, pr = this.prog.nebula, W = this.cssW, H = this.cssH, st = 56;   // 14 floats a vertex (NBF)
+    const NBF = 14;                                               // floats a vertex: clip xy, ellipse uv, rgba, mode, seed, rho x4 (lensing)
+    const data = new Float32Array(quads.length * 6 * NBF);
+    const CORNERS = [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]], rhos = [0, 0, 0, 0];
     let k = 0;
     for (const it of quads) {
       const a = Math.min(it.semiMajorPx, NEB_PX_MAX), b = Math.min(Math.max(it.semiMinorPx, 0.5), NEB_PX_MAX), th = it.angle || 0;
@@ -1557,7 +1680,9 @@ export class Scene3D {
       // The quad is drawn as its screen bounding box cut to the viewport, each corner given the ellipse coordinates of that pixel (the map is
       // affine, so the interpolation is exact). No vertex leaves the screen: clipped triangles showed a seam along the quad's diagonal.
       const ex = ext * (Math.abs(a * ct) + Math.abs(b * sn)), ey = ext * (Math.abs(a * sn) + Math.abs(b * ct));
-      const x0 = Math.max(0, it.screen[0] - ex), x1 = Math.min(W, it.screen[0] + ex), y0 = Math.max(0, it.screen[1] - ey), y1 = Math.min(H, it.screen[1] + ey);
+      // lensing: the rectangle grows by what the lenses in reach move its images, and covers each lens's inner-image disc (lensGrowRect); the shader's inverse map does the rest
+      const g = this._lensRect([it.screen[0] - ex, it.screen[1] - ey, it.screen[0] + ex, it.screen[1] + ey], this._lensRhos(it, rhos));
+      const x0 = Math.max(0, g[0]), x1 = Math.min(W, g[2]), y0 = Math.max(0, g[1]), y1 = Math.min(H, g[3]);
       if (!(x1 > x0 && y1 > y0)) continue;
       for (const [cx, cy] of CORNERS) {
         const px = cx < 0 ? x0 : x1, py = cy < 0 ? y0 : y1;
@@ -1567,6 +1692,7 @@ export class Scene3D {
         data[k++] = u; data[k++] = v;
         data[k++] = it.rgb[0]; data[k++] = it.rgb[1]; data[k++] = it.rgb[2]; data[k++] = alpha;
         data[k++] = mode; data[k++] = it.seed * 97.0;
+        data[k++] = rhos[0]; data[k++] = rhos[1]; data[k++] = rhos[2]; data[k++] = rhos[3];
       }
     }
     gl.blendFunc(dark ? gl.ZERO : gl.ONE, dark ? gl.ONE_MINUS_SRC_ALPHA : gl.ONE);
@@ -1577,10 +1703,12 @@ export class Scene3D {
     gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 2, gl.FLOAT, false, st, 8);
     gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 4, gl.FLOAT, false, st, 16);
     gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 2, gl.FLOAT, false, st, 32);
+    gl.enableVertexAttribArray(4); gl.vertexAttribPointer(4, 4, gl.FLOAT, false, st, 40);
     gl.uniform1f(pr.u.u_k, ev ? BB_RING : Math.min(NEB_K * this.expo, NEB_MAX));
     gl.uniform1f(pr.u.u_dpr, this.dpr);
-    gl.drawArrays(gl.TRIANGLES, 0, k / 10);
-    gl.disableVertexAttribArray(3);
+    this._lensFragUniforms(pr.u);
+    gl.drawArrays(gl.TRIANGLES, 0, k / NBF);
+    gl.disableVertexAttribArray(3); gl.disableVertexAttribArray(4);
     gl.blendFunc(gl.ONE, gl.ONE);
   }
   /**
@@ -1592,24 +1720,52 @@ export class Scene3D {
    */
   _drawGalaxies(items) {
     if (this.evidence) return;
-    const parts = [];
+    const parts = [], GVF = GALAXY_VERTEX_FLOATS + 4;               // the galaxy vertex and the 4 lensing rhos (D_ds / D_s per packed lens)
     for (const it of items) {
       if ((it.billboard !== 'galaxy' && it.billboard !== 'milky_way') || it.markerOnly || it.inside || it.alpha <= 1e-3) continue;
-      const q = galaxyQuad(it, this.cssW, this.cssH, { quad: NEB_QUAD });
+      const q = this._galaxyQuad(it);
       if (q) parts.push(q);
     }
     if (!parts.length) return;
-    const data = new Float32Array(parts.length * 6 * GALAXY_VERTEX_FLOATS);
+    const data = new Float32Array(parts.length * 6 * GVF);
     parts.forEach((q, i) => data.set(q, i * q.length));
-    const gl = this.gl, pr = this.prog.galaxy, st = 4 * GALAXY_VERTEX_FLOATS;
+    const gl = this.gl, pr = this.prog.galaxy, st = 4 * GVF;
     gl.useProgram(pr.p);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.dynBuf.galaxy);
     gl.bufferData(gl.ARRAY_BUFFER, data, gl.STREAM_DRAW);
-    const attrs = [[2, 0], [2, 8], [2, 16], [4, 24], [4, 40], [4, 56]];   // clip xy, ellipse uv, disc uv, rgba, (mode seed bulge face), (pitch bar bar-angle scale)
+    const attrs = [[2, 0], [2, 8], [2, 16], [4, 24], [4, 40], [4, 56], [4, 72]];   // clip xy, ellipse uv, disc uv, rgba, (mode seed bulge face), (pitch bar bar-angle scale), rho x4
     attrs.forEach(([n, off], i) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, gl.FLOAT, false, st, off); });
     gl.uniform1f(pr.u.u_k, Math.min(GAL_K * this.expo, GAL_MAX));
-    gl.drawArrays(gl.TRIANGLES, 0, data.length / GALAXY_VERTEX_FLOATS);
-    for (let i = 4; i < 6; i++) gl.disableVertexAttribArray(i);   // attributes 4 and 5 are not used by the other programs' layouts
+    this._lensFragUniforms(pr.u);
+    gl.drawArrays(gl.TRIANGLES, 0, data.length / GVF);
+    for (let i = 3; i < 7; i++) gl.disableVertexAttribArray(i);   // attributes 3 to 6 are not used by the other programs' layouts
+  }
+  /**
+   * One galaxy's quad (6 vertices of GALAXY_VERTEX_FLOATS + 4 floats, the last four its lensing rhos) or null. Without a lens in reach it is galaxyQuad unchanged; with one
+   * it is the same rectangle grown by lensGrowRect (the images move out, and the lens's inner-image disc is covered), with the coordinates of each corner from galaxyCoords.
+   */
+  _galaxyQuad(it) {
+    const W = this.cssW, H = this.cssH, rhos = this._lensRhos(it), N = GALAXY_VERTEX_FLOATS;
+    let q;
+    if (this._lensFrame.count && it.screen && it.semiMajorPx > 0 && rhos.some((r) => r > 0)) {
+      const a = it.semiMajorPx, b = Math.max(it.semiMinorPx, 0.5), th = it.angle || 0, ct = Math.cos(th), sn = Math.sin(th), [sx, sy] = it.screen;
+      const ex = NEB_QUAD * (Math.abs(a * ct) + Math.abs(b * sn)), ey = NEB_QUAD * (Math.abs(a * sn) + Math.abs(b * ct));
+      const g = this._lensRect([sx - ex, sy - ey, sx + ex, sy + ey], rhos);
+      const x0 = Math.max(0, g[0]), x1 = Math.min(W, g[2]), y0 = Math.max(0, g[1]), y1 = Math.min(H, g[3]);
+      if (!(x1 > x0 && y1 > y0)) return null;
+      const P = galaxyShaderParams(it); q = new Float32Array(6 * N);
+      let k = 0;
+      for (const [cx, cy] of [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]]) {
+        const px = cx < 0 ? x0 : x1, py = cy < 0 ? y0 : y1, c = galaxyCoords(it, px - sx, py - sy);
+        q.set([px / W * 2 - 1, 1 - py / H * 2, c.u, c.v, c.du, c.dv, it.rgb[0], it.rgb[1], it.rgb[2], it.alpha, P.mode, it.seed * 97.0, P.bulge, P.face,
+          P.mode === 3 ? P.blobs : P.pitch, P.barHalf, P.barAz, P.scale], k);
+        k += N;
+      }
+    } else q = galaxyQuad(it, W, H, { quad: NEB_QUAD });
+    if (!q) return null;
+    const out = new Float32Array(6 * (N + 4));
+    for (let v = 0; v < 6; v++) { out.set(q.subarray(v * N, v * N + N), v * (N + 4)); out.set(rhos, v * (N + 4) + N); }
+    return out;
   }
   /**
    * Black-hole lensing looks (section 17.9, illustrative): per item a screen-aligned quad of half-size 4 x its drawn shadow radius, built here from the
@@ -1617,7 +1773,7 @@ export class Scene3D {
    * The disc's position angle is arbitrary but stable (seeded from the id); its inclination is the record's i (60 degrees when unknown).
    */
   _drawLensing(items) {
-    const quads = items.filter((it) => it.screen && Math.abs(it.screen[0]) < 1e7 && Math.abs(it.screen[1]) < 1e7);
+    const quads = items.filter((it) => !it.bendOnly && it.screen && Math.abs(it.screen[0]) < 1e7 && Math.abs(it.screen[1]) < 1e7);   // the Evidence view's bend-only lenses draw no look
     if (!quads.length) return;
     const W = this.cssW, H = this.cssH, data = new Float32Array(quads.length * 6 * 8);
     const CORNERS = [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]];
@@ -1638,6 +1794,7 @@ export class Scene3D {
     const gl = this.gl, pr = this.prog.lens, st = 32;
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     gl.useProgram(pr.p);
+    gl.uniform1f(pr.u.u_halo, this.lensSimplified ? 1 : 0);        // the halo returns only in the simplified look (section 22.6)
     gl.bindBuffer(gl.ARRAY_BUFFER, this.dynBuf.lens);
     gl.bufferData(gl.ARRAY_BUFFER, data.subarray(0, k), gl.STREAM_DRAW);
     gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, st, 0);
@@ -1662,6 +1819,7 @@ export class Scene3D {
     gl.uniform2f(u.u_tan, this.tanX, this.tanY);
     gl.uniformMatrix3fv(u.u_v2w, false, M.viewToWorld3(R));
     gl.uniform1f(u.u_k, k);
+    this._lensUniforms(u); gl.uniform4fv(u.u_skyRho, this._lensFrame.skyRho);   // only the lenses inside the Milky Way bend the glow
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.bindVertexArray(null);
   }
@@ -1691,6 +1849,13 @@ export class Scene3D {
     gl.uniform1f(u.u_sig, Math.max(CORE_SIGMA_PX * this.dpr, 0.5));
     gl.uniform1iv(u.u_skip, skip);
     gl.uniform1f(u.u_dtYears, this._dtYears);                 // the stars' whole motion: one uniform a frame (section 21.6.2)
+    this._lensUniforms(u); gl.uniform1i(u.u_img, 0);          // lensing: the + image (or the star itself) first
+  }
+  /** The second draw of the same buffer, made only while a lens is active (some packed lens has theta_E >= 0.5 px): each star's - image (section 22.4.2). */
+  _drawSecondImages(n) {
+    if (!this._lensFrame.count) return;
+    this.gl.uniform1i(this.prog.star.u.u_img, 1);
+    this.gl.drawArrays(this.gl.POINTS, 0, n);
   }
   _starAttribs() {
     const gl = this.gl;
@@ -1706,6 +1871,7 @@ export class Scene3D {
     this._starAttribs();
     this._starUniforms(this.cam.pos, skip);
     gl.drawArrays(gl.POINTS, 0, g.n);
+    this._drawSecondImages(g.n);
     gl.disableVertexAttribArray(3);
   }
   _drawDynStars(data) {
@@ -1715,6 +1881,7 @@ export class Scene3D {
     this._starAttribs();
     this._starUniforms([0, 0, 0], new Int32Array(16).fill(-1));
     gl.drawArrays(gl.POINTS, 0, data.length / SF);
+    this._drawSecondImages(data.length / SF);
     gl.disableVertexAttribArray(3);
   }
   _pointAttribs() {
@@ -1934,7 +2101,7 @@ export class Scene3D {
     }
     const e = this._entry(sel.id);
     const c = e.spec.card(e.o, { fromYou: this.evidence ? null : fromYouFor(e, rel, (r) => this._fromYou(r)), evidence: this.evidence, fmtNum,
-      place: this.store.placement(e.id), lensing: this._lens && this._lens.get(e.id) || null, hostName: e.host ? this.store.hostName(e.host) : null,
+      place: this.store.placement(e.id), lensing: this._lens && this._lens.get(e.id) || null, lensSimplified: this.lensSimplified, hostName: e.host ? this.store.hostName(e.host) : null,
       hostRecord: e.host ? this.store.starRecord(e.host) : null, parentName: e.o.parent ? this.store.hostName(e.o.parent) : null, children: e.kind === 'galaxy' ? this.store.childrenOf(e.id) : undefined,
       // Phase 5 (section 20): the drawn date and what the card says about it, the validity of the placement, a small body's elements, Earth, the cluster's members
       mjd: this.store.mjd, payloadMjd: this.payloadMjd, validity: this.store.validity(e.id), mover: this.store.mover(e.id), earthAu: this._earthLive || undefined, members: this._membersCtx(e.o) });

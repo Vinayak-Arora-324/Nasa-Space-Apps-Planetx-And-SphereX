@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lens check</title>
+<style>
+  :root { --ground:#05070B; --ink:#E9E6DF; --ok:#7BD88F; --bad:#FF7A7A; }
+  html, body { margin:0; background:var(--ground); color:var(--ink); font:13px ui-monospace, monospace; }
+  main { padding:16px; max-width:980px; }
+  h1 { font:600 16px system-ui, sans-serif; margin:0 0 4px; }
+  p { margin:4px 0 12px; opacity:.8; font-family:system-ui, sans-serif; }
+  pre { white-space:pre-wrap; margin:0; line-height:1.45; }
+  .PASS { color:var(--ok); } .FAIL { color:var(--bad); }
+  canvas { display:none; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Lens check (docs/object-framework.md section 22.12)</h1>
+  <p>Renders a synthetic star grid, a checker billboard and a nebula outline behind one lens of known Einstein radius with the real shader code, reads the pixels back and compares them with lensing.js. Pass: at most 1 px.</p>
+  <pre id="out">running...</pre>
+</main>
+<script type="module" src="./lens-check.mjs"></script>
+</body>
+</html>

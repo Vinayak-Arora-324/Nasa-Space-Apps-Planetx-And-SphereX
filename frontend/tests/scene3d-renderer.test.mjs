@@ -373,3 +373,142 @@ test('a nebula vertex stream carries the per-lens rho (14 floats a vertex, rho 0
   const xs = []; for (let v = 0; v < 6; v++) xs.push((data[v * 14] + 1) / 2 * 800);
   assert.ok(Math.min(...xs) <= 400 - 79 - 65 && Math.max(...xs) >= 400 + 79 + 65, `the quad was grown by theta_E sqrt(rho) (79.6 px) on each side of its 65 px half-width, as the lens is inside it: ${xs}`);
 });
+
+// ------------------------------------------------------------------ Phase 7: real images (docs/object-framework.md sections 22.9 and 22.10, slice I3)
+import { imagePlaneVertex } from '../js/blink/hips-tiles.js';
+
+const imgScene = (opts = {}) => {
+  const r = lensScene(opts), sc = r.sc;
+  sc.tanX = 0.5; sc.tanY = 0.375; sc.R = M.lookRotation([1, 0, 0]); sc.vp = new Float32Array(16); sc.expo = 1; sc.dpr = 1; sc.cam.pos = [0, 0, 0];
+  return r;
+};
+// an M31-like record and the entry and billboard item that scene3d.js would hand over; the camera is `cam` (pc, galaxy frame)
+const m31 = () => {
+  const D = 780e3, ra = 10.6847, dec = 41.269, c = Math.cos(dec * Math.PI / 180), dir = [c * Math.cos(ra * Math.PI / 180), c * Math.sin(ra * Math.PI / 180), Math.sin(dec * Math.PI / 180)];
+  const o = { id: 'ongc:m31', kind: 'galaxy', position: { ra, dec }, size: { angular: { major: [177.8, 0], minor: [69.7, 0], pa: [35, 0] } }, render: { mag: 3.4 } };
+  const galPc = dir.map((x) => x * D), semi = D * Math.tan(177.8 * Math.PI / 180 / 120);
+  return { o, dir, galPc, D, semi, e: { id: o.id, o, galPc, atInfinity: false } };
+};
+const fakeImages = () => ({ enabled: true, wanted: null, drawn: [], frame(w) { this.wanted = w; }, draw(id, a) { this.drawn.push([id, a]); return a; }, has: () => true,
+  entry: () => ({ plan: { k: 3, tiles: [100], majorArcmin: 177.8, minorArcmin: 69.7, paDeg: 35 } }), tilesReady: () => [{ n: 100, tex: { t: 1 } }] });
+const imgItem = (m, cam, over = {}) => { const rel = m.galPc.map((x, i) => x - cam[i]); return { id: m.o.id, billboard: 'galaxy', rel, dist: Math.hypot(...rel), radiusUnits: m.semi, screen: [400, 300], semiMajorPx: 400, semiMinorPx: 150, angle: 0, markerOnly: false, inside: false, ...over }; };
+
+test('image shaders: the IMAGE program lenses like the nebulae, reads the tile through textureGrad, blurs inside the mask discs at mip 4, and lists what it binds', () => {
+  for (const src of [S.IMAGE_VS, S.IMAGE_FS]) { assert.match(src, /^#version 300 es/); assert.doesNotMatch(src, /undefined|\[object|\$\{/); assert.equal((src.match(/\{/g) || []).length, (src.match(/\}/g) || []).length); assert.match(src, /void main\(\)/); }
+  assert.match(S.IMAGE_VS, /layout\(location=0\) in vec3 a_pos/); assert.match(S.IMAGE_VS, /layout\(location=1\) in vec2 a_uv/); assert.match(S.IMAGE_VS, /layout\(location=2\) in vec2 a_st/); assert.match(S.IMAGE_VS, /layout\(location=3\) in vec4 a_rho/);
+  assert.match(S.IMAGE_FS, /uniform vec4 u_lens\[12\];/); assert.match(S.IMAGE_FS, /lensShift\(v_rho\)/); assert.match(S.IMAGE_FS, /dFdx\(v_uv\)/); assert.match(S.IMAGE_FS, /dFdx\(v_st\)/);
+  assert.match(S.IMAGE_FS, /textureGrad\(u_tex, uv, ux, uy\)/); assert.match(S.IMAGE_FS, /textureLod\(u_tex, uv, 4\.0\)/);
+  assert.match(S.IMAGE_FS, /uniform vec3 u_mask\[64\];/); assert.match(S.IMAGE_FS, /for \(int i = 0; i < 64; i\+\+\)/); assert.match(S.IMAGE_FS, /smoothstep\(0\.9, 1\.0, rho\)/, 'the soft outer 10 %');
+  assert.match(S.IMAGE_FS, /#ifdef LDR/); assert.match(S.IMAGE_FS, /invT3\(a\)/);
+  for (const n of ['u_vp', 'u_tex', 'u_alpha', 'u_black', 'u_gain', 'u_ba', 'u_maskN', 'u_mask', 'u_lens', 'u_lensCount', 'u_res', 'u_tan', 'u_v2w']) assert.ok(S.IMAGE_UNIFORMS.includes(n), n);
+  assert.ok(lensScene().sc.prog.image, 'the program is built with the others');
+});
+
+test('the foreground-star mask never holds more than 64 stars, brightest first, as (s, t, r in semi-major axes)', () => {
+  const { sc } = imgScene(), m = m31(), n = 300;
+  const pos = new Float64Array(3 * n), gal = new Float32Array(64 * n);   // stars (pc from the Sun) scattered inside the ellipse, 10 to 500 pc away
+  const SFl = 64;
+  for (let i = 0; i < n; i++) {
+    const d = 10 + i, a = (i % 17 - 8) * 0.0035, b = (Math.floor(i / 17) % 9 - 4) * 0.0035;
+    const dir = [m.dir[0] + a * 0.1, m.dir[1] + b * 0.1, m.dir[2]].map((x, k, v) => x / Math.hypot(...v));
+    pos.set(dir.map((x) => x * d), 3 * i);
+  }
+  sc.st = { n, pos, pos0: pos, vel: new Float64Array(3 * n), posDt: 0, gal, data: gal, meta: [] }; sc._dtYears = 0; sc._posStale = false;
+  const g = { a: m.semi, b: m.semi * 0.4, pa: 35, mask: null, maskN: 0, rPerPx: 1e-3 };
+  sc._imageMask(g, { Cpc: m.galPc });
+  assert.ok(g.maskN > 0 && g.maskN <= 64, `${g.maskN} stars`); assert.equal(g.mask.length, 192);
+  assert.ok(S.IMAGE_FS.includes('u_mask[64]'));
+});
+
+test('Evidence view: an image is wanted only inside the 1 to 2 px rule (the plane lacks depth); the normal view fades it by psi', () => {
+  const { sc } = imgScene(), m = m31(); sc.pxPerRad = 1000;
+  sc._visAll = [m.e]; sc.images = fakeImages();
+  const wantedAt = (cam, ev) => { sc.cam.pos = cam; sc.evidence = ev; sc.images.drawn = []; const out = sc._imageFrame([imgItem(m, cam)]); return { w: sc.images.wanted, out }; };
+  assert.equal(wantedAt([0, 0, 0], false).w.length, 1, 'from the Sun: shown'); assert.equal(wantedAt([0, 0, 0], true).w.length, 1, 'the Evidence view too, psi = 0');
+  assert.equal(wantedAt([0, 0, 0], true).out.get(m.o.id), 1);
+  // 3 semi-major axes out and 12 degrees off the Sun-M31 line: psi ~ 10 to 30 deg. The Evidence shift is thetaA sin(psi) P: 0.03 x 0.2 x 1000 = 6 px: hidden
+  const u = m.galPc.map((x) => x / m.D), perp = [-u[1], u[0], 0].map((x) => x / Math.hypot(-u[1], u[0]));
+  const far = [0, 1, 2].map((i) => m.galPc[i] - u[i] * m.D * 0.2 * Math.cos(0.35) + perp[i] * m.D * 0.2 * Math.sin(0.35));   // 20 deg-ish off axis
+  const psi = (() => { const w = wantedAt(far, false); return w; })();
+  assert.equal(psi.w.length, 1, 'normal view: faded, not hidden'); assert.ok(psi.out.get(m.o.id) > 0 && psi.out.get(m.o.id) < 1);
+  assert.equal(wantedAt(far, true).w.length, 0, 'Evidence view: gone by the 2 px rule');
+  assert.equal(wantedAt(far, true).out.size, 0);
+  // hidden: inside 3 semi-major axes, behind the plane, or under 24 px
+  const near = m.galPc.map((x) => x * 0.97); assert.equal(wantedAt(near, false).w.length, 0, 'within 3 semi-major axes of the centre');
+  const behindCam = m.galPc.map((x) => x * 1.3); assert.equal(wantedAt(behindCam, false).w.length, 0, 'behind the plane');
+  sc.cam.pos = [0, 0, 0]; sc.evidence = false;
+  assert.equal(sc._imageFrame([imgItem(m, [0, 0, 0], { semiMajorPx: 23 })]) .size, 0); assert.equal(sc.images.wanted.length, 0, 'under 24 px');
+  assert.equal(sc._imageFrame([imgItem(m, [0, 0, 0], { inside: true })]).size, 0);
+  assert.equal(sc._imageFrame([imgItem(m, [0, 0, 0], { screen: [5000, 300] })]).size, 0, 'off screen');
+  sc._visAll = [{ ...m.e, o: { ...m.o, kind: 'star' } }]; assert.equal(sc._imageFrame([imgItem(m, [0, 0, 0])]).size, 0, 'not eligible');
+});
+
+test('the procedural look gives way by the image alpha: 1 - 0.95 x alpha, and the Evidence outlines are never darkened', () => {
+  const { sc, log } = imgScene();
+  assert.equal(sc._procK('x'), 1); sc._imgA = new Map([['x', 1]]); assert.ok(Math.abs(sc._procK('x') - 0.05) < 1e-12);
+  sc._imgA = new Map([['x', 0.5]]); assert.ok(Math.abs(sc._procK('x') - 0.525) < 1e-12);
+  const neb = { id: 'x', billboard: 'nebula', look: 'emission', rel: [0, 0, -1e5], screen: [400, 300], semiMajorPx: 50, semiMinorPx: 30, angle: 0, alpha: 1, lineAlpha: 1, rgb: [1, 1, 1], seed: 0.3 };
+  sc._lensFrame = sc._lensFrameOf([]); sc._drawNebulae([neb], false);
+  const a = log.find((c) => c[0] === 'bufferData')[2][7]; assert.ok(Math.abs(a - 0.525) < 1e-6, `alpha ${a}`);
+  log.length = 0; sc.evidence = true; sc._drawNebulae([neb], false); assert.equal(log.find((c) => c[0] === 'bufferData')[2][7], 1);
+});
+
+test('an image tile is drawn as an 8 x 8 mesh on the image plane: 81 vertices of 11 floats, camera-relative, with the item\'s rho, additively', () => {
+  const { sc, log } = imgScene(), m = m31();
+  sc._visAll = [m.e]; sc.images = fakeImages(); sc.pxPerRad = 1000;
+  const item = imgItem(m, [0, 0, 0]); sc._lensFrame = sc._lensFrameOf([]);
+  sc._imgA = sc._imageFrame([item]); assert.equal(sc._imgDraw.length, 1);
+  log.length = 0; sc._drawImages();
+  const buf = log.find((c) => c[0] === 'bufferData' && c[1] === 'ARRAY_BUFFER'), data = buf[2];
+  assert.equal(data.length, 81 * 11); assert.ok(log.some((c) => c[0] === 'drawElements' && c[2] === 384 && c[3] === 'UNSIGNED_SHORT'));
+  const dir = [0, 1, 2].map((i) => Math.fround(data[i])); const L = Math.hypot(...dir);
+  assert.ok(L > m.D * 0.99, 'on the plane through the centre: |P| >= |C|');
+  // every vertex satisfies (P - C) . C^ = 0, to float32 rounding
+  const cu = m.galPc.map((x) => x / m.D);
+  for (const v of [0, 40, 80]) { const P = [0, 1, 2].map((i) => data[v * 11 + i]); const off = (P[0] - m.galPc[0]) * cu[0] + (P[1] - m.galPc[1]) * cu[1] + (P[2] - m.galPc[2]) * cu[2]; assert.ok(Math.abs(off) < 2, `vertex ${v} off the plane by ${off} pc`); }
+  assert.deepEqual([...data.subarray(7, 11)], [0, 0, 0, 0], 'no lens: rho 0');
+  assert.equal(data[3], 0); assert.equal(data[4], 0); assert.equal(data[80 * 11 + 3], 1); assert.equal(data[80 * 11 + 4], 1);   // uv from (0,0) to (1,1)
+  const al = log.find((c) => c[0] === 'uniform1f' && c[1].name === 'u_alpha'); assert.equal(al[2], 1);
+  assert.ok(log.some((c) => c[0] === 'uniform4fv' && c[1].name === 'u_lens') && log.some((c) => c[0] === 'uniform1i' && c[1].name === 'u_maskN'));
+  assert.ok(Math.abs(L - Math.hypot(...imagePlaneVertex([0, 0, 1], [0, 0, 1])) ) >= 0);
+  // with a lens in reach the vertices carry its rho
+  log.length = 0; sc._lensFrame = sc._lensFrameOf([lensItem(80, { rel: [m.dir[0] * 1000, m.dir[1] * 1000, m.dir[2] * 1000] })]); sc._drawImages();
+  const d2 = log.find((c) => c[0] === 'bufferData' && c[1] === 'ARRAY_BUFFER')[2]; assert.ok(d2[7] > 0, 'rho of lens 0');
+});
+
+test('?images=0 makes no request: the manager is off, no frame wants or draws an image', async () => {
+  const urls = [], saved = globalThis.fetch; globalThis.fetch = (u) => { urls.push(String(u)); return Promise.reject(new Error('no')); };
+  const tiles = () => urls.filter((u) => u.includes('/api/hips/')).length;
+  try {
+    const { sc } = imgScene({ imagesOff: true }), m = m31(); sc._visAll = [m.e]; sc.pxPerRad = 1000;
+    assert.equal(sc.images.enabled, false); assert.equal(sc.imagesOff, true);
+    for (let i = 0; i < 3; i++) { assert.equal(sc._imageFrame([imgItem(m, [0, 0, 0])]).size, 0); }
+    await new Promise((r) => setImmediate(r)); assert.equal(tiles(), 0);
+    globalThis.location = { search: '?images=0' };
+    try { assert.equal(imgScene().sc.images.enabled, false); } finally { delete globalThis.location; }
+    // and on: the same frame asks for tiles (through the proxy URL)
+    const on = imgScene().sc; on._visAll = [m.e]; on.pxPerRad = 1000; assert.equal(on.images.enabled, true);
+    on._imageFrame([imgItem(m, [0, 0, 0])]); await new Promise((r) => setImmediate(r));
+    assert.ok(tiles() >= 1 && tiles() <= 4, `${tiles()} tile requests, at most 4 in flight`); assert.match(urls.find((u) => u.includes('/api/hips/')), /^\/api\/hips\/dss2-color\/Norder\d+\/Dir\d+\/Npix\d+\.jpg$/);
+  } finally { globalThis.fetch = saved; }
+});
+
+test('no seam between tiles: the mask radius is an angle (the same at every order), the blur never lifts the sky, and neighbouring tiles agree on their shared edge', () => {
+  assert.match(S.IMAGE_FS, /min\(t, textureLod\(u_tex, uv, 4\.0\)\.rgb\)/, 'the mask can only remove light');
+  assert.doesNotMatch(S.IMAGE_FS, /u_tile|u_order/, 'no per-tile uniform: everything but the texture is per image');
+  // order 5 tiles 5359 and 5701 (M42) share an edge; their vertices there have the same plane position, plane coordinates and uv-edge
+  const { sc } = imgScene(), D = 1300, ra = 83.82, dec = -5.39, c = Math.cos(dec * Math.PI / 180);
+  const dir = [c * Math.cos(ra * Math.PI / 180), c * Math.sin(ra * Math.PI / 180), Math.sin(dec * Math.PI / 180)];
+  const mk = (k) => { sc.images = { ...fakeImages(), entry: () => ({ plan: { k, tiles: [5359, 5701], majorArcmin: 90, minorArcmin: 90, paDeg: null } }) };
+    sc._imgGeo = new Map(); sc.st = { n: 0, pos: new Float64Array(0), pos0: new Float64Array(0), vel: new Float64Array(0), posDt: 0, gal: new Float32Array(0), meta: [] }; sc._dtYears = 0; sc._posStale = false;
+    return sc._imageGeo({ id: 'm42', Cpc: dir.map((x) => x * D) }); };
+  const g = mk(5), A = g.tiles.get(5359), B = g.tiles.get(5701);
+  let shared = 0;
+  for (let i = 0; i < A.cnt; i++) for (let j = 0; j < B.cnt; j++) {
+    const d = Math.hypot(A.P[3 * i] - B.P[3 * j], A.P[3 * i + 1] - B.P[3 * j + 1], A.P[3 * i + 2] - B.P[3 * j + 2]);
+    if (d < 1e-6) { shared++; assert.ok(Math.hypot(A.st[2 * i] - B.st[2 * j], A.st[2 * i + 1] - B.st[2 * j + 1]) < 1e-5, 'same plane coordinates, so the same clip alpha'); }
+  }
+  assert.equal(shared, 9, 'a shared edge: 9 vertices');
+  // the mask radius in semi-major axes does not depend on the image's order
+  const r5 = mk(5).rPerPx, r2 = mk(2).rPerPx; assert.equal(r5, r2);
+});

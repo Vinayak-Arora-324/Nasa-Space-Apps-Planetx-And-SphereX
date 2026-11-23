@@ -800,9 +800,80 @@ void main(){
   o = vec4(c, 1.0);
 }`;
 
+// Real images (docs/object-framework.md sections 22.9 and 22.10, slice I3): one DSS2 HiPS tile is an 8 x 8 mesh whose vertices scene3d.js places, in doubles on the CPU, on the
+// object's image plane (imagePlaneVertex) and hands over camera-relative (a_pos, frame units). a_uv is the tile texture coordinate (x, y of hips-tiles.js; v = 0 is the
+// JPEG's top row, uploaded with UNPACK_FLIP_Y false). a_st is the vertex's plane coordinate (planeCoords): along the catalogue major axis and along the minor axis, in
+// semi-axis units, so the catalogue ellipse is length(st) = 1. a_rho is the item's D_ds / D_s per packed lens, as for every billboard.
+//   Lensing: exactly like NEBULA_FS, the pixel's source is found with lensShift and BOTH the texture and the ellipse coordinates are sampled there (the Jacobian of the
+//   mesh is dFdx / dFdy of the interpolated a_uv and a_st; the mip level keeps the unlensed gradients through textureGrad). The mesh is not grown for a lens as the quads
+//   of the other billboards are, so an image is bent only inside its own footprint.
+//   Clip: the ellipse, with a soft outer 10 %: alpha 1 for length(st) <= 0.9 falling to 0 at 1. A record without a position angle has a = b (a circle of the major axis).
+//   Foreground-star mask: u_mask[i] = (s, t, r) for i < u_maskN <= 64: the plane coordinates of a drawn foreground star and its radius in units of the SEMI-MAJOR AXIS
+//   (converted by scene3d.js from hips-tiles.js's texture-pixel radius with the tile pixel angle and tan(major / 2)). The distance is measured in the plane's metric:
+//   length(vec2(ds, dt * u_ba)) with u_ba = b / a. Inside a disc (soft over its outer 20 %) the texture is min(level 0, mip level 4 (a 16-pixel blur)): the blur removes a star's excess light and can never brighten the sky around it.
+//   Colour (illustrative scaling: it is display, not data): the JPEG's sRGB values are used as display-referred intensities a. a = (texel - u_black) / (1 - u_black),
+//   so the plate's sky pedestal is black. HDR: the scene target is linear, so invT3(a) (the same display-to-linear map the star glow uses) is written, and the final
+//   tonemap + sRGB brings a back to about the JPEG's own pixel value; the 3.0 cap of invT is kept well below by u_gain <= 0.9. LDR: the canvas is the final image, so
+//   a itself is written (sRGB values, no tonemap). Both times times the image alpha u_alpha (the geometric alpha x the fade-in), additively.
+export const IMAGE_VS = `#version 300 es
+precision highp float;
+layout(location=0) in vec3 a_pos;
+layout(location=1) in vec2 a_uv;
+layout(location=2) in vec2 a_st;
+layout(location=3) in vec4 a_rho;
+uniform mat4 u_vp;
+out vec2 v_uv;
+out vec2 v_st;
+out vec4 v_rho;
+void main(){
+  gl_Position = u_vp * vec4(a_pos, 1.0);
+  v_uv = a_uv; v_st = a_st; v_rho = a_rho;
+}`;
+export const IMAGE_FS = `#version 300 es
+precision highp float;
+precision highp sampler2D;
+in vec2 v_uv;
+in vec2 v_st;
+in vec4 v_rho;
+out vec4 o;
+uniform sampler2D u_tex;
+uniform float u_alpha, u_black, u_gain, u_ba;
+uniform int u_maskN;
+uniform vec3 u_mask[64];
+${INVT}
+${TONE_GLSL}
+${LENS_GLSL}
+${LENS_FRAG_GLSL}
+void main(){
+  vec2 ux = dFdx(v_uv), uy = dFdy(v_uv), sx = dFdx(v_st), sy = dFdy(v_st);   // the mesh's local Jacobian (section 22.4.2)
+  vec2 sh = lensShift(v_rho);
+  vec2 uv = v_uv + ux*sh.x + uy*sh.y, st = v_st + sx*sh.x + sy*sh.y;         // the inverse map: where this pixel's light came from
+  float rho = length(st);
+  float clip = 1.0 - smoothstep(0.9, 1.0, rho);
+  if (clip <= 0.0) discard;
+  vec3 t = textureGrad(u_tex, uv, ux, uy).rgb;
+  float m = 0.0;
+  for (int i = 0; i < 64; i++) {
+    if (i >= u_maskN) break;
+    vec3 d = u_mask[i];
+    m = max(m, 1.0 - smoothstep(0.8*d.z, d.z, length(vec2(st.x - d.x, (st.y - d.y)*u_ba))));
+  }
+  if (m > 0.0) t = mix(t, min(t, textureLod(u_tex, uv, 4.0).rgb), m);   // min: the blur only takes light OUT (a star), it never lifts the sky, so tiles of different mean level show no step at a disc
+  vec3 a = clamp((t - u_black)/(1.0 - u_black), 0.0, 1.0)*u_gain;
+  float k = clip*u_alpha;
+#ifdef LDR
+  vec3 c = a*k;
+#else
+  vec3 c = invT3(a)*k;
+#endif
+  if (max(c.r, max(c.g, c.b)) < 1e-5) discard;
+  o = vec4(c, 1.0);
+}`;
+
 // Uniform names per program (the lens block of LENS_GLSL, and the view for LENS_FRAG_GLSL)
 export const LENS_UNIFORMS = ['u_lens', 'u_lensCount'];
 export const LENS_FRAG_UNIFORMS = [...LENS_UNIFORMS, 'u_res', 'u_tan', 'u_v2w'];
+export const IMAGE_UNIFORMS = ['u_vp', 'u_tex', 'u_alpha', 'u_black', 'u_gain', 'u_ba', 'u_maskN', 'u_mask', ...LENS_FRAG_UNIFORMS];
 export const SPRITE_UNIFORMS_STAR =['u_vp', 'u_eye', 'u_toPc', 'u_expo', 'u_limit', 'u_dpr', 'u_maxPt', 'u_sig', 'u_skip', 'u_dtYears', 'u_img', ...LENS_UNIFORMS];
 export const BODY_UNIFORMS = ['u_rect', 'u_tan', 'u_c', 'u_col', 'u_light', 'u_pole', 'u_v2w', 'u_kind', 'u_u', 'u_surf', 'u_glow', 'u_time',
   'u_evid', 'u_w', 'u_ext', 'u_pix', 'u_ring', 'u_band', 'u_atm', 'u_gran', 'u_gamp', 'u_spots', 'u_seed'];

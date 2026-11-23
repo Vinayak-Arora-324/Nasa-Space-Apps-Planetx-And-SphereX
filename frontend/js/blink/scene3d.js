@@ -19,11 +19,13 @@ import { planetOrbitPath, PLANET_IDS, EARTH_ORBIT_NP, ephemValidity, MOON_MEAN_D
 import { loadLayers, saveLayers, layerOf, kindSpec, layers as layerDefs, fmtNum as regFmtNum, childGroups, isSupermassive, preferredStarDistance, preferredDistanceRows, gaiaDataRow, isMilkyWay, starEpochRow, starMotionRow, ephemerisRows } from './scene3d-registry.js';
 import { ObjectStore, visibleObjects, framePos, groupState, groupTarget, pickObjects, choosePick, labelCandidates, planGo, hostCountText, kindsPhrase,
   objectStarParams, starValuesFromRecord, resolveStarAliases, preferredStarPlacement, starSignature, billboardItems, lensingItems, lensVisible, homeMarkers, markerPoints, mergeStarSystem,
-  MW_FADE_PC, skyFadeOf, fromYouFor, visibleCounts, galaxyFade, withSmbh, presenceOf, GALAXY_PICK_MIN, GREY_ALPHA, greyRgb } from './scene3d-objects.js';
+  INF_PC, MW_FADE_PC, skyFadeOf, fromYouFor, visibleCounts, galaxyFade, withSmbh, presenceOf, GALAXY_PICK_MIN, GREY_ALPHA, greyRgb } from './scene3d-objects.js';
 import { galaxyQuad, galaxyCoords, galaxyShaderParams, galaxySurfacePc, GALAXY_VERTEX_FLOATS } from './scene3d-galaxy.js';
 import { fmtDistPc } from './scene3d-format.js';
 import { packLenses, lensParams, deflection, rhoOf, MAX_LENSES } from './lensing.js';
 import { orbitPath } from './scene3d-orbits.js';
+import { createImageManager, imagesOffFromSearch } from './scene3d-images.js';
+import { imageEligible, imagePlaneVertex, planeCoords, psiAt, imageAlpha, tileMesh, starMaskDiscs, tilePxRad } from './hips-tiles.js';
 import { makeProgram, supportsHdr, HdrChain } from './scene3d-gl.js';
 import * as S from './scene3d-shaders.js';
 import { REF_EPOCH, STAR_FLOATS as SF, STAR_STRIDE, HOST_REFRESH_YEARS, dtYearsOf, julianYearOfJd, gaiaMotion, contextMotion, livePositions, starPosNow, putStarMotion, systemStarData, motionCounts } from './scene3d-stars.js';
@@ -61,6 +63,13 @@ const GROUP_RGB = [1.0, 0.92, 0.75], GROUP_PX_SIZE = 8, HOME_PX = 12;   // HOME_
 const BB_GLOW_K = 0.08, BB_GLOW_MAX = 0.16, BB_RING = 0.4;
 // Nebula glows (illustrative look): NEB_K x the exposure, capped, like the cluster glows; the Evidence outline is at a fixed level (BB_RING).
 // The dark pass multiplies its alpha by NEB_DARK (it only darkens the Milky Way glow behind it).
+// Real images (section 22.9, slice I3). Illustrative display scaling, not data: IMG_BLACK is the plate's sky pedestal (sRGB value 0..1) taken to black, IMG_GAIN the
+// display level the brightest value maps to (below 1: the DSS saturates star cores, and a full-white core would bloom), IMG_DARKEN the share of the procedural look taken
+// away by a fully drawn image (the look is multiplied by 1 - IMG_DARKEN x the image's alpha, so it comes back as the image fades).
+const IMG_BLACK = 0.03, IMG_GAIN = 0.9, IMG_DARKEN = 0.95, IMG_VERTEX_FLOATS = 11, IMG_MASK_MAX = 64;
+// starMaskDiscs gives each disc radius in texture pixels; a star's blob is a fixed ANGLE on the plate, not a fixed number of pixels, so the pixels are those of this reference order (12.9 arcsec),
+// whatever order the image is at (at order 2 a pixel is 103 arcsec: radii in its own pixels were degrees wide and lifted the sky in a grey wedge).
+const IMG_MASK_REF_ORDER = 5;
 const NEB_K = 0.45, NEB_MAX = 0.9, NEB_DARK = 1.6, NEB_QUAD = 1.3, NEB_PX_MAX = 2e5, LOOK_TURN_S = 0.8;
 // galaxy glows: the nebulae's alpha law (section 18.6, from the surface brightness), drawn 3x brighter than a nebula glow: at the nebulae's factor a
 // 22-23 mag/arcsec^2 galaxy (M31, M87) peaked near 5 % and could not be seen against the black (illustrative either way; browser check 2026-11-19)
@@ -181,7 +190,7 @@ export class Scene3D {
    * canvas: WebGL canvas. labels: 2D canvas laid over it. card: element for the picked-object card.
    * ra, dec, radius: the patch (degrees). Throws if WebGL2 is unavailable or a shader fails to build.
    */
-  constructor({ canvas, labels, card, ra, dec, radius = 3, onHud = () => {}, onScene = () => {}, onLost = () => {}, onEvidence = () => {}, onLayers = () => {}, onLensSimplified = () => {}, lensOff }) {
+  constructor({ canvas, labels, card, ra, dec, radius = 3, onHud = () => {}, onScene = () => {}, onLost = () => {}, onEvidence = () => {}, onLayers = () => {}, onLensSimplified = () => {}, lensOff, imagesOff }) {
     this.canvas = canvas; this.labelsEl = labels; this.lab = labels.getContext('2d'); this.card = card;
     this.target = { ra, dec, radius };
     this.fovStars = clamp(radius * 2.5, 20, 70);
@@ -191,6 +200,15 @@ export class Scene3D {
     this.hooks = { onHud, onScene, onLost, onEvidence, onLayers, onLensSimplified };
     // lensing (section 22.6): `?lens=0` (or lensOff) starts in the simplified look; the frame-time monitor may switch to it later and never switches back
     this.lensSimplified = lensOff != null ? !!lensOff : lensOffFromSearch(typeof location !== 'undefined' ? location.search : '');
+    this.imagesOff = imagesOff != null ? !!imagesOff : imagesOffFromSearch(typeof location !== 'undefined' ? location.search : '');   // `?images=0` (section 22.10): no image is requested or drawn
+    this.images = createImageManager({
+      fetch: this.imagesOff ? null : (u) => fetch(u), now: () => performance.now(),
+      decode: (b) => createImageBitmap(b, { imageOrientation: 'none', premultiplyAlpha: 'none', colorSpaceConversion: 'none' }),   // off the main thread; the JPEG's sRGB bytes, untouched
+      upload: (bm) => this._uploadTile(bm), release: (tex) => { if (!this.lost) this.gl.deleteTexture(tex); },
+      env: { innerWidth: typeof window !== 'undefined' ? window.innerWidth : undefined, deviceMemory: typeof navigator !== 'undefined' ? navigator.deviceMemory : undefined },
+      search: this.imagesOff ? '?images=0' : '',
+    });
+    this._imgGeo = new Map(); this._imgDraw = []; this._imgA = new Map(); this._visBySrc = null; this._visById = new Map();   // per-image mesh cache, this frame's drawn images, id -> drawn alpha
     this._lensMon = newLensMonitor(); this._lensMon.simplified = this.lensSimplified; this._lensFrame = this._noLenses();
     this.cpu = {}; this.gpu = {};
     this.limit = LIMIT_DEFAULT; this.evidence = false; this.bloomK = 1; this.bloomT = 0.45;
@@ -261,11 +279,14 @@ export class Scene3D {
       nebula: makeProgram(gl, S.NEBULA_VS, S.NEBULA_FS, ['u_k', 'u_dpr', ...S.LENS_FRAG_UNIFORMS], d),
       galaxy: makeProgram(gl, S.GALAXY_VS, S.GALAXY_FS, ['u_k', ...S.LENS_FRAG_UNIFORMS], d),
       lens: makeProgram(gl, S.LENS_VS, S.LENS_FS, ['u_halo'], d),
+      image: makeProgram(gl, S.IMAGE_VS, S.IMAGE_FS, S.IMAGE_UNIFORMS, d),
     };
     this.skyTex = null;
     if (this.mwImg) this._uploadSky();
     this.vaoEmpty = this.hdr ? this.hdr.vao : gl.createVertexArray();
-    this.dynBuf = { stars: gl.createBuffer(), points: gl.createBuffer(), bb: gl.createBuffer(), nebula: gl.createBuffer(), galaxy: gl.createBuffer(), lens: gl.createBuffer() };
+    this.dynBuf = { stars: gl.createBuffer(), points: gl.createBuffer(), bb: gl.createBuffer(), nebula: gl.createBuffer(), galaxy: gl.createBuffer(), lens: gl.createBuffer(), image: gl.createBuffer() };
+    this.imgIbo = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.imgIbo); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, tileMesh(0, 0, 8).indices, gl.STATIC_DRAW);
+    this._imgGeo = new Map(); if (this.images) this.images.reset();   // the textures belonged to the old context
     this.maxPt = gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE)[1];
     this.gpu = {};
   }
@@ -1476,10 +1497,12 @@ export class Scene3D {
     this._lensFrame = this._lensFrameOf(lens);                    // the packed lens block every layer below reads (uniforms), up to MAX_LENSES lenses
     this._drawSky();
     const bb = this._bb;                                          // cluster, nebula and galaxy items (_billboards, once a frame); they also feed markers and picking
+    this._imgA = this._imageFrame(bb);                            // real images (section 22.9): the wanted set, the loads, each drawn image's alpha; the procedural look gives way by it
     this._drawNebulae(bb, true);                                  // dark nebulae: right after the Milky Way glow, before every other glow and star
     this._drawBillboards(bb);                                     // cluster glows and rings
     this._drawNebulae(bb, false);                                 // emission, reflection, planetary and SNR glows, and the Evidence outlines (galaxy outlines too)
     this._drawGalaxies(bb);                                       // galaxy and Milky Way glows (the Evidence view draws their outlines above)
+    this._drawImages();                                           // DSS2 images on their planes, in the same slot as the procedural billboard they replace
     const sun = this._inSun(), inSys = cam.frame === 'system', vis = this._vis, groups = this._groups, gf = this._gf, starsOn = inSys || gf > 1e-3;   // starsOn: not in the cosmos frame, and not once galaxyFade has taken them out
     const bufOk = inSys && this._bufHost === cam.host.key;       // points and lineSys belong to the camera's host (rebuilt on every frame change)
     const bodies = [];                                            // spheres to draw, with their crossfade weight
@@ -1599,6 +1622,148 @@ export class Scene3D {
     this._vis = withSmbh(this._visAll, items, { selectedId: this.sel && this.sel.kind !== 'star' ? this.sel.id : null, forward: M.dirFromYawPitch(cam.yaw, cam.pitch) });   // forward: a parent behind the camera does not count (section 19.3.8)
     return items;
   }
+  // ------------------------------------------------------------------ real images (docs/object-framework.md sections 22.9 and 22.10)
+  /** What of the procedural look is left under an image drawn at this alpha: 1 - IMG_DARKEN x alpha (1 without an image). */
+  _procK(id) { const a = this._imgA.get(id); return a > 0 ? 1 - IMG_DARKEN * a : 1; }
+  /** Uploads a decoded tile as an RGBA8 texture with a mip chain (the JPEG's sRGB bytes as they are, row 0 on top: UNPACK_FLIP_Y false). null when the context is gone. */
+  _uploadTile(bm) {
+    const gl = this.gl;
+    if (this.lost) return null;
+    const tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, bm);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    return tex;
+  }
+  /** The visible entry of an id (rebuilt only when the visible list is). */
+  _entryOf(id) {
+    if (this._visBySrc !== this._visAll) { this._visBySrc = this._visAll; this._visById = new Map(this._visAll.map((e) => [e.id, e])); }
+    return this._visById.get(id);
+  }
+  /**
+   * The image step of a frame: from this frame's billboard items it picks the wanted images (eligible, on screen, >= 24 px semi-major, with a geometric alpha above 0:
+   * imageAlpha, section 22.9.3, from the camera's angle psi at the object, its distance in semi-major axes, the side of the plane, and in the Evidence view the 1 to 2 px
+   * rule), hands them to the manager (loads, uploads, eviction) and returns the drawn alpha of each image whose tiles are all uploaded (geometric alpha x the 400 ms
+   * fade-in) as a Map id -> alpha. this._imgDraw holds what _drawImages draws. Frames with no image to show cost one pass over the (few) billboard items.
+   */
+  _imageFrame(items) {
+    const out = new Map(), draw = [], cam = this.cam, W = this.cssW, H = this.cssH, wanted = [];
+    this._imgDraw = draw;
+    if (!this.images.enabled) return out;
+    if (!F.isHosted(cam.frame)) {
+      const upc = F.unitsPerPc(cam);
+      for (const it of items) {
+        if ((it.billboard !== 'nebula' && it.billboard !== 'galaxy') || it.markerOnly || it.inside || !it.screen || !(it.semiMajorPx >= 24)) continue;
+        const ex = it.semiMajorPx, [sx, sy] = it.screen;
+        if (sx + ex < 0 || sx - ex > W || sy + ex < 0 || sy - ex > H) continue;          // off screen
+        const e = this._entryOf(it.id);
+        if (!e || !imageEligible(e.o)) continue;
+        const Cpc = e.atInfinity ? e.dir.map((x) => x * INF_PC) : e.galPc;
+        if (!Cpc) continue;
+        const C = [Cpc[0] * upc, Cpc[1] * upc, Cpc[2] * upc], Cl = Math.hypot(C[0], C[1], C[2]);
+        const camToC = [cam.pos[0] - C[0], cam.pos[1] - C[1], cam.pos[2] - C[2]];
+        const behind = (camToC[0] * C[0] + camToC[1] * C[1] + camToC[2] * C[2]) / Cl > 0;   // the camera is on the far side of the plane (the Sun's side is the front)
+        const semiLin = it.radiusUnits, dist = Math.hypot(camToC[0], camToC[1], camToC[2]);
+        const geo = imageAlpha({ psiDeg: psiAt(C, cam.pos), camDist: dist, semiMajorLin: semiLin, behind, semiMajorPx: it.semiMajorPx, evidence: this.evidence,
+          thetaA: Math.atan2(semiLin, dist), P: this.pxPerRad });
+        if (geo > 0) wanted.push({ id: it.id, rec: e.o, px: it.semiMajorPx, geo, it, e, Cpc, upc });
+      }
+    }
+    this.images.frame(wanted);
+    for (const w of wanted) {
+      const a = this.images.draw(w.id, w.geo);
+      if (a > 0) { out.set(w.id, a); draw.push({ ...w, alpha: a }); }
+    }
+    return out;
+  }
+  /**
+   * The static part of an image's geometry, cached per image: the vertices of every tile on the image plane (P = imagePlaneVertex(dir, C), in pc, doubles), their
+   * plane coordinates (s, t), and the foreground-star mask. Rebuilt when the centre, the ellipse or the tile set changes, and the mask also when the star layer does.
+   */
+  _imageGeo(w) {
+    const info = this.images.entry(w.id), plan = info.plan, a0 = Math.tan(plan.majorArcmin * D2R / 120), key = `${plan.k}|${plan.tiles.length}|${w.Cpc.join(',')}`;
+    let g = this._imgGeo.get(w.id);
+    if (!g || g.key !== key) {
+      const Cl = Math.hypot(...w.Cpc), a = Cl * a0, b = plan.paDeg == null || !(plan.minorArcmin > 0) ? a : Cl * Math.tan(plan.minorArcmin * D2R / 120), pa = plan.paDeg == null ? 0 : plan.paDeg;
+      const tiles = new Map();
+      for (const n of plan.tiles) {
+        const m = tileMesh(plan.k, n, 8), cnt = m.dirs.length / 3, P = new Float64Array(m.dirs.length), st = new Float32Array(cnt * 2);
+        for (let v = 0; v < cnt; v++) {
+          const p = imagePlaneVertex([m.dirs[3 * v], m.dirs[3 * v + 1], m.dirs[3 * v + 2]], w.Cpc), s = planeCoords(p, w.Cpc, pa, a, b);
+          P[3 * v] = p[0]; P[3 * v + 1] = p[1]; P[3 * v + 2] = p[2]; st[2 * v] = s[0]; st[2 * v + 1] = s[1];
+        }
+        tiles.set(n, { P, st, uv: m.uvs, cnt });
+      }
+      g = { key, tiles, a, b, pa, ba: b / a, mask: null, maskSrc: null, maskN: 0, rPerPx: tilePxRad(IMG_MASK_REF_ORDER) / a0 };
+      this._imgGeo.set(w.id, g);
+    }
+    if (g.maskSrc !== this.st) { this._imageMask(g, w); g.maskSrc = this.st; }
+    for (const id of this._imgGeo.keys()) if (!this.images.has(id)) this._imgGeo.delete(id);
+    return g;
+  }
+  /**
+   * The foreground-star mask of an image (section 22.9.4): the brightest <= 64 stars of the drawn layer whose Sun-view direction falls inside the ellipse and that are nearer
+   * than the object, as (s, t, r) with r in units of the semi-major axis (starMaskDiscs gives r in texture pixels; a pixel is taken at order IMG_MASK_REF_ORDER: tilePxRad(5) / tan(major / 2) of a).
+   */
+  _imageMask(g, w) {
+    const st = this.st, pos = this._pos(), C = w.Cpc, Cl = Math.hypot(...C), cu = [C[0] / Cl, C[1] / Cl, C[2] / Cl], cosMax = Math.cos(Math.min(Math.PI / 2, Math.atan(g.a / Cl * 1.6)));
+    const stars = [];
+    for (let i = 0; i < st.n; i++) {
+      const x = pos[3 * i], y = pos[3 * i + 1], z = pos[3 * i + 2], d = Math.hypot(x, y, z);
+      if (!(d > 0) || d >= Cl || (x * cu[0] + y * cu[1] + z * cu[2]) / d < cosMax) continue;
+      stars.push({ id: i, mag: M.apparentMag(st.gal[SF * i + 3], d), dir: [x / d, y / d, z / d] });
+    }
+    const discs = starMaskDiscs(stars, C, g.pa, g.a, g.b, { max: IMG_MASK_MAX }), m = new Float32Array(3 * IMG_MASK_MAX);
+    discs.forEach((d, i) => { m[3 * i] = d.s; m[3 * i + 1] = d.t; m[3 * i + 2] = d.r * g.rPerPx; });
+    g.mask = m; g.maskN = discs.length;
+  }
+  /**
+   * Draws this frame's images (section 22.9): per ready tile an 8 x 8 mesh on the image plane, additive, in the slot of the billboards. Vertex (11 floats): the camera-relative
+   * position in frame units (doubles on the CPU, then float32), the tile uv, the plane coordinates (s, t) and the item's per-lens rho. Nothing is drawn in a system frame.
+   */
+  _drawImages() {
+    if (!this._imgDraw.length) return;
+    const gl = this.gl, pr = this.prog.image, cam = this.cam, F32 = Float32Array, IV = IMG_VERTEX_FLOATS, rhos = [0, 0, 0, 0];
+    gl.useProgram(pr.p);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.dynBuf.image); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.imgIbo);
+    const st = 4 * IV;
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, st, 0);
+    gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 2, gl.FLOAT, false, st, 12);
+    gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 2, gl.FLOAT, false, st, 20);
+    gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 4, gl.FLOAT, false, st, 28);
+    gl.uniformMatrix4fv(pr.u.u_vp, false, this.vp);
+    gl.uniform1i(pr.u.u_tex, 0); gl.uniform1f(pr.u.u_black, IMG_BLACK); gl.uniform1f(pr.u.u_gain, IMG_GAIN);
+    this._lensFragUniforms(pr.u);
+    gl.activeTexture(gl.TEXTURE0);
+    for (const w of this._imgDraw) {
+      const tiles = this.images.tilesReady(w.id);
+      if (!tiles) continue;
+      const g = this._imageGeo(w), upc = w.upc;
+      this._lensRhos(w.it, rhos);
+      gl.uniform1f(pr.u.u_alpha, w.alpha); gl.uniform1f(pr.u.u_ba, g.ba);
+      gl.uniform1i(pr.u.u_maskN, g.maskN); gl.uniform3fv(pr.u.u_mask, g.mask);
+      for (const t of tiles) {
+        const m = g.tiles.get(t.n);
+        if (!m) continue;
+        const data = new F32(m.cnt * IV);
+        for (let v = 0; v < m.cnt; v++) {
+          const o = v * IV;
+          data[o] = m.P[3 * v] * upc - cam.pos[0]; data[o + 1] = m.P[3 * v + 1] * upc - cam.pos[1]; data[o + 2] = m.P[3 * v + 2] * upc - cam.pos[2];
+          data[o + 3] = m.uv[2 * v]; data[o + 4] = m.uv[2 * v + 1]; data[o + 5] = m.st[2 * v]; data[o + 6] = m.st[2 * v + 1];
+          data[o + 7] = rhos[0]; data[o + 8] = rhos[1]; data[o + 9] = rhos[2]; data[o + 10] = rhos[3];
+        }
+        gl.bufferData(gl.ARRAY_BUFFER, data, gl.STREAM_DRAW);
+        gl.bindTexture(gl.TEXTURE_2D, t.tex);
+        gl.drawElements(gl.TRIANGLES, 8 * 8 * 6, gl.UNSIGNED_SHORT, 0);
+      }
+    }
+    gl.disableVertexAttribArray(3);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+  }
   /**
    * Draws the cluster glows (or, in the Evidence view, the r50 rings): a camera-facing quad of half-size 4 x r50 per item, built here
    * from the camera-relative doubles (cast to float32 only at the end, as the markers are). Additive, no depth, after the Milky Way
@@ -1675,7 +1840,7 @@ export class Scene3D {
       const a = Math.min(it.semiMajorPx, NEB_PX_MAX), b = Math.min(Math.max(it.semiMinorPx, 0.5), NEB_PX_MAX), th = it.angle || 0;
       const ct = Math.cos(th), sn = Math.sin(th);
       const ext = ev ? 1 + Math.min(Math.max(0.3, 4 / b), 6) : NEB_QUAD;          // the outline's line is a few px wide: leave room around a thin ellipse
-      const alpha = ev ? it.lineAlpha : dark ? it.alpha * NEB_DARK : it.alpha;
+      const alpha = ev ? it.lineAlpha : (dark ? it.alpha * NEB_DARK : it.alpha) * this._procK(it.id);
       const mode = ev ? (it.dashed ? 11 : 10) : NEB_MODE[it.look] ?? 0;
       // The quad is drawn as its screen bounding box cut to the viewport, each corner given the ellipse coordinates of that pixel (the map is
       // affine, so the interpolation is exact). No vertex leaves the screen: clipped triangles showed a seam along the quad's diagonal.
@@ -1723,7 +1888,7 @@ export class Scene3D {
     const parts = [], GVF = GALAXY_VERTEX_FLOATS + 4;               // the galaxy vertex and the 4 lensing rhos (D_ds / D_s per packed lens)
     for (const it of items) {
       if ((it.billboard !== 'galaxy' && it.billboard !== 'milky_way') || it.markerOnly || it.inside || it.alpha <= 1e-3) continue;
-      const q = this._galaxyQuad(it);
+      const pk = this._procK(it.id), q = this._galaxyQuad(pk < 1 ? { ...it, alpha: it.alpha * pk } : it);
       if (q) parts.push(q);
     }
     if (!parts.length) return;
@@ -2104,7 +2269,8 @@ export class Scene3D {
       place: this.store.placement(e.id), lensing: this._lens && this._lens.get(e.id) || null, lensSimplified: this.lensSimplified, hostName: e.host ? this.store.hostName(e.host) : null,
       hostRecord: e.host ? this.store.starRecord(e.host) : null, parentName: e.o.parent ? this.store.hostName(e.o.parent) : null, children: e.kind === 'galaxy' ? this.store.childrenOf(e.id) : undefined,
       // Phase 5 (section 20): the drawn date and what the card says about it, the validity of the placement, a small body's elements, Earth, the cluster's members
-      mjd: this.store.mjd, payloadMjd: this.payloadMjd, validity: this.store.validity(e.id), mover: this.store.mover(e.id), earthAu: this._earthLive || undefined, members: this._membersCtx(e.o) });
+      mjd: this.store.mjd, payloadMjd: this.payloadMjd, validity: this.store.validity(e.id), mover: this.store.mover(e.id), earthAu: this._earthLive || undefined, members: this._membersCtx(e.o),
+      image: this.images && this.images.enabled ? this.images.imageInfo(e.id) : null });   // Phase 7 (section 22.11): the image rows, only while its image is drawn
     // a galaxy lists its black holes with a Go there each (they are drawn only when resolved, see _childrenFor)
     const children = e.kind === 'galaxy' ? this._childrenFor(e.id, pinned) : null;
     const ex = this._ephemRows(e);

@@ -87,7 +87,37 @@ project; see "Before any commercial use" below.
    Hunt & Reffert (clusters), UNGC, McConnachie 2012 and Cosmicflows-4
    (galaxies).
 
+5. DSS2 colour sky images (the pictures of galaxies and nebulae in the 3D
+   view). They are not stored in this repository: the tile proxy
+   (/api/hips) fetches them at run time from the CDS HiPS "DSS2 colour"
+   (CDS/P/DSS2/color, release 2019-05-07) and keeps an unchanged disk cache.
+   - Pictures: Digitized Sky Survey - STScI/NASA, Colored & Healpixed by CDS.
+     The plates keep the data rights of their owners (copyright 1976-2004,
+     https://archive.stsci.edu/dss/copyright.html). MAST releases the DSS under
+     the Creative Commons Attribution-NonCommercial-ShareAlike 4.0
+     International licence (CC BY-NC-SA 4.0,
+     https://creativecommons.org/licenses/by-nc-sa/4.0/), which forbids
+     for-profit use.
+   - HiPS database: "Contains information from the DSS2 colour HiPS (CDS),
+     made available under the ODbL" (Open Database Licence 1.0,
+     https://opendatacommons.org/licenses/odbl/1-0/).
+   - Share-alike: a render, frame or screenshot that includes a DSS image is
+     Adapted Material. If it is shared (the README, a talk, a committed
+     screenshot) it must be offered under CC BY-NC-SA 4.0 or a compatible
+     licence, with the credit above. The proxy's cache is an unchanged extract
+     of the database; if it is ever published it is offered under the ODbL.
+     The MIT licence of the code is unaffected: the code that displays the
+     images is not derived from them.
+   - The full DSS acknowledgement is in LICENSE.md.
+
 Before any commercial use
+
+One rule covers every source whose terms forbid commercial use (NC) or limit
+use to research and education: Space Maps accepts it while it is a
+non-commercial educational project, if the source is credited wherever it is
+shown, labelled with its licence in the card or the credits, recorded in
+LICENSE.md and listed here. Any commercial use first needs the rights-holder's
+permission or the removal of every source on this list.
 
 These would have to be removed, replaced or cleared first:
   - the live Gaia star layer (ESA's authorisation, data.licences@esa.int, or a
@@ -110,3 +140,8 @@ These would have to be removed, replaced or cleared first:
   - the nebulae, galaxies and smbh-curated files each combine CC BY-SA 4.0
     OpenNGC data with values under the terms above; those values would have to
     be separated or cleared before relying on CC BY-SA alone.
+  - the DSS2 colour sky images (CC BY-NC-SA 4.0, which forbids for-profit use,
+    and the CDS HiPS under the ODbL): STScI's and the plate owners' permission,
+    or the removal of the images (the 3D view works without them, with
+    ?images=0); any shared render that contains a DSS image carries the
+    share-alike terms above.

@@ -990,3 +990,76 @@ test('black hole card, Phase 7: the Look row drops the halo; the Lensing row onl
   assert.match(enl.notes[0], /^Drawn enlarged ×7e7: its shadow would be 1e-7 px and its Einstein ring 1e-2 px from here; the bending is drawn as seen from 7e7 times closer\.$/);
   assert.equal(card({ mode: 'marker-only', markerOnly: true, truePx: 3e-9, parentName: 'M31' }).notes[0], 'Too small to draw against M31 from here: shown as a marker; its shadow would be 3e-9 px.');
 });
+
+// ====================================================================== Phase 7 slice I4: image rows and the image credit (section 22.11)
+const imgInfo = (o = {}) => ({ order: 9, tiles: 12, pxArcsec: 0.8053, host: 'IRSA', fetched: '2026-11-23', alpha: 1, ...o });
+const IMG_LABELS = ['Image', 'Image placement', 'Image date'];
+
+test('image rows: shown with their tiers when ctx.image is set, absent without it', () => {
+  const c = R.kindSpec('nebula').card(nebRec(), ctx({ image: imgInfo() }));
+  assert.deepEqual(row(c, 'Image').slice(0, 3), ['Image', 'DSS2 colour (B, R plates), order 9, 0.8″/px, via IRSA', 'measured']);
+  assert.deepEqual(row(c, 'Image placement').slice(0, 3), ['Image placement', 'a flat picture on a plane through the object facing the Sun: exact from the Sun, depth not measured', 'illustrative']);
+  assert.deepEqual(row(c, 'Image date').slice(0, 3), ['Image date', 'DSS plates (copyright 1976–2004, MAST); HiPS 2019-05-07; tiles fetched 2026-11-23', 'catalogue']);
+  assert.ok(c.notes.includes('Contains foreground Milky Way stars; the brightest are removed.'));
+  assert.ok(!c.rows.some((r) => r[0] === 'Image' && r[3] == null), 'every image row says where it comes from');
+  for (const c0 of [R.kindSpec('nebula').card(nebRec(), ctx()), R.kindSpec('nebula').card(nebRec(), ctx({ image: null }))]) {
+    assert.ok(IMG_LABELS.every((l) => !row(c0, l)));
+    assert.ok(!(c0.notes || []).some((n) => /foreground Milky Way/.test(n)));
+  }
+  const g = R.kindSpec('galaxy');
+  assert.ok(g && !IMG_LABELS.some((l) => row(g.card({ id: 'ongc:NGC0224', kind: 'galaxy', name: 'M31', props: {}, position: { model: 'fixed', ra: 10, dec: 41, dist: null }, size: { angular: { major: cq(177.8, 'arcmin') } } }, ctx()), l)));
+});
+
+test('image rows: the order is the HiPS tile order and the pixel scale follows it; a galaxy card gets the same rows', () => {
+  assert.equal(row(R.kindSpec('nebula').card(nebRec(), ctx({ image: imgInfo({ order: 6, pxArcsec: 412.3 / 64 }) })), 'Image')[1], 'DSS2 colour (B, R plates), order 6, 6.4″/px, via IRSA');
+  assert.equal(row(R.kindSpec('nebula').card(nebRec(), ctx({ image: imgInfo({ order: 4, pxArcsec: 412.3 / 16 }) })), 'Image')[1], 'DSS2 colour (B, R plates), order 4, 26″/px, via IRSA');
+  const gal = { id: 'ongc:NGC0224', kind: 'galaxy', name: 'Andromeda Galaxy', props: {}, position: { model: 'fixed', ra: 10.68, dec: 41.27, dist: null }, size: { angular: { major: cq(177.8, 'arcmin'), minor: cq(69.7, 'arcmin'), pa: null } } };
+  const c = R.kindSpec('galaxy').card(gal, ctx({ image: imgInfo({ host: 'ESA' }) }));
+  assert.match(row(c, 'Image')[1], /via ESA$/);
+  assert.ok(IMG_LABELS.every((l) => row(c, l)));
+});
+
+test('image rows: host fallback (cache, missing) and the missing fetch date', () => {
+  for (const host of ['cache', null, undefined, '']) assert.equal(row(R.kindSpec('nebula').card(nebRec(), ctx({ image: imgInfo({ host }) })), 'Image')[1], 'DSS2 colour (B, R plates), order 9, 0.8″/px, via the Space Maps tile cache');
+  assert.equal(row(R.kindSpec('nebula').card(nebRec(), ctx({ image: imgInfo({ fetched: null }) })), 'Image date')[1], 'DSS plates (copyright 1976–2004, MAST); HiPS 2019-05-07; tile fetch date not recorded');
+});
+
+test('image rows: none without ctx.image, with ctx.image null, or while the image is hidden (alpha 0)', () => {
+  assert.ok(!row(R.kindSpec('nebula').card(nebRec(), ctx()), 'Image'));
+  assert.ok(!row(R.kindSpec('nebula').card(nebRec(), ctx({ image: null })), 'Image'));
+  assert.ok(!row(R.kindSpec('nebula').card(nebRec(), ctx({ image: imgInfo({ alpha: 0 }) })), 'Image'));
+  assert.ok(row(R.kindSpec('nebula').card(nebRec(), ctx({ image: imgInfo({ alpha: 0.4 }) })), 'Image'));
+});
+
+test('image rows and credit: the proxy host name is shown as its archive', () => {
+  assert.equal(R.hipsHostName('irsa.ipac.caltech.edu'), 'IRSA');
+  assert.equal(R.hipsHostName('https://skies.esac.esa.int/DSSColor'), 'ESA');
+  assert.equal(R.hipsHostName('stpubdata.s3.us-east-1.amazonaws.com'), 'MAST');
+  assert.equal(R.hipsHostName('alaskybis.cds.unistra.fr'), 'CDS');
+  assert.equal(R.hipsHostName('example.org'), 'example.org');
+  assert.equal(R.hipsHostName('cache'), null);
+  assert.match(row(R.kindSpec('nebula').card(nebRec(), ctx({ image: imgInfo({ host: 'casda.csiro.au' }) })), 'Image')[1], /via CASDA$/);
+  assert.match(R.imageCreditItem([imgInfo({ host: 'irsa.ipac.caltech.edu' })]).text, /\(HiPS 2019-05-07, via IRSA\)/);
+});
+
+test('image credit: present while an image is drawn, absent with none, most frequent host, last in creditItems', () => {
+  assert.equal(R.imageCreditItem([]), null); assert.equal(R.imageCreditItem(null), null); assert.equal(R.imageCreditItem([null]), null);
+  const it = R.imageCreditItem([imgInfo({ host: 'ESA' }), imgInfo({ host: 'IRSA' }), imgInfo({ host: 'IRSA' })]);
+  assert.equal(it.text, 'Images: Digitized Sky Survey – STScI/NASA, colored & HEALPixed by CDS (HiPS 2019-05-07, via IRSA) · CC BY-NC-SA 4.0 · HiPS ODbL');
+  assert.deepEqual(it.links.map((l) => l.text), ['CC BY-NC-SA 4.0', 'HiPS ODbL']);
+  assert.ok(it.links.every((l) => /^https:\/\//.test(l.href) && it.text.includes(l.text)));
+  assert.match(R.imageCreditItem([imgInfo({ host: 'cache' })]).text, /\(HiPS 2019-05-07, via the Space Maps tile cache\)/);
+  const sources = [{ id: 'static:nebulae', status: 'ok', count: 3, provenance: { dataset: 'nebulae', credit: 'OpenNGC', licence_name: 'CC BY-SA 4.0' } }];
+  const withImg = R.creditItems(sources, { nebulae: 3 }, [R.starCreditItem(true), it]);
+  assert.equal(withImg[withImg.length - 1], it);
+  assert.ok(withImg.length > R.creditItems(sources, { nebulae: 3 }, [R.starCreditItem(true), R.imageCreditItem([])]).length);
+  assert.ok(R.creditsLine(sources, { nebulae: 3 }, [R.starCreditItem(true), it]).endsWith('HiPS ODbL'));
+});
+
+test('mostFrequentHost: counts, ties keep the first seen, cache and missing are unknown', () => {
+  assert.equal(R.mostFrequentHost([{ host: 'ESA' }, { host: 'IRSA' }, { host: 'IRSA' }]), 'IRSA');
+  assert.equal(R.mostFrequentHost([{ host: 'ESA' }, { host: 'IRSA' }]), 'ESA');
+  assert.equal(R.mostFrequentHost([{ host: 'cache' }, { host: 'cache' }, { host: 'MAST' }]), 'MAST');
+  assert.equal(R.mostFrequentHost([{ host: 'cache' }, { host: null }, null]), null);
+  assert.equal(R.mostFrequentHost([]), null); assert.equal(R.mostFrequentHost(undefined), null);
+});

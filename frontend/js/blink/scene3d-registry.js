@@ -642,7 +642,65 @@ function nebulaCard(o, ctx) {
     else if (derived) notes.push('Distance from the stars of its star-forming complex (Russeil 2003): a photometric estimate, so the marker is hollow and the outline dashed.');
   }
   if (hasV(ang.major) && !hasV(ang.pa)) notes.push('The catalogue gives no orientation, so the glow is drawn at an arbitrary angle and the Evidence outline is a dashed circle.');
+  pushImage(rows, notes, o, ctx);
   return finish(ctx, { title: o.name, subtitle: (ty && ty.v) || 'Nebula', rows, notes: notes.length ? notes : null });
+}
+
+// ------------------------------------------------------------------ Phase 7: real images (section 22.11, slice I4)
+// The image rows of a galaxy or nebula card and the image credit item. info = scene.images.imageInfo(id) ({ order, tiles, pxArcsec, host, fetched, alpha } | null):
+// `order` is the HiPS tile order (DSS2 colour goes to 9, 0.805 arcsec a pixel; pxArcsec = sqrt(4 pi / (12 4^(order+9))), so the two agree). scene3d.js puts it in
+// ctx.image, and only while the image is drawn (alpha > 0): an image hidden off-axis (section 22.9.3) has no rows.
+const imageOf = (o, ctx) => { const i = ctx && ctx.image; return i && Number.isFinite(i.order) && !(i.alpha <= 0) ? i : null; };
+const knownHost = (h) => (typeof h === 'string' && h && h !== 'cache' ? h : null);
+// the proxy sends the answering host's name (X-Hips-Host); the card and the credit name the archive behind it (config.py HIPS_SURVEYS order)
+export const HIPS_HOST_NAMES = { 'irsa.ipac.caltech.edu': 'IRSA', 'skies.esac.esa.int': 'ESA', 'stpubdata.s3.us-east-1.amazonaws.com': 'MAST',
+  'casda.csiro.au': 'CASDA', 'alasky.cds.unistra.fr': 'CDS', 'alaskybis.cds.unistra.fr': 'CDS' };
+export const hipsHostName = (h) => { const k = knownHost(h); if (!k) return null; const bare = k.replace(/^https?:\/\//, '').split('/')[0].toLowerCase(); return HIPS_HOST_NAMES[bare] || k; };
+const viaText = (host) => (knownHost(host) ? `via ${hipsHostName(host)}` : 'via the Space Maps tile cache');
+const pxText = (a) => (a >= 100 ? String(Math.round(a)) : a < 10 ? a.toFixed(1) : String(Number(a.toPrecision(2))));
+export const IMAGE_FOREGROUND_NOTE = 'Contains foreground Milky Way stars; the brightest are removed.';
+export const IMAGE_HIPS_DATE = '2019-05-07';
+/** The three image rows and the foreground note of a drawn image (null without one): { rows: [[label, text, tier, src]], note }. */
+export function imageRows(info) {
+  if (!info || !Number.isFinite(info.order)) return null;
+  const px = Number.isFinite(info.pxArcsec) ? `, ${pxText(info.pxArcsec)}″/px` : '';
+  const fetched = typeof info.fetched === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(info.fetched) ? `tiles fetched ${info.fetched}` : 'tile fetch date not recorded';
+  return {
+    rows: [
+      ['Image', `DSS2 colour (B, R plates), order ${info.order}${px}, ${viaText(info.host)}`, 'measured', 'light recorded on the survey plates; HiPS colour by CDS'],
+      ['Image placement', 'a flat picture on a plane through the object facing the Sun: exact from the Sun, depth not measured', 'illustrative', 'drawn by the renderer, not catalogued'],
+      ['Image date', `DSS plates (copyright 1976–2004, MAST); HiPS ${IMAGE_HIPS_DATE}; ${fetched}`, 'catalogue', 'archive.stsci.edu/dss/copyright.html; the HiPS properties file; the tile proxy\'s X-Hips-Fetched'],
+    ],
+    note: IMAGE_FOREGROUND_NOTE,
+  };
+}
+/** Rows and notes of a card's image onto its arrays (before Data): nothing when no image is drawn for o. */
+function pushImage(rows, notes, o, ctx) {
+  const r = imageRows(imageOf(o, ctx));
+  if (!r) return;
+  const at = rows.findIndex((x) => x[0] === 'Data');
+  rows.splice(at < 0 ? rows.length : at, 0, ...r.rows);
+  notes.push(r.note);
+}
+/** The host that answered most often among the drawn images (infos = imageInfo results): ties keep the first seen; 'cache' and missing hosts count as unknown; null when none is known. */
+export function mostFrequentHost(infos) {
+  const n = new Map();
+  for (const i of Array.isArray(infos) ? infos : []) { const h = i && knownHost(i.host); if (h) n.set(h, (n.get(h) || 0) + 1); }
+  let best = null, bn = 0;
+  for (const [h, c] of n) if (c > bn) { best = h; bn = c; }
+  return best;
+}
+const CC_BY_NC_SA = 'https://creativecommons.org/licenses/by-nc-sa/4.0/', ODBL = 'https://opendatacommons.org/licenses/odbl/1-0/';
+/**
+ * The image credit item of section 22.11.2 for the drawn images (infos = their imageInfo results), or null when none is drawn. No `shared`, so creditItems appends it last.
+ * links: the two licence names in `text`, each with its address (scene3d-main.js links them).
+ */
+export function imageCreditItem(infos) {
+  const list = (Array.isArray(infos) ? infos : []).filter((i) => i && Number.isFinite(i.order));
+  if (!list.length) return null;
+  const text = `Images: Digitized Sky Survey – STScI/NASA, colored & HEALPixed by CDS (HiPS ${IMAGE_HIPS_DATE}, ${viaText(mostFrequentHost(list))}) · CC BY-NC-SA 4.0 · HiPS ODbL`;
+  return { dataset: 'dss2-color', text, credit: 'Digitized Sky Survey – STScI/NASA, colored & HEALPixed by CDS', licenceName: 'CC BY-NC-SA 4.0', licence: CC_BY_NC_SA,
+    links: [{ text: 'CC BY-NC-SA 4.0', href: CC_BY_NC_SA }, { text: 'HiPS ODbL', href: ODBL }] };
 }
 
 // ------------------------------------------------------------------ Phase 3: galaxies, the Milky Way and supermassive black holes (section 18)
@@ -897,6 +955,7 @@ function galaxyCard(o, ctx) {
   if (d && dc === 'UNGC' && !Number.isFinite(d.lo)) notes.push('UNGC gives no uncertainty for this distance and rounds it to 0.01 Mpc, so none is shown.');
   if (hasV(grp)) notes.push('Drawn depth within its group is illustrative; the distance above is its group\'s.');
   if (hasV(ang.major) && !hasV(ang.pa)) notes.push('The catalogue gives no orientation, so the glow is drawn at an arbitrary angle and the Evidence outline is a dashed circle.');
+  pushImage(rows, notes, o, ctx);
   return finish(ctx, { title: o.name, subtitle: (ty && ty.v) || 'Galaxy', rows, notes: notes.length ? notes : null });
 }
 /** The 'Black holes · N' row of a galaxy card, from ctx.children (the records whose parent is the galaxy); none without a black hole. */

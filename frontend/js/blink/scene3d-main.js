@@ -8,7 +8,7 @@ import { TimeBar, statusSegments } from './timebar.js';
 import { Requerier, requeryStatus } from './scene3d-requery.js';
 import { Scene3D, fmtNum } from './scene3d.js';
 import { contextStars } from './scene3d-math.js';
-import { layers as layerList, kinds as kindList, kindSpec, beyondKinds } from './scene3d-registry.js';
+import { layers as layerList, kinds as kindList, kindSpec, beyondKinds, imageCreditItem } from './scene3d-registry.js';
 import { kindsPhrase, countPhrase, capNotes, creditItems, datasetCounts, starCreditItem } from './scene3d-objects.js';
 import { fmtDistPc, fmtSpeedPc } from './scene3d-format.js';
 import { fmtRA, fmtDec, fmtDeg, separation } from './util.js';
@@ -96,6 +96,7 @@ function onHud(h) {
   // speedMode (hudSpeed, section 19.3.6): 'turning' while an autopilot trip turns (the camera is not moving yet), 'rest' below the noise floor, else the speed
   const speedText = h.speedMode === 'turning' ? 'turning' : h.speedMode === 'rest' ? `0 · cruise ${fmtSpeedPc(h.cruisePc).split(' · ')[0]}` : fmtSpeedPc(h.speedPc);
   $('hud-speed').textContent = `${speedText}${h.flying ? ' · autopilot' : ''}`;
+  watchImages();
   if (!!h.mwGlow !== mwGlowShown) { mwGlowShown = !!h.mwGlow; refreshCredits(); }   // the Milky Way glow's credit follows its visibility
   $('hud-mode').textContent = h.auto ? `Auto · ${fmtNum(h.throttle, 2)}/s of the way · T` : 'Manual · T';
   $('hud-near').textContent = h.nearName && h.nearText ? `${h.nearName} · ${h.nearText}` : 'n/a';
@@ -135,15 +136,41 @@ function setEvidenceUi(on) {
  */
 // The Milky Way glow (frontend/data/milkyway.webp, built from NASA SVS 4851, itself from Gaia DR2): its credit shows while the glow does (section 19.8). href is milkyway.json's `source`.
 const MW_CREDIT = { dataset: 'milkyway', text: 'Milky Way glow: NASA/GSFC SVS, from Gaia DR2', shared: ['gaia'], credit: 'NASA/GSFC Scientific Visualization Studio', licenceName: null, licence: null, href: 'https://svs.gsfc.nasa.gov/4851' };
-let creditSources = [], mwGlowShown = false;   // the last objects payload's sources: the Gaia star credit is added when the stars arrive, which can be after them
+let creditSources = [], mwGlowShown = false, imagesKey = '';   // the last objects payload's sources: the Gaia star credit is added when the stars arrive, which can be after them
+// The image credit (section 22.11.2): present while at least one image is drawn, with the host that answered most often. null with ?images=0 or no image.
+function drawnImagesCredit() {
+  const im = scene && scene.images;
+  if (!im || !im.enabled) return null;
+  return imageCreditItem(im.imagesDrawn().map((id) => im.imageInfo(id)).filter(Boolean));
+}
+// The manager has no change callback, so onHud (every frame it runs) compares the drawn ids and refreshes the credits when they change.
+function watchImages() {
+  const im = scene && scene.images;
+  if (!im || !im.enabled) return;
+  const key = im.imagesDrawn().join('|');
+  if (key !== imagesKey) { imagesKey = key; refreshCredits(); }
+}
 function refreshCredits(sources = creditSources) {
   creditSources = sources;
   const box = $('credits');
   box.textContent = '';
   // skyScope: the galaxies and supermassive black holes of the context set count even outside the cone; the Gaia star item (section 18.12) is client-side
-  const items = scene ? creditItems(sources, datasetCounts(scene.store, { skyScope: true }), [starCreditItem(scene.counts.gaia > 0), mwGlowShown ? MW_CREDIT : null]) : [];
+  const items = scene ? creditItems(sources, datasetCounts(scene.store, { skyScope: true }), [starCreditItem(scene.counts.gaia > 0), mwGlowShown ? MW_CREDIT : null, drawnImagesCredit()]) : [];
   items.forEach((it, i) => {
     if (i) box.append(' | ');
+    if (Array.isArray(it.links) && it.links.length) {   // the image credit: each licence name in its text links to its terms
+      let rest = it.text;
+      for (const l of it.links) {
+        const at = rest.indexOf(l.text);
+        if (at < 0 || !/^https?:\/\//i.test(l.href)) continue;
+        box.append(rest.slice(0, at));
+        const a = document.createElement('a');
+        a.href = l.href; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.textContent = l.text;
+        box.append(a);
+        rest = rest.slice(at + l.text.length);
+      }
+      box.append(rest); return;
+    }
     if (it.href && /^https?:\/\//i.test(it.href)) {   // a client-side item whose whole text links to its source (the Milky Way glow)
       const a = document.createElement('a');
       a.href = it.href; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.textContent = it.text;

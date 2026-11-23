@@ -134,7 +134,7 @@ function setEvidenceUi(on) {
  * nebulae). Shown in both scenes, small; the licence name links to its page in a new tab.
  */
 // The Milky Way glow (frontend/data/milkyway.webp, built from NASA SVS 4851, itself from Gaia DR2): its credit shows while the glow does (section 19.8). href is milkyway.json's `source`.
-const MW_CREDIT = { dataset: 'milkyway', text: 'Milky Way glow: NASA/GSFC Scientific Visualization Studio · Gaia DR2: ESA/Gaia/DPAC', credit: 'NASA/GSFC Scientific Visualization Studio', licenceName: null, licence: null, href: 'https://svs.gsfc.nasa.gov/4851' };
+const MW_CREDIT = { dataset: 'milkyway', text: 'Milky Way glow: NASA/GSFC SVS, from Gaia DR2', shared: ['gaia'], credit: 'NASA/GSFC Scientific Visualization Studio', licenceName: null, licence: null, href: 'https://svs.gsfc.nasa.gov/4851' };
 let creditSources = [], mwGlowShown = false;   // the last objects payload's sources: the Gaia star credit is added when the stars arrive, which can be after them
 function refreshCredits(sources = creditSources) {
   creditSources = sources;

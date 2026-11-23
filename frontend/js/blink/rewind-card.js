@@ -12,7 +12,7 @@
 //   renderCard(host, model, { onClose }) / renderCredits(box, items) -> shown
 //   dirWord('NE') -> 'north-east'; offsetText(a, b) -> "25.1′ east"; evidenceOf(word) -> { word, tier, glyph }
 import { TIER_INFO, TIERS } from './scene3d-physics.js';
-import { kindSpec, rewindCardRows, dataRow, ephemerisRows, fmtNum, creditsFor, XHIP_RECORD, NEBULA_CREDIT } from './scene3d-registry.js';
+import { kindSpec, rewindCardRows, dataRow, ephemerisRows, fmtNum, creditsFor, XHIP_RECORD } from './scene3d-registry.js';
 
 const D2R = Math.PI / 180;
 const DIRS = { N: 'north', NE: 'north-east', E: 'east', SE: 'south-east', S: 'south', SW: 'south-west', W: 'west', NW: 'north-west' };
@@ -144,11 +144,8 @@ export function renderCard(host, model, { onClose } = {}) {
  * manifests: rewind-dso.json's `credit` ({ dataset: { credit, licence_name } }).
  */
 export function rewindCreditItems({ records, noRecord }, manifests) {
-  const items = creditsFor([...records, XHIP_RECORD], { manifests, gaiaFromData: true });
-  if (noRecord && !records.some((r) => r.provenance && (r.provenance.dataset === 'galaxies' || r.provenance.dataset === 'nebulae'))) {
-    items.push({ dataset: 'openngc', text: NEBULA_CREDIT, credit: 'OpenNGC (Mattia Verga)', licenceName: 'CC BY-SA 4.0', licence: 'https://creativecommons.org/licenses/by-sa/4.0/' });
-  }
-  return items;
+  const needOpenngc = noRecord && !records.some((r) => r.provenance && (r.provenance.dataset === 'galaxies' || r.provenance.dataset === 'nebulae'));
+  return creditsFor([...records, XHIP_RECORD], { manifests, gaiaFromData: true, shared: needOpenngc ? ['openngc'] : [] });
 }
 
 /** The footer's credits (the same markup rules as scene3d-main.js refreshCredits): the licence name links to its page. Returns whether anything is shown. */

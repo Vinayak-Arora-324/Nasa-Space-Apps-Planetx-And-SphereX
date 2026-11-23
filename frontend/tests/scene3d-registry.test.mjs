@@ -939,22 +939,22 @@ test('creditsFor: Gaia cluster, OpenNGC galaxy, non-Gaia nebula, XHIP; same item
   };
   const rec = (kind, dataset, extra = {}) => ({ kind, id: `${dataset}:1`, provenance: { dataset }, position: { dist: { v: 1, unit: 'pc', src: 'x' } }, ...extra });
   const cluster = rec('cluster', 'hr23-clusters'), gal = rec('galaxy', 'galaxies', { position: { dist: { v: 1, unit: 'Mpc', src: 'NED' } } }), neb = rec('nebula', 'nebulae');
-  assert.deepEqual(R.creditsFor([cluster], { manifests }).map((i) => i.dataset), ['hr23-clusters']);
-  assert.equal(R.creditsText(R.creditsFor([cluster], { manifests })), 'Hunt & Reffert 2024, from Gaia DR3 (Credit: ESA/Gaia/DPAC) · https://cds.unistra.fr/vizier-org/licences_vizier.html');
-  assert.equal(R.creditsText(R.creditsFor([gal], { manifests })), 'Credits: Mattia Verga · CC BY-SA 4.0 (OpenNGC data)');
-  assert.equal(R.creditsText(R.creditsFor([neb, gal], { manifests })), 'Credits: Mattia Verga · CC BY-SA 4.0 (OpenNGC data) | Credits: Mattia Verga; Gaia · CC BY-SA 4.0', 'manifest order, as in the 3D line');
+  assert.deepEqual(R.creditsFor([cluster], { manifests }).map((i) => i.dataset), ['hr23-clusters', 'gaia-dr3']);
+  assert.equal(R.creditsText(R.creditsFor([cluster], { manifests })), 'Hunt & Reffert 2024, from Gaia DR3 · VizieR terms | Gaia: Credit: ESA/Gaia/DPAC · CC BY-NC 3.0 IGO');
+  assert.equal(R.creditsText(R.creditsFor([gal], { manifests })), 'OpenNGC (Mattia Verga), CC BY-SA 4.0 | Cosmicflows-4 (Tully et al. 2023), Extragalactic Distance Database, EDD terms');
+  assert.equal(R.creditsText(R.creditsFor([neb, gal], { manifests })), 'PN distances: Chornay & Walton 2021 (Gaia EDR3); HII-region distances: Shen et al. 2025 (Gaia DR3) | OpenNGC (Mattia Verga), CC BY-SA 4.0 | Cosmicflows-4 (Tully et al. 2023), Extragalactic Distance Database, EDD terms | Gaia: Credit: ESA/Gaia/DPAC · CC BY-NC 3.0 IGO', 'each shared part once, though the galaxy and the nebula both contain OpenNGC');
   assert.equal(R.creditsText(R.creditsFor([], { manifests })), '');
-  assert.equal(R.creditsText(R.creditsFor([R.XHIP_RECORD, gal], { manifests })), 'Credits: Mattia Verga · CC BY-SA 4.0 (OpenNGC data) | Stars: XHIP (Anderson & Francis 2012), VizieR V/137D');
+  assert.equal(R.creditsText(R.creditsFor([R.XHIP_RECORD, gal], { manifests })), 'Stars: XHIP (Anderson & Francis 2012), VizieR V/137D | OpenNGC (Mattia Verga), CC BY-SA 4.0 | Cosmicflows-4 (Tully et al. 2023), Extragalactic Distance Database, EDD terms');
   assert.equal(R.XHIP_CREDIT, 'Stars: XHIP (Anderson & Francis 2012), VizieR V/137D');
   // the rewind's Gaia rule: a record whose Data row carries the Gaia credit adds the Gaia line, once; a non-Gaia galaxy does not
   const bare = { galaxies: manifests.galaxies };
-  assert.equal(R.creditsFor([cluster], { manifests: bare, gaiaFromData: true }).map((i) => i.text).join('|'), R.GAIA_CREDIT);
+  assert.equal(R.creditsFor([cluster], { manifests: bare, gaiaFromData: true }).map((i) => i.text).join('|'), R.SHARED_CREDITS.gaia.text);
   assert.deepEqual(R.creditsFor([cluster], { manifests, gaiaFromData: true }).map((i) => i.dataset), ['hr23-clusters', 'gaia-dr3']);
-  assert.deepEqual(R.creditsFor([gal], { manifests, gaiaFromData: true }).map((i) => i.dataset), ['galaxies']);
+  assert.deepEqual(R.creditsFor([gal], { manifests, gaiaFromData: true }).map((i) => i.dataset), ['openngc', 'cf4']);
   // the same text as the 3D function on /api/objects rows, with explicit counts and the star item
-  const sources = [{ id: 'static:nebulae', status: 'ok', count: 1, provenance: { dataset: 'nebulae', credit: 'C', licence_name: 'L' } }];
-  assert.equal(R.creditsLine(sources, { nebulae: 1 }, [R.starCreditItem(true)]), 'C · L | Stars: Gaia DR3 · Credit: ESA/Gaia/DPAC · CC BY-NC 3.0 IGO');
-  assert.equal(R.creditsText(R.creditsFor([], { manifests: sources, counts: { nebulae: 1 }, extra: [R.starCreditItem(true)] })), R.creditsLine(sources, { nebulae: 1 }, [R.starCreditItem(true)]));
+  const sources = [{ id: 'static:other-set', status: 'ok', count: 1, provenance: { dataset: 'other-set', credit: 'C', licence_name: 'L' } }];
+  assert.equal(R.creditsLine(sources, { 'other-set': 1 }, [R.starCreditItem(true)]), 'C · L | Stars: Gaia DR3 | Gaia: Credit: ESA/Gaia/DPAC · CC BY-NC 3.0 IGO');
+  assert.equal(R.creditsText(R.creditsFor([], { manifests: sources, counts: { 'other-set': 1 }, extra: [R.starCreditItem(true)] })), R.creditsLine(sources, { 'other-set': 1 }, [R.starCreditItem(true)]));
 });
 
 test('ephemerisRows: valid-range boundaries given as JDs read as calendar years (DE441 start 13,201 BCE; the end of 15,000 CE)', async () => {

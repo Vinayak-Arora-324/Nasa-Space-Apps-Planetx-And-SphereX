@@ -924,17 +924,18 @@ test('credits line: only datasets that returned records in the cone and carry a 
     { id: 'static:broken', status: 'error', error: 'boom' },
     { id: 'static:nea-exoplanets', status: 'ok', count: 5, provenance: prov('nea-exoplanets', { credit: '  ', licence_name: 'x' }) },
   ];
-  assert.equal(creditsLine(sources), 'Credits: Mattia Verga https://github.com/mattiaverga/OpenNGC · CC BY-SA 4.0');
-  assert.deepEqual(creditItems(sources).map((i) => [i.dataset, i.licenceName, i.licence]), [['nebulae', 'CC BY-SA 4.0', 'https://creativecommons.org/licenses/by-sa/4.0/']]);
+  assert.equal(creditsLine(sources), 'PN distances: Chornay & Walton 2021 (Gaia EDR3); HII-region distances: Shen et al. 2025 (Gaia DR3) | OpenNGC (Mattia Verga), CC BY-SA 4.0 | Gaia: Credit: ESA/Gaia/DPAC · CC BY-NC 3.0 IGO');
+  assert.deepEqual(creditItems(sources).map((i) => [i.dataset, i.licenceName, i.licence]), [['nebulae', null, null], ['openngc', 'CC BY-SA 4.0', 'https://creativecommons.org/licenses/by-sa/4.0/'], ['gaia-dr3', 'CC BY-NC 3.0 IGO', 'https://creativecommons.org/licenses/by-nc/3.0/igo/']]);
   assert.equal(creditsLine(sources, { nebulae: 0 }), '', 'no records in the cone');
-  assert.equal(creditsLine(sources, { galaxies: 2 }), 'Galaxy credit · CC BY-SA 4.0');
-  assert.equal(creditsLine(sources, { nebulae: 1, galaxies: 1 }), 'Credits: Mattia Verga https://github.com/mattiaverga/OpenNGC · CC BY-SA 4.0 | Galaxy credit · CC BY-SA 4.0');
+  assert.equal(creditsLine(sources, { galaxies: 2 }), 'OpenNGC (Mattia Verga), CC BY-SA 4.0 | Cosmicflows-4 (Tully et al. 2023), Extragalactic Distance Database, EDD terms', 'galaxies: OpenNGC and Cosmicflows-4 are shared parts, the manifest text is not shown');
+  assert.equal(creditsLine(sources, { nebulae: 1, galaxies: 1 }), 'PN distances: Chornay & Walton 2021 (Gaia EDR3); HII-region distances: Shen et al. 2025 (Gaia DR3) | OpenNGC (Mattia Verga), CC BY-SA 4.0 | Cosmicflows-4 (Tully et al. 2023), Extragalactic Distance Database, EDD terms | Gaia: Credit: ESA/Gaia/DPAC · CC BY-NC 3.0 IGO', 'OpenNGC once');
   assert.equal(creditsLine([], null), ''); assert.equal(creditsLine(undefined), ''); assert.equal(creditsLine([{ id: 'x', status: 'ok', count: 1, provenance: { credit: 'C' } }]), 'C');
   const dup = [sources[0], { ...sources[0], id: 'static:other', provenance: { ...sources[0].provenance, dataset: 'other' } }];
-  assert.equal(creditItems(dup).length, 1);
+  assert.deepEqual(creditItems(dup).map((i) => i.dataset), ['nebulae', 'other', 'openngc', 'gaia-dr3'], 'the known dataset gives its parts; an unknown one falls back to its manifest text');
+  assert.equal(creditItems([dup[1], { ...dup[1], id: 'static:o2', provenance: { ...dup[1].provenance, dataset: 'o2' } }]).length, 1, 'identical fallback texts still show once');
   const s = store([earth, neb('ongc:A'), neb('ongc:B', { in_cone: false }), dirNeb('ongc:C'), bh('bh:Gaia BH2'), bh2Star({ in_cone: true, provenance: { dataset: 'bh-curated' } })]);
   assert.deepEqual(datasetCounts(s), { nebulae: 2, 'bh-curated': 2 });
-  assert.equal(creditsLine(sources, datasetCounts(s)), 'Credits: Mattia Verga https://github.com/mattiaverga/OpenNGC · CC BY-SA 4.0');
+  assert.equal(creditsLine(sources, datasetCounts(s)), 'PN distances: Chornay & Walton 2021 (Gaia EDR3); HII-region distances: Shen et al. 2025 (Gaia DR3) | OpenNGC (Mattia Verga), CC BY-SA 4.0 | Gaia: Credit: ESA/Gaia/DPAC · CC BY-NC 3.0 IGO');
 });
 
 test('HUD: the kinds of group beyond, and the direction-only count text', () => {
@@ -1217,10 +1218,10 @@ test('credits: the Gaia star item goes on the line, once, only when the star pay
   assert.equal(starCreditItem(false), null);
   const it = starCreditItem(true); assert.equal(it.text, 'Stars: Gaia DR3 · Credit: ESA/Gaia/DPAC · CC BY-NC 3.0 IGO');
   const src = [{ id: 'static:nebulae', status: 'ok', count: 3, provenance: { dataset: 'nebulae', credit: 'Credits: OpenNGC', licence_name: 'CC BY-SA 4.0' } }];
-  assert.equal(creditsLine(src, { nebulae: 3 }, [starCreditItem(true)]), 'Credits: OpenNGC · CC BY-SA 4.0 | Stars: Gaia DR3 · Credit: ESA/Gaia/DPAC · CC BY-NC 3.0 IGO');
-  assert.equal(creditsLine(src, { nebulae: 3 }, [starCreditItem(false)]), 'Credits: OpenNGC · CC BY-SA 4.0');
-  assert.equal(creditsLine([], {}, [starCreditItem(true), starCreditItem(true)]), 'Stars: Gaia DR3 · Credit: ESA/Gaia/DPAC · CC BY-NC 3.0 IGO');
-  assert.equal(creditsLine(src, { nebulae: 3 }), 'Credits: OpenNGC · CC BY-SA 4.0'); assert.equal(creditItems(src, { nebulae: 3 }, starCreditItem(true)).length, 2);
+  assert.equal(creditsLine(src, { nebulae: 3 }, [starCreditItem(true)]), 'PN distances: Chornay & Walton 2021 (Gaia EDR3); HII-region distances: Shen et al. 2025 (Gaia DR3) | Stars: Gaia DR3 | OpenNGC (Mattia Verga), CC BY-SA 4.0 | Gaia: Credit: ESA/Gaia/DPAC · CC BY-NC 3.0 IGO');
+  assert.equal(creditsLine(src, { nebulae: 3 }, [starCreditItem(false)]), 'PN distances: Chornay & Walton 2021 (Gaia EDR3); HII-region distances: Shen et al. 2025 (Gaia DR3) | OpenNGC (Mattia Verga), CC BY-SA 4.0 | Gaia: Credit: ESA/Gaia/DPAC · CC BY-NC 3.0 IGO');
+  assert.equal(creditsLine([], {}, [starCreditItem(true), starCreditItem(true)]), 'Stars: Gaia DR3 | Gaia: Credit: ESA/Gaia/DPAC · CC BY-NC 3.0 IGO');
+  assert.equal(creditsLine(src, { nebulae: 3 }), 'PN distances: Chornay & Walton 2021 (Gaia EDR3); HII-region distances: Shen et al. 2025 (Gaia DR3) | OpenNGC (Mattia Verga), CC BY-SA 4.0 | Gaia: Credit: ESA/Gaia/DPAC · CC BY-NC 3.0 IGO'); assert.equal(creditItems(src, { nebulae: 3 }, starCreditItem(true)).length, 4);
 });
 
 // ------------------------------------------------------------------ Phase 4 (section 19)

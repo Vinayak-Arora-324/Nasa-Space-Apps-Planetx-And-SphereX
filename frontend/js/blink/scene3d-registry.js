@@ -720,41 +720,71 @@ export const REWIND_DROP_ROWS = ['From you', 'Look'];
 export const rewindCardRows = (card) => (card ? { ...card, rows: (card.rows || []).filter((r) => !REWIND_DROP_ROWS.includes(r[0])) } : card);
 
 // ---- credits (section 17.2, 18.12, 21.5.5, 21.18 item 4): one function for both views
+// Section 22.3: a credit shared by several datasets (Gaia, OpenNGC, Cosmicflows-4/EDD) is shown once. CREDIT_PARTS gives each known dataset the text that is its
+// own plus the shared parts it contains; SHARED_CREDITS has one text and licence per shared part. A dataset missing here falls back to its manifest text unchanged.
+const CC_BY_NC_IGO = 'https://creativecommons.org/licenses/by-nc/3.0/igo/', CC_BY_SA = 'https://creativecommons.org/licenses/by-sa/4.0/';
+export const SHARED_CREDITS = {
+  openngc: { dataset: 'openngc', text: 'OpenNGC (Mattia Verga), CC BY-SA 4.0', credit: 'OpenNGC (Mattia Verga)', licenceName: 'CC BY-SA 4.0', licence: CC_BY_SA },
+  cf4: { dataset: 'cf4', text: 'Cosmicflows-4 (Tully et al. 2023), Extragalactic Distance Database, EDD terms', credit: 'Cosmicflows-4 (Tully et al. 2023), Extragalactic Distance Database', licenceName: null, licence: null },
+  gaia: { dataset: 'gaia-dr3', text: 'Gaia: Credit: ESA/Gaia/DPAC · CC BY-NC 3.0 IGO', credit: 'Credit: ESA/Gaia/DPAC', licenceName: 'CC BY-NC 3.0 IGO', licence: CC_BY_NC_IGO },
+};
+export const SHARED_CREDIT_ORDER = ['openngc', 'cf4', 'gaia'];
+export const CREDIT_PARTS = {
+  'bh-curated': { own: '', shared: ['gaia'] },
+  galaxies: { own: '', shared: ['openngc', 'cf4'] },
+  'smbh-curated': { own: '', shared: ['openngc', 'cf4'] },
+  'hr23-clusters': { own: 'Hunt & Reffert 2024, from Gaia DR3', licenceName: 'VizieR terms', licence: 'https://cds.unistra.fr/vizier-org/licences_vizier.html', shared: ['gaia'] },
+  'nea-exoplanets': { own: 'NASA Exoplanet Archive, with Gaia DR3 values', shared: ['gaia'] },
+  nebulae: { own: 'PN distances: Chornay & Walton 2021 (Gaia EDR3); HII-region distances: Shen et al. 2025 (Gaia DR3)', shared: ['openngc', 'gaia'] },
+};
 export const STAR_CREDIT_TEXT = `Stars: ${GAIA_CREDIT}`;
-export const starCreditItem = (hasGaia) => (hasGaia ? { dataset: 'gaia-dr3', text: STAR_CREDIT_TEXT, credit: 'Credit: ESA/Gaia/DPAC', licenceName: 'CC BY-NC 3.0 IGO', licence: 'https://creativecommons.org/licenses/by-nc/3.0/igo/' } : null);
+// text is the full old form (kept for the callers that show it alone); ownText is the part creditItems shows, with `shared` naming the shared parts it adds
+export const starCreditItem = (hasGaia) => (hasGaia ? { dataset: 'gaia-dr3', text: STAR_CREDIT_TEXT, ownText: 'Stars: Gaia DR3', shared: ['gaia'], credit: 'Credit: ESA/Gaia/DPAC', licenceName: 'CC BY-NC 3.0 IGO', licence: CC_BY_NC_IGO } : null);
 export const XHIP_CREDIT = 'Stars: XHIP (Anderson & Francis 2012), VizieR V/137D';
 export const XHIP_RECORD = { provenance: { dataset: 'xhip' } };
 const XHIP_MANIFEST = { xhip: { credit: XHIP_CREDIT, licence_name: null } };
-/** The datasets that returned records in the cone and carry a `credit`: [{ dataset, text: 'credit · licence_name', credit, licenceName, licence }] (moved from scene3d-objects.js unchanged). */
-export function creditItems(sources, counts = null, extra = []) {
-  const out = [], seen = new Set();
+/**
+ * The datasets that returned records in the cone and carry a `credit`: [{ dataset, text, credit, licenceName, licence }]. Each known dataset (CREDIT_PARTS) gives its own
+ * part, the others their manifest text; then every shared part once (SHARED_CREDIT_ORDER). `extra`: client-side items; one with `shared` is an own part (text: ownText, with its licence dropped: the shared part carries it) and
+ * adds those shared parts, the others (an image credit) are appended last. `sharedExtra`: shared parts to add (the rewind's Gaia and OpenNGC rules).
+ */
+export function creditItems(sources, counts = null, extra = [], sharedExtra = []) {
+  const out = [], seen = new Set(), shared = new Set(Array.isArray(sharedExtra) ? sharedExtra : []), tail = [];
+  const add = (it) => { if (it && it.text && !seen.has(it.text)) { seen.add(it.text); out.push(it); } };
   for (const row of Array.isArray(sources) ? sources : []) {
     const pv = row && row.provenance;
     if (!pv || typeof pv.credit !== 'string' || !pv.credit.trim() || (row.status && row.status !== 'ok')) continue;
     const ds = pv.dataset || String(row.id || '').replace(/^static:/, ''), n = counts ? counts[ds] : row.count;
     if (!(n > 0)) continue;
+    const part = Object.prototype.hasOwnProperty.call(CREDIT_PARTS, ds) ? CREDIT_PARTS[ds] : null;
+    if (part) {
+      for (const k of part.shared) shared.add(k);
+      if (part.own) add({ dataset: ds, text: part.licenceName ? `${part.own} · ${part.licenceName}` : part.own, credit: part.own, licenceName: part.licenceName || null, licence: part.licence || null });
+      continue;
+    }
     const credit = pv.credit.trim(), name = typeof pv.licence_name === 'string' ? pv.licence_name.trim() : '';
-    const text = name ? `${credit} · ${name}` : credit;
-    if (seen.has(text)) continue;
-    seen.add(text); out.push({ dataset: ds, text, credit, licenceName: name || null, licence: pv.licence || null });
+    add({ dataset: ds, text: name ? `${credit} · ${name}` : credit, credit, licenceName: name || null, licence: pv.licence || null });
   }
-  for (const it of Array.isArray(extra) ? extra : [extra]) if (it && it.text && !seen.has(it.text)) { seen.add(it.text); out.push(it); }
+  for (const it of Array.isArray(extra) ? extra : [extra]) {
+    if (!it || !it.text) continue;
+    if (Array.isArray(it.shared)) { for (const k of it.shared) shared.add(k); add(it.ownText ? { ...it, text: it.ownText, credit: it.ownText, licenceName: null, licence: null } : it); } else tail.push(it);
+  }
+  for (const k of SHARED_CREDIT_ORDER) if (shared.has(k)) add({ ...SHARED_CREDITS[k] });
+  tail.forEach(add);
   return out;
 }
 export const creditsLine = (sources, counts = null, extra = []) => creditItems(sources, counts, extra).map((i) => i.text).join(' | ');
 export const creditsText = (items) => items.map((i) => i.text).join(' | ');
-/** The credit items of the drawn records (header: PHASE 6). */
-export function creditsFor(records, { manifests = null, counts = null, extra = [], gaiaFromData = false } = {}) {
+/** The credit items of the drawn records (header: PHASE 6). shared: shared parts to add whatever is drawn (the rewind's 47 Tucanae adds 'openngc'). */
+export function creditsFor(records, { manifests = null, counts = null, extra = [], gaiaFromData = false, shared = [] } = {}) {
   const recs = Array.isArray(records) ? records.filter(Boolean) : [];
   let n = counts;
   if (!n) { n = {}; for (const r of recs) { const ds = r.provenance && r.provenance.dataset; if (ds) n[ds] = (n[ds] || 0) + 1; } }
   const own = Array.isArray(manifests) ? manifests : Object.entries(manifests || {}).map(([ds, m]) => ({ id: ds, status: 'ok', provenance: { dataset: ds, credit: m.credit, licence_name: m.licence_name, licence: m.licence } }));
   const built = Object.entries(XHIP_MANIFEST).map(([ds, m]) => ({ id: ds, status: 'ok', provenance: { dataset: ds, ...m } }));
-  const items = creditItems([...own, ...built], n, extra);
-  if (gaiaFromData && !items.some((i) => i.text.includes(GAIA_CREDIT)) && recs.some((r) => { const d = dataRow(r); return d && /Credit: ESA\/Gaia\/DPAC/.test(d[1]); })) {
-    items.push({ dataset: 'gaia-dr3', text: GAIA_CREDIT, credit: 'Credit: ESA/Gaia/DPAC', licenceName: 'CC BY-NC 3.0 IGO', licence: 'https://creativecommons.org/licenses/by-nc/3.0/igo/' });
-  }
-  return items;
+  const sh = [...shared];
+  if (gaiaFromData && recs.some((r) => { const d = dataRow(r); return d && /Credit: ESA\/Gaia\/DPAC/.test(d[1]); })) sh.push('gaia');
+  return creditItems([...own, ...built], n, extra, sh);
 }
 
 /** Words for the distance methods (the Phase 3 ones and the three older ones galaxies use); an unlisted method is returned as is. */

@@ -123,8 +123,8 @@ test('datasetCounts with skyScope counts the sky-tile galaxies and black holes t
   assert.deepEqual(datasetCounts(s, { skyScope: true }), { galaxies: 3, 'smbh-curated': 1 });
   assert.deepEqual(datasetCounts(storeOf({ ...sgr, in_cone: true }), { skyScope: true }), { 'bh-curated': 1 });
   const sources = [{ id: 'static:galaxies', status: 'ok', count: 3, provenance: { dataset: 'galaxies', credit: 'Credit: OpenNGC', licence_name: 'CC BY-SA 4.0' } }];
-  assert.equal(creditsLine(sources, datasetCounts(s, { skyScope: true }), [starCreditItem(true)]), 'Credit: OpenNGC · CC BY-SA 4.0 | Stars: Gaia DR3 · Credit: ESA/Gaia/DPAC · CC BY-NC 3.0 IGO');
-  assert.equal(creditsLine(sources, datasetCounts(s, { skyScope: true }), [starCreditItem(false)]), 'Credit: OpenNGC · CC BY-SA 4.0');
+  assert.equal(creditsLine(sources, datasetCounts(s, { skyScope: true }), [starCreditItem(true)]), 'Stars: Gaia DR3 | OpenNGC (Mattia Verga), CC BY-SA 4.0 | Cosmicflows-4 (Tully et al. 2023), Extragalactic Distance Database, EDD terms | Gaia: Credit: ESA/Gaia/DPAC · CC BY-NC 3.0 IGO');
+  assert.equal(creditsLine(sources, datasetCounts(s, { skyScope: true }), [starCreditItem(false)]), 'OpenNGC (Mattia Verga), CC BY-SA 4.0 | Cosmicflows-4 (Tully et al. 2023), Extragalactic Distance Database, EDD terms');
 });
 
 test('a galaxy looks the same in the galaxy and the cosmos frame (the switch has no jump): screen, alpha and size agree to rounding', () => {

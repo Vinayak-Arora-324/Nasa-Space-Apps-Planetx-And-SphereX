@@ -157,7 +157,7 @@ test('credits: scene3d-objects re-exports the registry functions, with identical
     { id: 'static:galaxies', status: 'ok', count: 1, provenance: { dataset: 'galaxies', credit: 'Galaxy credit', licence_name: null } }];
   const extra = [R.starCreditItem(true), null];
   assert.equal(O.creditsLine(sources, { nebulae: 2, galaxies: 1 }, extra), R.creditsLine(sources, { nebulae: 2, galaxies: 1 }, extra));
-  assert.equal(O.creditsLine(sources, { nebulae: 2, galaxies: 1 }, extra), 'Credits: OpenNGC · CC BY-SA 4.0 | Galaxy credit | Stars: Gaia DR3 · Credit: ESA/Gaia/DPAC · CC BY-NC 3.0 IGO');
+  assert.equal(O.creditsLine(sources, { nebulae: 2, galaxies: 1 }, extra), 'PN distances: Chornay & Walton 2021 (Gaia EDR3); HII-region distances: Shen et al. 2025 (Gaia DR3) | Stars: Gaia DR3 | OpenNGC (Mattia Verga), CC BY-SA 4.0 | Cosmicflows-4 (Tully et al. 2023), Extragalactic Distance Database, EDD terms | Gaia: Credit: ESA/Gaia/DPAC · CC BY-NC 3.0 IGO');
   assert.deepEqual(O.creditItems(sources, null, extra), R.creditItems(sources, null, extra));
 });
 

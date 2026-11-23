@@ -13,7 +13,7 @@ import { ephemValidity, solarSystem, MOON_MEAN_DIAMETER_DEG } from '../js/blink/
 import * as S from '../js/blink/rewind-sky.js';
 import * as C from '../js/blink/rewind-card.js';
 import { GREY_ALPHA as GREY_3D, greyRgb as grey3d } from '../js/blink/scene3d-objects.js';
-import { GAIA_CREDIT, XHIP_CREDIT } from '../js/blink/scene3d-registry.js';
+import { SHARED_CREDITS, XHIP_CREDIT } from '../js/blink/scene3d-registry.js';
 
 const data = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'data');
 const dsoData = JSON.parse(readFileSync(path.join(data, 'rewind-dso.json'), 'utf8'));
@@ -158,6 +158,7 @@ test('a click moves under 4 px; more is a drag', () => {
 test('the footer\'s credits: the Gaia credit while a Gaia-derived record is drawn, XHIP always, OpenNGC for 47 Tucanae, nothing extra for galaxies', () => {
   const { objs } = S.buildDso(dsoData, byHip), items = (...keys) => C.rewindCreditItems(S.drawnRecords(objs, new Set(keys)), dsoData.credit);
   const pleiades = items('M45'), texts = (xs) => xs.map((i) => i.text);
+  const GAIA_CREDIT = SHARED_CREDITS.gaia.text;
   assert.ok(texts(pleiades).includes(GAIA_CREDIT), 'the Pleiades are HR24, from Gaia DR3');
   assert.ok(texts(pleiades).includes(XHIP_CREDIT));
   assert.ok(pleiades.find((i) => i.text === GAIA_CREDIT).licence.startsWith('https://'), 'the CC BY-NC link is kept');
@@ -166,7 +167,7 @@ test('the footer\'s credits: the Gaia credit while a Gaia-derived record is draw
   assert.ok(texts(galaxies).some((t) => /OpenNGC|Mattia Verga/.test(t)));
   const none = items(); assert.deepEqual(texts(none), [XHIP_CREDIT], 'with nothing drawn, only the XHIP stars');
   const tuc = items('47tuc'); assert.ok(texts(tuc).some((t) => /OpenNGC/.test(t) && /CC BY-SA 4\.0/.test(t)), '47 Tucanae has no record, so OpenNGC is named for its position');
-  assert.ok(!texts(items('M31', '47tuc')).some((t) => t === 'OpenNGC (Mattia Verga), CC BY-SA 4.0'), 'not twice when a drawn record already credits OpenNGC');
+  assert.equal(texts(items('M31', '47tuc')).filter((t) => t === 'OpenNGC (Mattia Verga), CC BY-SA 4.0').length, 1, 'not twice when a drawn record already credits OpenNGC');
   const d = S.drawnRecords(objs, ['M45', '47tuc', 'nonsense']);
   assert.equal(d.records.length, 1); assert.equal(d.noRecord, true);
 });

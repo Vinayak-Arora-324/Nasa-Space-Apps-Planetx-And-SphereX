@@ -64,6 +64,8 @@ All URLs and tunables are in `backend/spherex_app/config.py`. Most of them can b
 | `SPHEREX_CATALOG_FAIL_TTL` | 600 s | a catalogue query that failed is not retried for this field for this long (in memory) |
 | `SPHEREX_PRIOR_WAIT` | 0 s | how long a model stream waits for a catalogue that is not cached yet before fitting without it |
 | `SPHEREX_FIT_CONCURRENCY` | = `SPHEREX_CPU_CONCURRENCY` | parallel source-model fits, limited separately from frame processing |
+| `SPHEREX_HIPS_CACHE_MB` | 256 | disk budget of the HiPS tile cache (`/api/hips`); least recently used tiles go first |
+| `SPHEREX_HIPS_HOSTS_DSS2_COLOR` | IRSA, ESA, MAST (S3), CASDA, CDS, CDS-bis | comma-separated HiPS base URLs for the DSS2 colour survey, tried in order; read at call time |
 
 The cache is safe to delete at any time.
 
@@ -82,6 +84,8 @@ uv run python backend/scripts/prewarm.py --blink --band 3 "WISE 0855"  # another
 uv run python backend/scripts/prewarm.py                               # analysis targets, then Space Maps presets, at fov 0.1, no model
 uv run python backend/scripts/prewarm.py --fov 0.2 "RW Aur"            # other targets / field sizes
 uv run python backend/scripts/prewarm.py --server http://localhost:8000 --blink   # warm a running server
+uv run python backend/scripts/prewarm.py --hips-list                   # print the DSS2 tiles of the ten showcase objects (82 tiles)
+uv run python backend/scripts/prewarm.py --hips                        # fetch them into the HiPS cache
 ```
 
 It uses the same `SPHEREX_CACHE_DIR` as the server. With `--server`, catalogues are fetched through the server's `/api/catalog`, which joins any catalogue query the server already has running for that field. A ~260-frame field used 0.71 GB of S3 traffic and roughly 46–50 s of download/processing time at fov 0.1, plus a much slower synchronous TAP query on a completely cold cache. Run prewarm before a demo. On 2026-11-14 the earlier five-target fov 0.1 command (the analysis targets only) was verified against an existing populated cache: 358 / 400 / 258 / 335 / 400 frames, zero failures, 44.9 s total, and no cutout downloads. This is a cache-hit verification, not a cold-prewarm measurement.
@@ -171,6 +175,7 @@ Moving-object endpoints. They take the same parameters: `ra`, `dec`, `fov` (defa
     JD on a 10-day grid at or before the query), which the 3D view propagates as a two-body orbit (§20 of the framework
     doc). The disk cache key is `skybot-4`.
 - `GET /api/system/{source_id}` returns stellar parameters with tiers and sources for a Gaia DR3 star, or `sun`.
+- `GET /api/hips/{survey}/Norder{k}/Dir{d}/Npix{n}.{ext}` returns one HiPS tile, bytes unchanged (today only `dss2-color`, JPEG, orders 0–9). The hosts of `SPHEREX_HIPS_HOSTS_DSS2_COLOR` are tried in order; a host that fails is skipped for 5 minutes, and each attempt has an 8 s timeout. Tiles are kept in the disk cache (kind `hips`, `SPHEREX_HIPS_CACHE_MB`, least recently used first, pruned at most once a minute), with a small sidecar recording the host and the fetch date. Headers: `X-Hips-Host` (the host that answered, or `cache` for a tile cached without its sidecar) and `X-Hips-Fetched` (YYYY-MM-DD). A malformed path is a 4xx; when every host is down the answer is **204** with `X-Upstream: unavailable`, never a 5xx, and the page keeps the procedural look.
 
 ## Frontend layout
 
@@ -205,6 +210,9 @@ The 3D fly-through (`frontend/scene3d.html`, controller `scene3d-main.js`) is bu
 - `scene3d-motion.js`: the motion layer: planets and the Moon from `ephem.js` anchored to the server's ephemeris, small bodies as two-body orbits from their SkyBoT state, exoplanets and binary black holes through compiled orbits; each source's valid range; the time bar's "Moving: …" line.
 - `timebar.js` and `scene3d-requery.js`: the time bar (Now, slower, play/pause, faster, the date; keys P, `,`, `.`, N and Shift+,) and the re-query policy (on settle more than a day from the payload's epoch, inside SkyBoT's 1890–2060 range; an 8-entry page cache by cone and day; at most one request per 5 s; the newest request cancels the one in flight).
 - `scene3d-stars.js`: the star layer's motion (velocities, the 10-float vertex layout, positions at the clock's date).
+- `lensing.js`: gravitational lensing by black holes, with no DOM: the deflection (Schwarzschild weak field to third order), the forward map for stars at their own distances, the inverse map for the glow and billboards, image positions and magnifications, and the packing of up to 3 lenses into shader uniforms.
+- `hips-tiles.js`: HiPS tile maths, with no DOM: nested HEALPix pixels, the in-tile pixel layout, the tile order for an object's size, the tiles covering its catalogue ellipse, the image plane, and the off-axis fade.
+- `scene3d-images.js`: the real-image manager: which galaxies and nebulae get a DSS2 image, the per-device budget, tile loading through `/api/hips` (4 requests in flight, one texture upload a frame, all tiles before showing), fades, retries and eviction.
 - `scene3d-physics.js`, `scene3d-nav.js`, `scene3d-math.js`, `scene3d-card.js`, `scene3d-gl.js` and `scene3d-shaders.js`.
 
 Adding a kind of object is one data source on the backend plus one `registerKind` call. See `docs/object-framework.md`.
@@ -422,6 +430,42 @@ SMBH `--check` fails if a host's distance has changed since the SMBH dataset was
 
 `build_rewind_sky.py` reads the same XHIP snapshot and the pinned d3-celestial snapshots. It prints a note for the 4 boundary segments near the north pole (Cepheus and Ursa Minor) that run along neither a B1875 meridian nor a parallel; those are kept as given.
 
+### Lensing and real images in the 3D view
+
+The design is `docs/object-framework.md` §22; its implementation notes are §22.17.
+
+**Gravitational lensing.**
+- Every black hole bends the light behind it, computed in each layer's own shader with no post-process pass:
+  - stars by a forward map at their own distances, with a second draw for the secondary image;
+  - the Milky Way glow by an inverse map at infinity (only black holes inside the Milky Way bend it);
+  - galaxy and nebula billboards by an inverse map at their own distances.
+  Nothing in front of a lens is bent.
+- The deflection is the Schwarzschild weak-field series to third order. Inside 2 b_crit the illustrative shadow and photon ring take over.
+- **Modes:**
+  - **Real** where the true shadow is at least 9 px: a black hole at true scale, e.g. Gaia BH1 inside 5,680 km in its system frame. Its Einstein radius is 69 px there and 165 px at 1,000 km. The card's *Lensing* row (`inferred`) gives the Einstein radius.
+  - **Enlarged** elsewhere: bent "as seen from N times closer", with θ_E,drawn = √N · θ_E,true, tapered out between 3 and 6 θ_E. It is illustrative and hidden in the Evidence view, and the card's enlargement note gives the true sizes.
+  - **Capped** when the look would outgrow its galaxy's drawn look.
+  - **Marker-only** below that, e.g. M31\* and M32\* from the Sun.
+- **Weak-GPU fallback:** `?lens=0` turns lensing off. It also switches off by itself if the mean frame time stays above 20 ms and above 1.5× the frame time without a lens for 3 s. The fallback brings back the old unbent look with its halo, and the HUD says "lensing simplified for this device" once.
+- **Cost:** on an AMD Radeon 780M at 1280 × 800, frames stay at 16.7 ms (vsync) with lensing on; the GPU time stays at or under 2.3 ms near Sgr A\*, Gaia BH1 and M31.
+
+**Real images (DSS2 colour).**
+- **Which objects:** nebulae ≥ 10′, and galaxies ≥ 5′ with mean surface brightness ≤ 24 mag/arcsec² (469 objects in all), get a picture from the CDS HiPS `CDS/P/DSS2/color` (release 2019-05-07, 0.805″ a pixel at order 9).
+- **Order and tiles:** the order is chosen so that the object's major axis spans about one 512 px tile, giving at most 12 tiles (`imageTiles`). The tiles are drawn as meshes on a plane through the object facing the Sun, so the picture is exact from the Sun.
+- **Off-axis:** the image fades out between ψ = 5° and 35° off the Sun's line of sight (alpha 1 / 0.84 / 0.16 / 0 at 5 / 15 / 25 / 35°). It is hidden with the camera inside 3 semi-major axes.
+- **In the Evidence view** it is shown only while its offset from the Sun's view is under about 1 px.
+- **Masking:** the image is masked to the catalogue ellipse. Inside it, the 64 brightest foreground stars of the drawn star layer are removed by a coarse-mip sample, which can only darken, never lift the sky. Discs are sized as an angle, independent of the image's order.
+- **Budgets:** desktop 12 images and 96 MiB of textures. Phone (≤ 768 px wide or `deviceMemory` < 4): 4 images and 24 MiB, one order lower.
+- **Turning it off:** `?images=0`.
+- **Cards and credit:**
+  - The card rows are *Image* (`measured`), *Image placement* (`illustrative`) and *Image date* (`catalogue`: plate copyright 1976–2004, HiPS 2019-05-07, the tile fetch date), plus the note "Contains foreground Milky Way stars; the brightest are removed."
+  - While an image is drawn the credits line ends with "Images: Digitized Sky Survey – STScI/NASA, colored & HEALPixed by CDS (HiPS 2019-05-07, via IRSA) · CC BY-NC-SA 4.0 · HiPS ODbL". The archive named is the one that served most of the drawn tiles.
+- **Cost:** on the Radeon 780M, Orion with three images and lensing on takes 2.9 ms of GPU time against 1.2 ms before Phase 7 (frames stay at 16.7 ms).
+- **Licence:** DSS is CC BY-NC-SA 4.0 (MAST) and the HiPS is ODbL. Both are accepted under the single non-commercial rule in `LICENSE` and listed under "Before any commercial use". A shared render or screenshot that contains a DSS image is Adapted Material under CC BY-NC-SA 4.0. `LICENSE.md` has the notices and the share-alike details.
+- **DSS acknowledgement** (`obs_ack` of the HiPS):
+
+  > The Digitized Sky Surveys were produced at the Space Telescope Science Institute under U.S. Government grant NAG W-2166. The images of these surveys are based on photographic data obtained using the Oschin Schmidt Telescope on Palomar Mountain and the UK Schmidt Telescope. The plates were processed into the present compressed digital form with the permission of these institutions. The National Geographic Society - Palomar Observatory Sky Atlas (POSS-I) was made by the California Institute of Technology with grants from the National Geographic Society. The Second Palomar Observatory Sky Survey (POSS-II) was made by the California Institute of Technology with funds from the National Science Foundation, the National Geographic Society, the Sloan Foundation, the Samuel Oschin Foundation, and the Eastman Kodak Corporation. The Oschin Schmidt Telescope is operated by the California Institute of Technology and Palomar Observatory. The UK Schmidt Telescope was operated by the Royal Observatory Edinburgh, with funding from the UK Science and Engineering Research Council (later the UK Particle Physics and Astronomy Research Council), until 1988 June, and thereafter by the Anglo-Australian Observatory. The blue plates of the southern Sky Atlas and its Equatorial Extension (together known as the SERC-J), as well as the Equatorial Red (ER), and the Second Epoch [red] Survey (SES) were all taken with the UK Schmidt. Supplemental funding for sky-survey work at the ST ScI is provided by the European Southern Observatory.
+
 ## New data releases
 
 Nothing needs to change when IRSA ingests new SPHEREx data or a new release (`qr2` → `qr3` → `dr1` → …). The frame query is release-agnostic, and disk frame lists are fresh for 6 h (an existing in-memory hit can add up to 10 min before the next disk-age check). A list served stale (up to 7 days) is refreshed in the background, so the next request sees the new data. All 258 distinct URIs returned by a fresh WISE 0855 TAP query were checked with S3 HEAD on 2026-11-14; every one returned 200. This is a snapshot check, not a guarantee about future mirror lag. Files that are missing from the mirror fall back to IRSA. Newer releases and processing versions automatically replace older ones for the same observation. New processing versions get their wavelength tables fetched on first use. Cached cutouts are keyed by the full file URI, so reprocessed files are downloaded fresh.
@@ -433,6 +477,7 @@ Nothing needs to change when IRSA ingests new SPHEREx data or a new release (`qr
 - Photometry has no aperture correction and is not suitable for blended sources or very bright stars.
 - The source model uses a circular Gaussian PSF, so very bright stars leave ring residuals in the leftover.
 - Catalogue priors are limited to Gaia G ≤ 19 and a capped count (`PRIOR_MAX` = 3000). Many faint stars are therefore fitted as unmatched free detections.
+- DSS2 images saturate bright cores (M42's Trapezium region, M31's bulge show as flat orange or white) and contain faint foreground stars that are not removed; off the Sun's line of sight the picture is a flat plane and fades out.
 - SkyBoT positions are geocentric. Main-belt objects carry a parallax error of a few arcseconds, and near-Earth objects more.
 - Large patches (1° and above) download several GB, because the S3 reader fetches whole detector rows.
 - The sky rewind turns the 2025 map; only the 3,114 listed stars (plus 31 constellation-figure stars) are moved. In the 3D view the stars move with the clock over 1900–2100 (proper motion, and radial velocity where Gaia DR3 has one). The Moon is uncertain by degrees before about 8000 BCE (see above), so eclipses and close conjunctions that long ago are only indicative. Aladin paints tiles it has not loaded yet in flat grey, so a slow connection shows grey patches while the whirl uncovers new sky.

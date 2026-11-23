@@ -1596,7 +1596,7 @@ mirrors answered. All seven black-hole companions were cross-checked there by th
 | Black holes | `bh-curated`: a hand-curated, committed JSON source in which every number carries its paper and table location. Records: Sgr A*, Gaia BH1, BH2 and BH3, Cyg X-1, V404 Cyg, A0620-00, MAXI J1820+070 and GRS 1915+105, plus `star` records for the seven companions (§17.8). |
 | Hosted black holes | `black_hole` joins `HOSTED_KINDS`. Each BH with a Gaia companion is an `orbit` record hosted by the companion's `gdr3:` id. **Gaia BH1 and BH2 are `measured`**: their astrometric orbits give P, e, i, Ω, ω and T_p. **BH3 is `derived`**, because its relative semi-major axis is scaled from a₁. **The X-ray binaries are `illustrative`**: Ω is unknown, so they are hidden in the Evidence view but still counted on the host card, with no special case (a general rule for all hosted kinds is a follow-up, §17.15). |
 | Companion distances | A new optional star-record field, **`prefer_record: {replace: ["dist", …], reason}`**, allowed **only on the seven curated companions, listed by id in the validator** (not a general override). When the star payload holds that star, its **distance** comes from the record (orbit-corrected, VLBI or the cited parallax), and since 2026-11-19 also the mass, radius and Teff its paper prints; its sky position and Gaia identity stay Gaia's. The single-star Gaia values are shown on the card as "not used", with the reason (§17.8). |
-| `lensing` style | A new renderer: a shadow disc, a photon ring and a soft lensed halo, plus an accretion disc for accreting systems. Its size comes from the real shadow radius (2.6 r_s, with r_s from the mass) when that exceeds a few pixels; otherwise it is drawn enlarged and the card says by how much. It is illustrative, and the Evidence view shows the marker only (§17.9). |
+| `lensing` style | A new renderer: a shadow disc, a photon ring and a soft lensed halo (Phase 7: the halo is removed, real bending replaces it, §22.5), plus an accretion disc for accreting systems. Its size comes from the real shadow radius (2.6 r_s, with r_s from the mass) when that exceeds a few pixels; otherwise it is drawn enlarged and the card says by how much. It is illustrative, and the Evidence view shows the marker only (§17.9). |
 | Sgr A*'s parent | `null` in Phase 2. `gal:milky_way` arrives with Phase 3 galaxies (§17.8). |
 | Layers | `nebulae` ("Nebulae") and `blackHoles` ("Black holes") in group `beyond`, default on, persisted in the existing map. **No sub-switches.** Planetary nebulae are small and drawn as markers anyway, and dark nebulae are two objects. |
 | Scope | Both kinds are cone-only (`galaxyScope: 'cone'`). Nebulae use centre plus angular extent through the server's `cone_contains`, so a cone inside Barnard's Loop (20°) shows it. |
@@ -1990,10 +1990,10 @@ All additive; the schema stays at version 1.
 **GL.** A screen-space quad of radius `4·px`, drawn after the stars with normal "over" blending:
 - a black disc at `ρ < 1`, which hides the stars behind it;
 - a thin photon ring at `ρ ≈ 1`;
-- a soft halo out to `ρ ≈ 2.5`;
+- a soft halo out to `ρ ≈ 2.5` (**Phase 7 change:** removed; real bending replaces it, and it returns only in the weak-GPU fallback, §22.5–§22.6);
 - for `disc`, an inclined annulus from `ρ = 1.5` to `4`, brighter on one side (illustrative Doppler beaming).
 
-True gravitational lensing of the background (sampling the framebuffer) is a follow-up.
+True gravitational lensing of the background (sampling the framebuffer) is a follow-up. **Phase 7:** done per layer, without sampling the framebuffer (§22.4–§22.6, §22.17).
 
 **Phase 3 change (§18.8.3):** reused at Mpc for supermassive black holes, always enlarged there; the radius goes through `unitsPerPc(cam)`.
 
@@ -3179,9 +3179,9 @@ and SMBHs; (9) docs and mock server.
   preferring tiled sky surveys.
 
 - [x] §18.19's "Left rough" list (Phase 4, §19.3.3–§19.3.8 and §19.15).
-- [ ] (Phase 7) Real image billboards (§17.6.4), preferring tiled sky surveys with proper sky alignment over press images, licence permitting (designed in §22.7–§22.10).
-- [ ] (Phase 7) True gravitational lensing of the background (§17.9; designed in §22.4–§22.6).
-- [ ] (Phase 7) Shared credits shown once in both views (§22.3).
+- [x] (Phase 7) Real image billboards (§17.6.4), preferring tiled sky surveys with proper sky alignment over press images, licence permitting (designed in §22.7–§22.10; built, §22.17).
+- [x] (Phase 7) True gravitational lensing of the background (§17.9; designed in §22.4–§22.6; built, §22.17).
+- [x] (Phase 7) Shared credits shown once in both views (§22.3; built, §22.17).
 - [x] `EVIDENCE_HIDES_FEATURES` (Phase 4, §19.3.1).
 - [x] The README `online` marker (Phase 4, §19.3.2).
 - [x] The cluster member-star highlight (§16.12; Phase 5, §20.9 and §20.18).
@@ -6113,7 +6113,9 @@ The proxy is the §17.17 pattern, with a host list tried in order, applied to ti
 - **Cache:**
   - `cache.put_bytes('hips', key_hash(survey, release, k, n), body)`, with no TTL: tiles are immutable per release.
   - A new `cache.prune(kind, max_bytes)` keeps the `hips` kind under `SPHEREX_HIPS_CACHE_MB` (default 256 MB), least
-    recently used by mtime. A hit touches its file. Pruning runs at most once a minute, after a write.
+    recently used. A hit sets the file's atime and keeps its mtime; pruning orders by max(atime, mtime), so it works on
+    `noatime` mounts too. Pruning runs at most once a minute, after a write. (As built: a small sidecar `.meta` beside each tile
+    keeps the host and the fetch date, §22.17.)
   - Single-flight per key (the existing helper), so a burst of the same tile makes one upstream request.
 - **Concurrency:** at most 6 upstream requests at a time per host.
 - **Prewarm:** `prewarm.py` gains the tiles of the showcase objects (M42, M31, M51, the Crab, the LMC, the SMC, M33, M8,
@@ -6250,7 +6252,7 @@ pixel scale, so the major axis spans T/√2 to T·√2 texture pixels. T = 512 o
 | foreground note | an image is drawn | "Contains foreground Milky Way stars; the brightest are removed." | — | — |
 
 The years are the copyright years MAST lists for the DSS plates (1976–2004), not the plate epochs, which the HiPS does
-not carry per tile. The fetch date is the proxy's cache mtime, sent in `X-Hips-Fetched`.
+not carry per tile. The fetch date is kept in the tile's sidecar meta (the mtime before that), sent in `X-Hips-Fetched`.
 
 #### 22.11.2 Credits for images
 
@@ -6273,7 +6275,7 @@ HiPS ODbL".
   - every host down → 204 with `X-Upstream`, never 5xx;
   - a non-image body rejected;
   - a cache hit makes no upstream request;
-  - `prune` keeps the kind under its cap and removes the oldest by mtime;
+  - `prune` keeps the kind under its cap and removes the least recently used first;
   - single-flight;
   - the immutable `Cache-Control`.
 - `test_prewarm.py` (extended): the showcase tile list for both orders.
@@ -6479,3 +6481,116 @@ section named; where an earlier part of §22 says otherwise, this section wins.
    ≤ 24 mag/arcsec² (469 objects); 12 resident images on desktop, 4 on a phone; the ellipse mask, removal of the drawn
    layer's ≤ 64 brightest foreground stars by a coarse-mip sample, and a card note.
 6. **§19.15's "payload, not drawn" credits stay as they are** (§22.3.3).
+
+### 22.17 Implementation notes (2026-11-23)
+
+Built in the slices of §22.13, in this order:
+- `0df6824`, slice 0: credits shown once (§22.3);
+- `cc01541`: HiPS tile maths (`hips-tiles.js`);
+- `72609ee`: the `/api/hips` proxy, its cache and prewarm;
+- `57ec882`: the lens maths (`lensing.js`) and `lensingItems`;
+- `05666f0`: lens rendering in every layer and the weak-GPU fallback;
+- `a6e6d6c`: image billboards (`scene3d-images.js`);
+- `bd845d0`: image cards, the credit and the licence files;
+- a last commit with the enlargement-note fix from the browser checks, the documentation and these notes.
+
+After each slice, both suites, the rewind parity harness and `--check` on every dataset were run. Final state:
+- backend `uv run pytest`: 1128 passed, 20 skipped;
+- `node --test frontend/tests/*.test.mjs`: 515 of 515, parity harness included (no new intended entries: the rewind
+  draws neither images nor lensing);
+- `--check` byte-identical on all 11 datasets. No dataset changed in this phase.
+
+**What changed from the design**
+- **The fetch date is in a sidecar** (§22.8.2, §22.11.1). Each cached tile has a small `.meta` file beside it with the
+  host that served it and the fetch date. `X-Hips-Host` and `X-Hips-Fetched` come from it, and a tile cached without one
+  answers `X-Hips-Host: cache`. LRU pruning orders by max(atime, mtime). A hit sets atime and keeps mtime, so a hit does
+  not change the date shown.
+- **Prewarm is 82 tiles**, not the estimated 70. That is the ten showcase objects at the desktop and phone orders
+  (`prewarm.py --hips-list`).
+- **Archive names in the credit and the Image row.** The text says "via IRSA" (also ESA, MAST, CASDA, CDS), not the
+  hostname. The credit names the archive that served most of the drawn tiles.
+- **The foreground-star mask is sized as an angle.** It is set at order 5 (`IMG_MASK_REF_ORDER`), not in pixels of the
+  image's own order. The shader takes `min(level 0, mip 4)`, so removing a star can only darken. The first build sized
+  the discs in pixels. On the order-2 Barnard's Loop image that made discs a degree across, inside which the blur lifted
+  the sky to grey and stopped at the tile edge. In the Orion view this showed as a diagonal seam through M42. A test now
+  checks that adjacent tiles agree along their shared edge.
+- **The enlargement note** prints plain numbers between 0.1 and 1000 ("Drawn enlarged ×53: its shadow would be 0.17 px
+  and its Einstein ring 13 px"), and powers of ten only outside that range ("×3e7"). Before, every factor was rounded to
+  one significant figure ("×5e1").
+- **Card image info** reaches the registry through the card context (`ctx.image`, only while the image's alpha > 0), not
+  a module global.
+- **Billboard growth for lensing** (L2) uses `lensGrowRect` on the existing quad. There is no separate lensed quad.
+- **Phones** fetch the same 512 px tiles one order lower and upload them as 256 px textures (`IMG_PHONE.T`).
+
+**Browser checks** (2026-11-23). Setup:
+- this tree on :8021, and `deb3dc2` (before Phase 7) on :8022 in its own worktree, sharing the cache;
+- a headed Chromium on the real Wayland display, AMD Radeon 780M through ANGLE;
+- 1280 × 800 unless stated;
+- frame times over 10 s, rAF mean / p95, with CPU and GPU (timer query) per frame.
+
+- **Gaia BH1** (system frame):
+  - enlarged down to about 6,000 km, real from 5,680 km;
+  - θ_E 69 px at 5,680 km, 165 px at 1,000 km, 267 px at 383 km, 426 px at 150 km;
+  - the Lensing and enlargement rows correct at each step.
+- **M31\* and M32\*** from the Sun: marker-only, with nothing bent.
+- **Sgr A\*:**
+  - from the Sun, enlarged: θ_E 125 px at a field of view of 20°, and 83.2 px at 43.6° (the design's "83 px at
+    P = 1000" holds at that field of view);
+  - at 20 AU, real: θ_E 209 px (5.3°).
+- **M87\*:**
+  - from the Sun, marker-only at a field of view of 20°, and capped at 1° (θ_E 289 px);
+  - flown in to 2 pc, real: θ_E 1142 px (1.4°).
+- **Evidence view:** only real lenses bend; enlarged and capped ones show the marker.
+- **SwiftShader** (software GL, about 110 ms frames): the fallback fired after 7.4 s headed, and after about 33 s in a
+  headless run. In both, `#note` read "lensing simplified for this device" once, and the unbent §17.9 look with its halo
+  came back.
+- **Images:**
+  - drawn from the Sun for M42 (with IC 434 and Barnard's Loop), M31, M51, the Crab and the LMC; no seam after the mask
+    fix;
+  - off-axis alpha 1 / 0.844 / 0.156 / 0 at ψ = 5 / 15 / 25 / 35°, matching the smoothstep to 1e-15;
+  - hidden with the camera inside 3 semi-major axes, drawn at 3.1;
+  - in the Evidence view, kept while the offset from the Sun's view is under about 1 px.
+- **Phone** (375 × 812, dpr 3): `device` = {phone, T 256, 24 MiB, 4 images}; M31 at order 3 (desktop order 4),
+  4 tiles, 5.59 MB.
+- **Image server down** (fresh cache, dead host):
+  - every `/api/hips` answer was 204 with `X-Upstream: unavailable`;
+  - each tile was retried after 60 s, 8 requests in 70 s, with no storm;
+  - the procedural galaxy stayed; no console errors.
+  With a dead first host and IRSA second, the tiles came from IRSA and the credit said "via IRSA".
+- **Credits:** each shared credit appears once; the image credit is last while an image is drawn. At Orion the footer is
+  3.3 / 5.3 / 5.3 lines at 375 / 768 / 1280 px, against 8.3 before (OpenNGC repeated), with no overflow at any width.
+- **Regression pass**, both builds at the coordinates of §22.14:
+  - unchanged: TRAPPIST-1 (7 planets, uniform steps), Barnard's star (19.84′ at 1900, 14.55′ at 2100; the XHIP star,
+    since Gaia's archive was down), the Pleiades (580 members highlighted), M87 to the cosmos frame, the LMC
+    (galaxy → cosmos at 61 kpc, back at 39 kpc), the home views, the rewind (1 CE → 3000 BCE → today);
+  - intended: Orion's images, Sgr A\*'s enlarged lens from the Sun, M31's image rows, the credits shown once.
+
+**Frame times** (rAF mean / p95 ms, GPU ms):
+
+| View | This tree | Before |
+|---|---|---|
+| Orion, 3 images, lensing on | 16.7 / 16.8, GPU 2.9 | 16.7 / 16.7, GPU 1.2 |
+| Orion, `?lens=0` / `?images=0` / both off | 16.7, GPU 2.2 / 1.6 / 1.3 | — |
+| Sgr A\* from the Sun, at 20 AU; Gaia BH1; M31 and M31 zoomed (on, off, `lens=0`, `images=0`) | all 16.7, GPU ≤ 2.3 | Sgr A\* 16.7, GPU 1.2; M31 16.8 / 18.7, GPU 0.8 |
+| TRAPPIST-1 system | 18.0 / 19.3 | — |
+| The Pleiades with members | 17.2 / 20.5 (CPU 8.8) | — |
+| `index.html` (the sky map), two runs of 2 × 5 s | 64.0 / 500, 44.8 / 250; 53.6 / 367, 22.4 / 21 | 66.5 / 500, 64.2 / 500; 68.3 / 500, 61.3 / 500 |
+
+`index.html` is dominated by its own loading in the first seconds on both builds; it is no slower in this tree.
+
+**Left rough**
+- **The fallback** needs a baseline of frames without a lens, so it fires after 7–33 s, not "about 3 s", on a device
+  that is slow from the start.
+- **Sgr A\*'s Einstein zone** scales with pixels per radian: 125 px at a field of view of 20° (83 px only at 43.6°).
+- **M87\*** is marker-only from the Sun at ordinary fields of view, and shows its capped look only when zoomed to about 1°.
+- **Image meshes are not grown for lensing.** A billboard image near a lens is bent inside its own rectangle, and its
+  outer images can be clipped at the rectangle's edge.
+- **No images in a system frame** (black-hole and exoplanet systems).
+- **DSS2 cores saturate:** M42's Trapezium region is flat orange, and M31's bulge is white. Faint foreground stars stay.
+- **The M31 card** may lag an image's fade-in by up to 1 s (the credits poll on the HUD tick).
+- **The Python `hips` package** does not install on this Python. The tile layout is checked against real DSS2 stars
+  instead (`cc01541`).
+- **Not run:** the slow-host proxy check (§22.14, image server slow). The 3-attempt retry cap was not reached in
+  the 70 s server-down run.
+- **Gaia's ESA archive was intermittently down** ("ESDC Archives downtime") during the checks. This was upstream, not a
+  regression. Star registration against Gaia stars, as opposed to XHIP, was seen only in some views.

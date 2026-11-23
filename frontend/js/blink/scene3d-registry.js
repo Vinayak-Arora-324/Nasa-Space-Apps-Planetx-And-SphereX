@@ -992,7 +992,8 @@ const ACCRETING = /accret/i, NOT_ACCRETING = /dormant|no accretion/i;
 /** True for an accreting black hole (an accretion disc is drawn): state 'X-ray binary (accreting)', 'low-luminosity accretion'; not 'dormant: no accretion detected'. */
 export function isAccreting(o) { const s = String((prop(o, 'state') || {}).v || ''); return ACCRETING.test(s) && !NOT_ACCRETING.test(s); }
 const isHostedBh = (o) => !!o.host;
-const sci = (x) => (Number.isFinite(x) ? x.toExponential(0).replace('e+', 'e') : 'n/a');
+// one significant figure in exponent form for the extreme values a black hole's look gives (×3e9, 3e-9 px); a value in [0.1, 1000) reads plainly with two (×53, 0.17 px)
+const sci = (x) => (!Number.isFinite(x) ? 'n/a' : Math.abs(x) >= 0.1 && Math.abs(x) < 1000 ? String(Number(x.toPrecision(2))) : x.toExponential(0).replace('e+', 'e'));
 /**
  * The enlargement note of a lensing item { factor, truePx, thetaETruePx? }: 'Drawn enlarged ×3e9: its shadow would be 3e-9 px and its Einstein ring 1e-2 px from here;
  * the bending is drawn as seen from 3e9 times closer.' Without thetaETruePx (the Phase 2 callers): 'Drawn enlarged ×3e9: its shadow would be 3e-9 px from here.'

@@ -968,6 +968,10 @@ test('ephemerisRows: valid-range boundaries given as JDs read as calendar years 
 test('enlargementNote with thetaETruePx: shadow, Einstein ring and "as seen from N times closer"; the one-argument form is unchanged', () => {
   assert.equal(R.enlargementNote({ factor: 7e7, truePx: 1.3e-7, thetaETruePx: 0.0099685 }),
     'Drawn enlarged ×7e7: its shadow would be 1e-7 px and its Einstein ring 1e-2 px from here; the bending is drawn as seen from 7e7 times closer.');
+  assert.equal(R.enlargementNote({ factor: 52.62, truePx: 0.171, thetaETruePx: 13.2 }),
+    'Drawn enlarged ×53: its shadow would be 0.17 px and its Einstein ring 13 px from here; the bending is drawn as seen from 53 times closer.');
+  assert.equal(R.enlargementNote({ factor: 1.06, truePx: 8.5, thetaETruePx: 999.6 }),
+    'Drawn enlarged ×1.1: its shadow would be 8.5 px and its Einstein ring 1000 px from here; the bending is drawn as seen from 1.1 times closer.');
   assert.equal(R.enlargementNote({ factor: 3e9, truePx: 3e-9, thetaETruePx: undefined }), 'Drawn enlarged ×3e9: its shadow would be 3e-9 px from here.');
   assert.equal(R.enlargementNote({ factor: 3e9, truePx: 3e-9, thetaETruePx: null }), 'Drawn enlarged ×3e9: its shadow would be 3e-9 px from here.');
 });

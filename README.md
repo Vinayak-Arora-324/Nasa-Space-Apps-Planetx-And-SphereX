@@ -129,6 +129,9 @@ The code is MIT. Some of the data the app shows is not:
   and education, with citation.
 - Files derived from **OpenNGC** (nebulae, galaxies, the supermassive black holes placed at their galaxies) are
   CC BY-SA 4.0.
+- **DSS2 colour images** of galaxies and nebulae in the 3D view (Digitized Sky Survey – STScI/NASA, colored and
+  HEALPixed by CDS) are CC BY-NC-SA 4.0, and the HiPS itself is ODbL. A shared screenshot that shows one is
+  share-alike; [`LICENSE.md`](LICENSE.md) has the notices and the survey acknowledgement.
 
 Space Maps is run as a non-commercial, educational project, and the app shows each credit where its values appear.
 [`LICENSE`](LICENSE) lists exactly which files are covered by which terms, and what would have to be removed,

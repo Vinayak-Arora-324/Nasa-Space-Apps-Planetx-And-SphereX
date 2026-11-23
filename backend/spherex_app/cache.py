@@ -51,6 +51,49 @@ def put_bytes(kind: str, key: str, data: bytes) -> None:
         log.warning("disk cache write failed for %s: %s", kind, e)  # response is still usable
 
 
+def touch(kind: str, key: str) -> None:
+    """Mark a cache entry as recently used for LRU pruning: atime = now, mtime kept (it is the fetch date)."""
+    p = _path(kind, key, ".bin")
+    try:
+        os.utime(p, (time.time(), p.stat().st_mtime))
+    except OSError:
+        pass
+
+
+def mtime(kind: str, key: str) -> float | None:
+    try:
+        return _path(kind, key, ".bin").stat().st_mtime
+    except OSError:
+        return None
+
+
+def prune(kind: str, max_bytes: int) -> int:
+    """Delete the least recently used entries of a kind (by max(atime, mtime); touch() sets atime) until it fits in max_bytes; returns bytes freed."""
+    root = config.CACHE_DIR / kind
+    entries = []
+    try:
+        for p in root.glob("*/*.bin"):
+            try:
+                st = p.stat()
+            except OSError:
+                continue
+            entries.append((max(st.st_atime, st.st_mtime), st.st_size, p))
+    except OSError:
+        return 0
+    total = sum(e[1] for e in entries)
+    freed = 0
+    for _mt, size, p in sorted(entries, key=lambda e: e[0]):
+        if total <= max_bytes:
+            break
+        try:
+            p.unlink()
+        except OSError:
+            continue
+        total -= size
+        freed += size
+    return freed
+
+
 def get_json(kind: str, key: str, ttl: float | None = None) -> Any | None:
     raw = get_bytes(kind, key, ttl)
     if raw is None:

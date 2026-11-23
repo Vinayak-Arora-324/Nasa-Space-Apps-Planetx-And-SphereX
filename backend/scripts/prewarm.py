@@ -11,6 +11,11 @@ exact centre, so a later visit from the page is served from disk.
     uv run python backend/scripts/prewarm.py --blink --band 3 "WISE 0855"
     uv run python backend/scripts/prewarm.py --fov 0.2 "RW Aur" "10.684 41.269"
     uv run python backend/scripts/prewarm.py --server http://localhost:8000   # a running server
+    uv run python backend/scripts/prewarm.py --hips          # only the real-image tiles of the showcase objects
+    uv run python backend/scripts/prewarm.py --hips-list     # print that tile list, fetch nothing
+
+--hips fetches the HiPS tiles (/api/hips, §22.8) the showcase objects use at the desktop and phone
+orders (§22.10), through the same code as the route; a failed tile is reported, not fatal.
 
 --model requests model=1 (which also warms Space Maps' progressive view) and, before each target
 streams, fetches both fit priors (gaia, catwise) over the full field radius, waiting as long as
@@ -25,6 +30,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import math
 import re
 import struct
 import sys
@@ -70,6 +76,141 @@ BLINK_PRESETS = [
 BLINK_DEFAULTS = dict(fov=0.5, band="2", per_visit=6)
 PLAIN_DEFAULTS = dict(fov=0.1, band="1,2,3,4,5,6", per_visit=None)
 BANDS = tuple("123456")
+
+# --- HiPS tiles of the showcase objects (§22.8, §22.10) ---------------------------------------------
+HIPS_SURVEY = "dss2-color"
+HIPS_SHOWCASE = {  # label -> object id in frontend/data/objects/{nebulae,galaxies}/tiles
+    "M42": "ongc:NGC1976", "M31": "ongc:NGC0224", "M51": "ongc:NGC5194", "Crab": "ongc:NGC1952",
+    "LMC": "ongc:ESO056-115", "SMC": "ongc:NGC0292", "M33": "ongc:NGC0598", "M8": "ongc:NGC6523",
+    "Centaurus A": "ongc:NGC5128", "NGC 253": "ongc:NGC0253",
+}
+HIPS_TEXTURE_PX = {"desktop": 512, "phone": 256}
+HIPS_MAX_ORDER = 9
+HIPS_MAX_TILES = 12
+HIPS_ORDER0_ARCSEC = 412.2  # pixel scale of an order-0 tile of 512 px
+
+
+def hips_order(major_arcmin: float, texture_px: int, k_max: int = HIPS_MAX_ORDER) -> int:
+    return max(0, min(k_max, round(math.log2(texture_px * HIPS_ORDER0_ARCSEC / (major_arcmin * 60)))))
+
+
+def hips_ellipse_tiles(ra: float, dec: float, major: float, minor: float, pa: float, k: int) -> list[int]:
+    """Nested indices at order k of the tiles the ellipse (axes in arcmin, PA in degrees from north through east)
+    meets: its boundary and an interior grid, sampled at no more than a quarter of a tile width. The ellipse is
+    padded by one sample step so a tile the ellipse only clips is not missed: the list is a superset of what the
+    browser asks for (hips-tiles.js imageTiles; checked against frontend/tests/fixtures/hips/showcase-tiles.json)."""
+    from spherex_app.healpix_nest import ang2pix_nest
+
+    step = max(1e-6, 58.6 * 60 / 2 ** k / 4)  # arcmin; an order-k tile is about 58.6 deg / 2^k wide
+    a, b = major / 2 + step, minor / 2 + step
+    nx, ny = math.ceil(a / step), math.ceil(b / step)
+    pts = [(a * i / nx, b * j / ny) for i in range(-nx, nx + 1) for j in range(-ny, ny + 1)
+           if (i / nx) ** 2 + (j / ny) ** 2 <= 1.0 + 1e-12]
+    perim = 2 * math.pi * math.sqrt((a * a + b * b) / 2)
+    m = max(16, math.ceil(perim / step) * 2)
+    pts += [(a * math.cos(2 * math.pi * t / m), b * math.sin(2 * math.pi * t / m)) for t in range(m)]
+    th = math.radians(pa)
+    ra0, d0 = math.radians(ra), math.radians(dec)
+    out = set()
+    for u, v in pts:  # u along the major axis, v along the minor
+        xi = math.radians((u * math.sin(th) + v * math.cos(th)) / 60)   # east
+        eta = math.radians((u * math.cos(th) - v * math.sin(th)) / 60)  # north
+        rho = math.hypot(xi, eta)
+        if rho == 0:
+            lon, lat = ra0, d0
+        else:
+            c = math.atan(rho)
+            lat = math.asin(math.cos(c) * math.sin(d0) + eta * math.sin(c) * math.cos(d0) / rho)
+            lon = ra0 + math.atan2(xi * math.sin(c),
+                                   rho * math.cos(d0) * math.cos(c) - eta * math.sin(d0) * math.sin(c))
+        out.add(ang2pix_nest(2 ** k, math.degrees(lon), math.degrees(lat)))
+    return sorted(out)
+
+
+def hips_object_tiles(ra, dec, major, minor, pa, texture_px: int) -> tuple[int, list[int]]:
+    """(order, tiles) of an object: the order of §22.10, one lower while the tile count is above the cap."""
+    k = hips_order(major, texture_px)
+    while True:
+        tiles = hips_ellipse_tiles(ra, dec, major, minor, pa, k)
+        if len(tiles) <= HIPS_MAX_TILES or k == 0:
+            return k, tiles
+        k -= 1
+
+
+def hips_showcase_records(objects_dir: Path | None = None) -> dict[str, dict]:
+    root = Path(objects_dir or config.OBJECTS_DIR)
+    want = set(HIPS_SHOWCASE.values())
+    found: dict[str, dict] = {}
+    for kind in ("nebulae", "galaxies"):
+        for f in sorted((root / kind / "tiles").glob("*.json")):
+            for o in json.loads(f.read_text()).get("objects", []):
+                if o.get("id") in want:
+                    found[o["id"]] = o
+    return found
+
+
+def hips_plan(objects_dir: Path | None = None) -> list[dict]:
+    """One row per (object, device): label, id, device, order, tiles. Deterministic."""
+    recs = hips_showcase_records(objects_dir)
+    rows = []
+    for label, oid in HIPS_SHOWCASE.items():
+        o = recs.get(oid)
+        if o is None:
+            rows.append(dict(label=label, id=oid, device=None, order=None, tiles=[], error="record not found"))
+            continue
+        ang = o["size"]["angular"]
+        major = ang["major"][0]
+        minor = ang["minor"][0] if ang.get("minor") else major
+        pa = ang["pa"][0] if ang.get("pa") else 0.0
+        for dev, T in HIPS_TEXTURE_PX.items():
+            k, tiles = hips_object_tiles(o["position"]["ra"], o["position"]["dec"], major, minor, pa, T)
+            rows.append(dict(label=label, id=oid, device=dev, order=k, tiles=tiles))
+    return rows
+
+
+def hips_unique_tiles(plan: list[dict]) -> list[tuple[int, int]]:
+    return sorted({(r["order"], n) for r in plan for n in r["tiles"]})
+
+
+async def warm_hips(c: httpx.AsyncClient, a: argparse.Namespace, plan: list[dict]) -> int:
+    """Fetch every planned tile (in-process through spherex_app.hips, or via a server); returns the failures."""
+    tiles = hips_unique_tiles(plan)
+    sem = asyncio.Semaphore(8)
+    t0 = time.monotonic()
+    stats = dict(ok=0, unavailable=0, bytes=0)
+
+    async def one(k: int, n: int):
+        async with sem:
+            try:
+                if a.server:
+                    r = await c.get(f"/api/hips/{HIPS_SURVEY}/Norder{k}/Dir{10000 * (n // 10000)}/Npix{n}.jpg")
+                    body = r.content if r.status_code == 200 else None
+                else:
+                    from spherex_app import hips
+                    tile = await hips.fetch_tile(HIPS_SURVEY, k, n)
+                    body = tile.body if tile else None
+            except Exception as e:  # noqa: BLE001
+                print(f"hips {k}/{n}: FAILED {e}", flush=True)
+                stats["unavailable"] += 1
+                return
+            if body is None:
+                stats["unavailable"] += 1
+                print(f"hips {k}/{n}: unavailable", flush=True)
+            else:
+                stats["ok"] += 1
+                stats["bytes"] += len(body)
+
+    await asyncio.gather(*(one(k, n) for k, n in tiles))
+    print(f"hips {HIPS_SURVEY}: {len(tiles)} tiles, {stats['ok']} ok, {stats['unavailable']} unavailable, "
+          f"{stats['bytes'] / 1e6:.2f} MB, {time.monotonic() - t0:.1f} s", flush=True)
+    return stats["unavailable"]
+
+
+def print_hips_plan(plan: list[dict]) -> None:
+    for r in plan:
+        print(f"{r['label']:12s} {r['device'] or '-':8s} order {r['order']}  {len(r['tiles']):2d} tiles  {r['tiles']}"
+              if r["device"] else f"{r['label']:12s} {r.get('error')}")
+    print(f"{len(hips_unique_tiles(plan))} distinct tiles")
 
 
 async def centre(c: httpx.AsyncClient, q: str) -> dict:
@@ -340,6 +481,10 @@ def parse_args(argv=None) -> argparse.Namespace:
                     help="shorthand for --width 0.5 --band 2 --per-visit 6 --model")
     ap.add_argument("--catalog-concurrency", type=positive_int, default=3,
                     help="targets whose catalogue fetches run at once (default 3)")
+    ap.add_argument("--hips", action="store_true",
+                    help="warm only the HiPS tiles of the showcase objects (desktop and phone orders)")
+    ap.add_argument("--hips-list", action="store_true",
+                    help="print the showcase HiPS tile list and exit (no requests)")
     ap.add_argument("--server", help="warm a running server, e.g. http://localhost:8000")
     a = ap.parse_args(argv)
     for k, v in (BLINK_DEFAULTS if a.blink else PLAIN_DEFAULTS).items():
@@ -351,6 +496,9 @@ def parse_args(argv=None) -> argparse.Namespace:
 
 async def main(argv=None) -> int:
     a = parse_args(argv)
+    if a.hips_list:
+        print_hips_plan(hips_plan())
+        return 0
     if a.server:
         c = httpx.AsyncClient(base_url=a.server, timeout=None)
     else:
@@ -358,12 +506,16 @@ async def main(argv=None) -> int:
         c = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://app",
                               timeout=None)
     try:
+        if a.hips:
+            return 1 if await warm_hips(c, a, hips_plan()) else 0
         return await run(a, c)
     finally:
         if not a.server:
             await catalogs.close()  # before the HTTP client its queries use
         await c.aclose()
         await archive.close()
+        from spherex_app import hips
+        await hips.close()
 
 
 if __name__ == "__main__":

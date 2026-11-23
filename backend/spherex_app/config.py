@@ -33,6 +33,34 @@ SESAME_MIRRORS = tuple(u.strip() for u in _env(
     "https://vizier.cfa.harvard.edu/viz-bin/nph-sesame/-oxp/S,"
     "https://vizier.idia.ac.za/viz-bin/nph-sesame/-oxp/S").split(",") if u.strip())
 SESAME_URLS = (SESAME_URL, *SESAME_MIRRORS)
+# --- HiPS tile proxy (object framework §22.8) ----------------------------------------------------
+# Allowlist of surveys: host lists in order, tried only after an upstream failure of the one before (§17.17).
+# SPHEREX_HIPS_HOSTS_<SURVEY> (survey upper-cased, "-" -> "_", comma-separated) replaces a list; read at call time.
+HIPS_SURVEYS = {
+    "dss2-color": dict(
+        max_order=9, fmt="jpg", content_type="image/jpeg", release="2019-05-07",
+        whole_sky=True,  # a 404 or HTML page from a host is an outage, not "no tile here"
+        hosts=("https://irsa.ipac.caltech.edu/data/hips/CDS/DSS2/color",
+               "https://skies.esac.esa.int/DSSColor",
+               "https://stpubdata.s3.us-east-1.amazonaws.com/mast/skybackgrounds/DSSColor",
+               "https://casda.csiro.au/hips/DSS2/color",
+               "https://alasky.cds.unistra.fr/DSS/DSSColor",
+               "https://alaskybis.cds.unistra.fr/DSS/DSSColor")),
+}
+HIPS_TIMEOUT_S = 8.0
+HIPS_HOST_SKIP_S = 300.0       # a failed host is skipped this long
+HIPS_PER_HOST_CONCURRENCY = 6
+HIPS_PRUNE_INTERVAL_S = 60.0
+HIPS_CACHE_MB = float(_env("SPHEREX_HIPS_CACHE_MB", "256"))
+
+
+def hips_hosts(survey: str) -> tuple[str, ...]:
+    """Host list of a HIPS_SURVEYS entry, with the SPHEREX_HIPS_HOSTS_<SURVEY> override applied."""
+    raw = os.environ.get("SPHEREX_HIPS_HOSTS_" + survey.upper().replace("-", "_"))
+    if raw is not None:
+        return tuple(h.strip().rstrip("/") for h in raw.split(",") if h.strip())
+    return HIPS_SURVEYS[survey]["hosts"]
+
 GAIA_TAP_SYNC = _env("SPHEREX_GAIA_TAP", "https://gea.esac.esa.int/tap-server/tap/sync")
 
 FRAMES_ADQL = (

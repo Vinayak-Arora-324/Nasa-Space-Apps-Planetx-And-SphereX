@@ -15,11 +15,11 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 
 import numpy as np
 
-from . import archive, cache, catalogs, config, objects, processing, scene3d, system3d
+from . import archive, cache, catalogs, config, hips, objects, processing, scene3d, system3d
 from .archive import Frame, UpstreamError
 from .geometry import Grid, mjd_to_jyear, npix_for, propagate, std_to_sky
 
@@ -36,6 +36,7 @@ async def lifespan(_app: FastAPI):
     yield
     await catalogs.close()
     await archive.close()
+    await hips.close()
 
 
 app = FastAPI(title="SPHEREx sky viewer backend", version="0.1.0", lifespan=lifespan)
@@ -636,6 +637,20 @@ async def get_objects(ra: float, dec: float, radius: float = 3.0, mjd: float | N
     if unknown:
         _bad(f"unknown kind(s): {', '.join(unknown)}; valid kinds: {', '.join(objects.KINDS)}")
     return _clean(await objects.build_objects(ra, dec, radius, mjd, wanted, limit))
+
+
+@app.get("/api/hips/{survey}/Norder{norder}/Dir{d}/Npix{npix}.{ext}")
+async def hips_tile(survey: str, norder: str, d: str, npix: str, ext: str):
+    """A HiPS tile, bytes unchanged (§22.8). 4xx only for a malformed request; 204 if every host is down."""
+    try:
+        _spec, k, n = hips.validate(survey, norder, d, npix, ext)
+    except hips.BadTile as e:
+        raise HTTPException(status_code=e.status, detail=e.detail)
+    tile = await hips.fetch_tile(survey, k, n)
+    if tile is None:
+        return Response(status_code=204, headers={"X-Upstream": "unavailable", "Cache-Control": "no-store"})
+    return Response(tile.body, media_type=tile.content_type,
+                    headers={**hips.HEADERS, "X-Hips-Host": tile.host, "X-Hips-Fetched": tile.fetched})
 
 
 @app.get("/api/system/{source_id}")

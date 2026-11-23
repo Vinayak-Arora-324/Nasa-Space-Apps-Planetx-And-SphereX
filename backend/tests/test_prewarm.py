@@ -309,3 +309,72 @@ def test_failing_catwise_is_reported_and_target_still_streams(monkeypatch, capsy
     out = capsys.readouterr().out
     assert "catwise FAILED: upstream down" in out
     assert "1 frames, 0 failed" in out
+
+
+# --- HiPS showcase tiles (§22.8, §22.10) ---------------------------------------------------------
+
+def test_hips_order_rule():
+    # k = min(9, round(log2(T * 412.2 / A))), A the major axis in arcsec
+    assert prewarm.hips_order(8, 512) == 9      # the Crab: capped
+    assert prewarm.hips_order(8, 256) == 8
+    assert prewarm.hips_order(646, 512) == 2    # the LMC
+    assert prewarm.hips_order(646, 256) == 1
+
+
+def test_hips_plan_is_deterministic_and_complete():
+    plan = prewarm.hips_plan()
+    assert plan == prewarm.hips_plan()
+    assert {r["label"] for r in plan} == set(prewarm.HIPS_SHOWCASE)
+    assert {r["device"] for r in plan} == {"desktop", "phone"}
+    for r in plan:
+        assert r["order"] is not None and 1 <= len(r["tiles"]) <= prewarm.HIPS_MAX_TILES
+        assert all(0 <= n < 12 * 4 ** r["order"] for n in r["tiles"])
+    by = {(r["label"], r["device"]): (r["order"], r["tiles"]) for r in plan}
+    assert by[("M42", "desktop")][0] == 5 and {5359, 5701} <= set(by[("M42", "desktop")][1])
+    assert by[("M31", "desktop")] == (4, [163, 166, 169, 172])
+    assert by[("M31", "phone")] == (3, [40, 41, 42, 43])
+    assert by[("Crab", "desktop")][0] == 9 and len(by[("Crab", "desktop")][1]) == 4
+    assert by[("LMC", "desktop")][0] == 2 and {129, 132, 146, 152} <= set(by[("LMC", "desktop")][1])
+    assert len(prewarm.hips_unique_tiles(plan)) == 82  # padded by a quarter tile: a superset of the browser's list
+
+
+def test_hips_tile_cap_drops_one_order():
+    # a 5 degree circle at order 6 spans far more than 12 tiles; the cap lowers the order until it fits
+    k, tiles = prewarm.hips_object_tiles(10.0, 20.0, 300.0, 300.0, 0.0, 512 * 8)
+    assert k < prewarm.hips_order(300.0, 512 * 8) and len(tiles) <= prewarm.HIPS_MAX_TILES
+
+
+def test_hips_prewarm_fetches_through_the_hips_module(monkeypatch, tmp_path, capsys):
+    from spherex_app import config, hips
+
+    monkeypatch.setattr(config, "CACHE_DIR", tmp_path)
+    hips.reset()
+    seen = []
+
+    async def fake(url):
+        seen.append(url)
+        if "/Norder9/" in url:
+            return 503, b""   # the Crab tiles fail on every host
+        return 200, b"\xff\xd8\xff" + b"0" * 100
+
+    monkeypatch.setattr(hips, "_upstream_get", fake)
+
+    async def go():
+        a = prewarm.parse_args(["--hips"])
+        async with httpx.AsyncClient() as c:
+            return await prewarm.warm_hips(c, a, prewarm.hips_plan())
+
+    failed = asyncio.run(go())
+    hips.reset()
+    assert failed == 4  # the four order-9 Crab tiles; everything else fetched
+    assert "78 ok, 4 unavailable" in capsys.readouterr().out
+
+
+def test_hips_plan_covers_the_browser_tiles():
+    """Every tile hips-tiles.js imageTiles asks for (frontend fixture) is warmed, at the same order."""
+    fx = json.loads((Path(__file__).resolve().parents[2] / "frontend/tests/fixtures/hips/showcase-tiles.json").read_text())
+    plan = {(r["label"], r["device"]): r for r in prewarm.hips_plan()}
+    for want in fx:
+        got = plan[(want["label"], want["device"])]
+        assert got["order"] == want["order"], want["label"]
+        assert set(want["tiles"]) <= set(got["tiles"]), (want["label"], want["device"], want["tiles"], got["tiles"])

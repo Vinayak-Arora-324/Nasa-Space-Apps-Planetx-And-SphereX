@@ -660,7 +660,23 @@ class H(BaseHTTPRequestHandler):
             return self.send_json({"state": j['state'], "progress": round(prog, 3), "tried": int(prog * 400), "total": 400, "candidates": cands})
         return self.send_json({"detail": "unknown endpoint"}, 404)
 
+    def hips(self, ep):
+        """/api/hips/<survey>/Norder<k>/Dir<d>/Npix<n>.<ext>: files from $MOCK_HIPS_DIR (same relative path under
+        <dir>/<survey>/) if set and present, else 204 + X-Upstream: unavailable, as the real proxy when every host is down."""
+        root = os.environ.get('MOCK_HIPS_DIR')
+        m = re.fullmatch(r'hips/([a-z0-9-]+)/(Norder\d+/Dir\d+/Npix\d+\.(?:jpg|png))', ep)
+        fp = os.path.join(root, m[1], m[2]) if root and m else None
+        if fp and os.path.isfile(fp):
+            data = open(fp, 'rb').read()
+            self.send_response(200); self.send_header('Content-Type', 'image/png' if fp.endswith('.png') else 'image/jpeg')
+            self.send_header('Content-Length', str(len(data))); self.send_header('Cache-Control', 'public, max-age=31536000, immutable')
+            self.send_header('X-Hips-Host', 'mock'); self.send_header('X-Hips-Fetched', time.strftime('%Y-%m-%d')); self.end_headers()
+            return self.wfile.write(data)
+        self.send_response(204); self.send_header('X-Upstream', 'unavailable'); self.send_header('Cache-Control', 'no-store')
+        self.send_header('Content-Length', '0'); self.end_headers()
+
     def api(self, ep, p):
+        if ep.startswith('hips/'): return self.hips(ep)
         if ep == 'health': return self.send_json({"ok": True})
         if ep == 'resolve':
             q = p.get('q', '').strip(); k = q.lower()

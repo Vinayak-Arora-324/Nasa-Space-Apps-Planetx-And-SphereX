@@ -1,6 +1,6 @@
 # Object framework for the 3D view (Phase 0)
 
-Status: **approved 2026-11-18** (with the decisions in §14). Phase 0 is implemented; see §15 for what changed during implementation. **Phase 1 (exoplanets, clusters) is designed in §16, approved and implemented 2026-11-18 (decisions in §16.18, implementation notes in §16.19). Phase 2 (nebulae, black holes) is designed in §17, approved and implemented 2026-11-19 (conditions in §17.16, implementation notes in §17.18). Phase 3 (the `cosmos` frame, galaxies, the Milky Way, supermassive black holes) is designed in §18, approved 2026-11-19 (decisions in §18.18) and implemented (§18.19). Phase 4 (fixes and data quality) is designed in §19, approved 2026-11-20 (decisions in §19.14) and implemented (§19.15). Phase 5 (time and behaviour: orbit animation, the general evidence rule for hosted kinds, the cluster member highlight) is designed in §20, approved 2026-11-20 (decisions in §20.17) and implemented (§20.18). Phase 6 ("Turn back the sky" on the shared catalogues, and star motion) is designed in §21, approved 2026-11-20 (decisions in §21.18) and implemented (§21.19). Phase 7 (true gravitational lensing, real image billboards, credits shown once) is designed in §22, awaiting approval (open questions in §22.15).**
+Status: **approved 2026-11-18** (with the decisions in §14). Phase 0 is implemented; see §15 for what changed during implementation. **Phase 1 (exoplanets, clusters) is designed in §16, approved and implemented 2026-11-18 (decisions in §16.18, implementation notes in §16.19). Phase 2 (nebulae, black holes) is designed in §17, approved and implemented 2026-11-19 (conditions in §17.16, implementation notes in §17.18). Phase 3 (the `cosmos` frame, galaxies, the Milky Way, supermassive black holes) is designed in §18, approved 2026-11-19 (decisions in §18.18) and implemented (§18.19). Phase 4 (fixes and data quality) is designed in §19, approved 2026-11-20 (decisions in §19.14) and implemented (§19.15). Phase 5 (time and behaviour: orbit animation, the general evidence rule for hosted kinds, the cluster member highlight) is designed in §20, approved 2026-11-20 (decisions in §20.17) and implemented (§20.18). Phase 6 ("Turn back the sky" on the shared catalogues, and star motion) is designed in §21, approved 2026-11-20 (decisions in §21.18) and implemented (§21.19). Phase 7 (true gravitational lensing, real image billboards, credits shown once) is designed in §22 and approved 2026-11-23 (decisions in §22.16).**
 
 This document defines how every kind of object gets into the 3D fly-through (`frontend/scene3d.html`): one record
 schema shared by backend and frontend, one endpoint that merges live and prebuilt sources, a frontend registry that
@@ -5734,7 +5734,7 @@ Results:
 
 ## 22. Phase 7: lensing and real images (design)
 
-Status: **designed 2026-11-23, awaiting approval** (open questions in §22.15). Sections of §1–§21 that Phase 7
+Status: **designed and approved 2026-11-23** (decisions at approval in §22.16). Sections of §1–§21 that Phase 7
 changes will carry a "Phase 7 change" note pointing here. Where this section and an earlier one disagree, this one wins.
 
 Phase 7 is the last follow-up phase of §18.16. It has two checklist items and one fix:
@@ -6459,3 +6459,23 @@ rAF, at 1280 × 800 unless stated. "Before" is `deb3dc2` on its own port. Frame 
    - *Recommendation:* leave it. Removing the repeats does not make it trivial, and counting what is drawn needs a
      debounced footer to avoid flicker during flights (§22.3.3).
    - *Alternative:* fix it in slice 0 with a 2 s hold.
+
+### 22.16 Decisions at approval (2026-11-23)
+
+The open questions of §22.15 were answered "continue with the recommendations". Each decision is folded into the
+section named; where an earlier part of §22 says otherwise, this section wins.
+
+1. **Lensing in each layer's own shader** (§22.4): a forward map for stars at their own distances, inverse maps for the
+   glow (at infinity) and the billboards (at their own distances); no post-process pass, no new render target.
+2. **Enlarged black holes bend "as seen from N times closer"** (§22.5.3): θ_E,drawn = √N · θ_E,true, tapered out between
+   3 and 6 θ_E, illustrative, hidden in the Evidence view, confined to the look's 4·px quad when capped, none when
+   marker-only. The Galactic Centre view from the Sun changes (an 83 px illustrative Einstein zone at P = 1000); this is
+   an intended difference, recorded with screenshots.
+3. **DSS2 colour** is the image survey, under the single NC rule of §22.7.2; §17.6.4's exclusion is revised. 2MASS colour
+   stays the documented fallback if the rule is ever withdrawn; SPHEREx as a second, infrared image is a later item.
+4. **Runtime proxy** `/api/hips/…` (§22.8): bytes passed through, six hosts in order, 256 MB disk cache, prewarmed
+   showcase, never a 5xx.
+5. **Image scope and foreground stars** (§22.9.4, §22.10): nebulae ≥ 10′ and galaxies ≥ 5′ with mean surface brightness
+   ≤ 24 mag/arcsec² (469 objects); 12 resident images on desktop, 4 on a phone; the ellipse mask, removal of the drawn
+   layer's ≤ 64 brightest foreground stars by a coarse-mip sample, and a card note.
+6. **§19.15's "payload, not drawn" credits stay as they are** (§22.3.3).

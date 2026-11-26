@@ -4762,7 +4762,9 @@ a headed Chromium on the real Wayland display, foreground tab, real-time rAF; 12
   buffers (up to 4 ms a frame). A full 3 × 2,000-body cone was not seen (only asteroids reach the cap); by the measured
   split (`setTime` 0.60 ms and refill 0.43 ms per 2,000 bodies) it would be about 2.7 ms, over budget. Culling
   off-screen Kepler movers or a narrower position buffer would fix it.
-- SkyBoT's total magnitude for some comets is 0.0 (C/2014 OE4), shown as-is on the card since Phase 0.
+- SkyBoT's total magnitude for some comets is 0.0 (C/2014 OE4), shown as-is on the card since Phase 0. Since
+  2026-11-26 a comet's 0.0 is read as "no magnitude" (`skybot_record`): the card has no magnitude row and the comet is
+  drawn at the default size (§22.18).
 - The time bar's status line is long; at 375 px it is capped at three lines and scrolls.
 - `scene3d.js` and the time bar's DOM have no unit tests in node; their pure parts (`scene3d-requery.js`, the line
   buffers, the time bar's text) do.
@@ -5771,7 +5773,7 @@ whole window (§22.2), so facts that only CDS serves are marked unchecked.
 | Licence rule | A single rule covers NC terms: **non-commercial and share-alike terms are accepted, labelled everywhere, and listed in LICENSE's "Before any commercial use" list**. This is the same rule as for Gaia DR3 (§18.18 item 1), and it revises §17.6.4's DSS exclusion. What share-alike and ODbL oblige is in §22.7.3. |
 | Delivery | A **runtime backend proxy**, `/api/hips/…`. It passes the tile bytes through (no decoding, no new dependency), tries the hosts in order, keeps a size-capped disk cache and prewarms the showcase objects. If every host fails it never returns a 5xx, and the procedural look stays. Shipped cutouts were rejected (about 47 MB) (§22.8). Q4. |
 | Projection | HEALPix tiles are drawn natively as 8 × 8 meshes. Each vertex is put where its sky direction, seen from the Sun, meets the object's plane: through its centre, facing the Sun. The image is therefore exact from the Sun at every depth, and clipped to the catalogue ellipse (§22.9). |
-| Off-axis | The image is full strength up to ψ = 10° (ψ is the angle at the object between the Sun and the camera) and gone at 30°. It is hidden when the camera is inside 3 semi-major axes or behind the plane. The procedural look shows through as the image fades (§22.9.3). |
+| Off-axis | The image is full strength up to ψ = 10° (ψ is the angle at the object between the Sun and the camera) and gone at 30°. It fades out as the camera comes inside 3 semi-major axes (gone at 2) and is hidden behind the plane. The procedural look shows through as the image fades (§22.9.3). |
 | Foreground stars | The image is masked to the ellipse. The drawn star layer's bright foreground stars inside the footprint are removed by sampling a coarse mip (≤ 64 stars per image). A card note covers the faint ones that remain (§22.9.4). Q5. |
 | Scope | Eligible: nebulae with a major axis ≥ 10′ (250) and galaxies ≥ 5′ with a mean surface brightness ≤ 24 mag/arcsec² (219). At most 12 images are resident on desktop and 4 on a phone, ranked by on-screen size, each needing ≥ 24 px semi-major axis on screen. The tile order is chosen so the major axis is 362–724 texture px (181–362 on a phone) (§22.10). Q5. |
 | Cards | New rows: *Image* (`measured`), *Image placement* (`illustrative`), and *Lensing* (`inferred`, true scale only). The enlargement note now covers the bending too (§22.11). |
@@ -6133,7 +6135,11 @@ A HiPS tile at order k, index n (NESTED) is a curvilinear HEALPix quad holding 5
 - A fixture of directions for ~200 (k, n, x, y) samples, made once with the `hips` package's tile WCS
   (`uv run --with hips`, kept out of `pyproject.toml`), checks it to 0.05 tile pixels. The slice also checks the result
   visually against Aladin Lite on the 2D page.
-- Each tile is drawn as an 8 × 8 grid of vertices, with texture coordinates linear in (x, y). The direction of each
+- Each tile is drawn as an 8 × 8 grid of vertices, with texture coordinates linear in (x, y), plus a margin of 4 cells
+  (half a tile) past every edge (the face formulas continued, uv from −0.5 to 1.5). The margin is drawn only for an image
+  with a lens in reach; otherwise the same vertices are drawn through an index buffer of the inner 8 × 8 cells. A pixel is
+  drawn by the tile whose texture holds its lensed source, handed over across a band of max(2 texels, 1.5 screen px) whose
+  weights sum to 1 (§22.18). The direction of each
   vertex is exact; between vertices, the texture is interpolated over 64 tile pixels. A test bounds the error at cell
   centres against the exact direction: ≤ 0.5 tile px at the orders used.
 
@@ -6162,7 +6168,8 @@ picture of a 3D object then looks increasingly wrong.
 
 - **Normal view:** image alpha = 1 − smoothstep(10°, 30°, ψ). Foreshortening is 1.5 % at 10° and 13 % at 30°.
 - **Hidden** when:
-  - the camera is within 3 semi-major axes of C (inside or close, the plane is meaningless);
+  - the camera is within 2 semi-major axes of C (inside or close, the plane is meaningless). Between 3 and 2 axes the
+    alpha is multiplied by smoothstep(2, 3, distance / a), so an object the camera arrives at (3 a, `arrivePc`) shows its image;
   - the camera is behind the plane (n̂_camera · Ĉ < 0);
   - the object's on-screen semi-major axis is below 24 px.
 - **Evidence view:** the image is shown only while the depth it lacks cannot show. An object of linear semi-major axis a
@@ -6185,6 +6192,13 @@ Off-axis, the layer's stars move with their own parallax while the image's stay 
 
 **Recommendation (Q5):** mask by the ellipse, remove the drawn layer's bright foreground stars, and add a card note for
 the rest: "Contains foreground Milky Way stars; the brightest are removed".
+
+As built (and revised on 2026-11-26, §22.18):
+- disc radius 4 px × 10^(−0.2 (m − 8)) at order 5, clamped to 2–24 px;
+- no disc for a star within 5 % of a semi-major axis of the centre: a Gaia source there is usually the object's own
+  nucleus (M110's), and removing it left a blue dot;
+- inside a disc the texture is min(level 0, mip 4 + 0.06). The blur can only take light out, and the 0.06 allowance
+  keeps the plate's grain: a plain min clipped every grain above the local mean and left dark holes across M31.
 
 Limits, which the browser check shows at M31 and the LMC:
 - the drawn layer is a 3° cone, so the LMC (10.8°) is cleaned only near the cone's centre;
@@ -6594,3 +6608,31 @@ After each slice, both suites, the rewind parity harness and `--check` on every 
   the 70 s server-down run.
 - **Gaia's ESA archive was intermittently down** ("ESDC Archives downtime") during the checks. This was upstream, not a
   regression. Star registration against Gaia stars, as opposed to XHIP, was seen only in some views.
+
+### 22.18 Fixes after the browser tour (2026-11-26)
+
+A headless tour of one object of every kind found six problems. Five are fixed; one is a data gap.
+
+- **Orion's images became flat salmon discs once flown in** (M43 and the Running Man; M42 itself was hidden).
+  - The discs are real: DSS2's tiles there are saturated, flat peach (checked by fetching the tiles).
+  - The salmon was ours. The HDR path inverted the tonemap per channel (`invT3`), which stretched a saturated colour's
+    red. The tonemap is a luminance curve, so the image is now inverted the same way: the luminance goes through `invT`
+    and the hue is kept. Saturated cores now read as the plate's own peach (M42) and white (M31's bulge).
+  - M42 was hidden because the camera arrives at 3 semi-major axes (`arrivePc`) and the image was hidden inside 3. It
+    now fades out between 3 and 2 (§22.9.3).
+- **M110's image was cut into a diamond when M31\* bent it.** The lens moved each pixel's source outside its tile, and
+  clamp-to-edge sampling repeated the edge texel. Tile meshes now run half a tile past their edges under a lens, and a
+  pixel is drawn by the tile holding its source, with a soft hand-off between tiles (§22.9.1). A first try with a quarter
+  tile left an uncovered line along one edge: M31\*'s shift there is about a quarter of a tile. A shift larger than half a
+  tile (an image right beside a lens) still leaves a gap. (Seen only with full lensing; the
+  SwiftShader fallback hides it.) This also removes the "image meshes are not grown" item of §22.17 within a tile's
+  own neighbours, but not past the image's outermost tiles.
+- **Dark holes and a salmon fringe over M31; a blue dot on M110's nucleus.** The mask's discs were up to 40 px at
+  order 5 (c Ori's covered 0.8 of the Running Man), and `min(t, blur)` darkened the sky's grain. Now: a 24 px cap, the
+  0.06 grain allowance, and no disc on the nucleus (§22.9.4).
+- **A raw HTML error page in the Gaia banner.** `archive.plain_snippet` turns an upstream error body into its
+  `<title>` or its visible text, and the page strips any markup it is still given.
+- **Stale help text:** "Stars stay at their catalogue epoch" (Phase 5) is now the Phase 6 behaviour.
+- **A comet with "Visual mag 0.0":** SkyBoT's placeholder, now no magnitude (§21.19).
+- **Not fixed: the Crab has no distance.** OpenNGC and Sharpless carry no distances for supernova remnants. A pinned
+  SNR distance catalogue (for example Ranasinghe & Leahy 2023) would be a new dataset and needs its own design.

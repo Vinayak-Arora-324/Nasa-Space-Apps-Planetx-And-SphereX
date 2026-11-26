@@ -24,7 +24,7 @@
 //   ang2pixNest(nside, raDeg, decDeg) -> int  the NESTED pixel containing a position (nside a power of two, up to 2^26)
 //   pixCornerDirs(k, n) -> [d00, d10, d11, d01]   the four corners (x, y) = (0,0), (1,0), (1,1), (0,1)
 //   tilePxRad(k) -> rad                       the angular size of one tile pixel: sqrt(4 pi / (12 * 4^(k+9)))
-//   tileMesh(k, n, grid = 8) -> { grid, dirs: Float64Array((grid+1)^2 * 3), uvs: Float32Array((grid+1)^2 * 2), indices: Uint16Array(grid^2 * 6) }
+//   tileMesh(k, n, grid = 8, margin = 0) -> { grid, margin, cells: grid + 2 margin, dirs: Float64Array((cells+1)^2 * 3), uvs: Float32Array((cells+1)^2 * 2), indices: Uint16Array(cells^2 * 6) }
 //        vertex (i, j) (i along x = columns, j along y = rows) is at index j * (grid + 1) + i, uv = (i / grid, j / grid), dir = tileDir(k, n, i/grid, j/grid).
 //   imageOrder(majorArcmin, { T = 512, kmax = 9 }) -> k      min(kmax, round(log2(T * s0 / A))), s0 = tilePxRad(0) in arcsec (412.3 "), A = major axis in arcsec; >= 0
 //   ellipseTiles(raDeg, decDeg, majorArcmin, minorArcmin, paDeg, k) -> int[]   sorted unique nested indices of the order-k tiles whose quad meets the
@@ -37,13 +37,15 @@
 //        (a, b: the linear semi-axes in the unit of P, a = |C| tan(major / 2)); the ellipse is s^2 + t^2 <= 1
 //   psiAt(C, cam) -> degrees                  the angle at C between the directions to the Sun (the origin) and to the camera
 //   imageAlpha({ psiDeg, camDist, semiMajorLin, behind, semiMajorPx, evidence, thetaA, P }) -> alpha in [0, 1]     section 22.9.3
-//        hidden (0): camDist < 3 semiMajorLin, behind, or semiMajorPx < 24. Normal view: 1 - smoothstep(10, 30, psi).
+//        hidden (0): camDist <= 2 semiMajorLin, behind, or semiMajorPx < 24; between 2 and 3 semi-major axes the alpha is multiplied by smoothstep(2, 3, camDist / semiMajorLin),
+//        so an object the autopilot stops at 3 axes (arrivePc) keeps its image and nothing pops. Normal view: 1 - smoothstep(10, 30, psi).
 //        Evidence view: shift = thetaA sin(psi) P px (thetaA: the angular semi-major axis in rad, P: px per rad); 1 - smoothstep(1, 2, shift)
 //   imageEligible(rec) -> bool                section 22.10: nebula with major >= 10'; galaxy with major >= 5' and mean surface brightness
 //        m + 2.5 log10(pi a b) <= 24 (a, b the semi-axes in arcsec, b = a without a minor axis; no magnitude -> not eligible); other kinds never
 //   starMaskDiscs(stars, C, paDeg, a, b, { max = 64 }) -> [{ id, s, t, r, mag }]     the foreground stars to blank (section 22.9.4)
 //        stars: [{ id?, mag, dir | pos }] (dir: unit vector of the star as seen from the Sun, pos: any vector from the Sun). Keeps those whose Sun-view
-//        direction lands inside the ellipse (s^2 + t^2 < 1 on the image plane), the `max` brightest (smallest mag), brightest first.
+//        direction lands inside the ellipse (s^2 + t^2 < 1 on the image plane) and outside the nucleus (s^2 + t^2 >= MASK_NUCLEUS^2: a Gaia source on a
+//        galaxy's or a nebula's core is far more often the core itself than a foreground star), the `max` brightest (smallest mag), brightest first.
 //        s, t: the plane coordinates of planeCoords; r: the disc radius in TEXTURE pixels of the image's order,
 //        r = clamp(MASK_K * 10^(-0.2 (mag - MASK_M0)), MASK_R_MIN, MASK_R_MAX). Illustrative constants, tunable.
 //   MASK_K, MASK_M0, MASK_R_MIN, MASK_R_MAX, ALPHA_*   constants
@@ -60,8 +62,8 @@ const smoothstep = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); retu
 const radec = (ra, dec) => { const r = ra * D2R, d = dec * D2R, c = Math.cos(d); return [c * Math.cos(r), c * Math.sin(r), Math.sin(d)]; };
 
 export const TILE_PX = 512;
-export const MASK_K = 4, MASK_M0 = 8, MASK_R_MIN = 2, MASK_R_MAX = 40;
-export const ALPHA_PSI0_DEG = 10, ALPHA_PSI1_DEG = 30, ALPHA_MIN_CAM_AXES = 3, ALPHA_MIN_PX = 24, ALPHA_EVIDENCE_PX0 = 1, ALPHA_EVIDENCE_PX1 = 2;
+export const MASK_K = 4, MASK_M0 = 8, MASK_R_MIN = 2, MASK_R_MAX = 24, MASK_NUCLEUS = 0.05;
+export const ALPHA_PSI0_DEG = 10, ALPHA_PSI1_DEG = 30, ALPHA_MIN_CAM_AXES = 3, ALPHA_HIDE_CAM_AXES = 2, ALPHA_MIN_PX = 24, ALPHA_EVIDENCE_PX0 = 1, ALPHA_EVIDENCE_PX1 = 2;
 
 // ---------------------------------------------------------------- HEALPix
 const JRLL = [2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4], JPLL = [1, 3, 5, 7, 0, 2, 4, 6, 1, 3, 5, 7];
@@ -137,20 +139,24 @@ export const tilePxRad = (k) => Math.sqrt(4 * Math.PI / (12 * Math.pow(4, k + 9)
 /** The tile's own angular width (rad), a nominal sqrt of its area. */
 const tileWidthRad = (k) => tilePxRad(k) * TILE_PX;
 
-/** The mesh of a tile: (grid + 1)^2 vertices with exact directions and uv = (x, y), 2 grid^2 triangles. */
-export function tileMesh(k, n, grid = 8) {
-  const m = grid + 1, dirs = new Float64Array(m * m * 3), uvs = new Float32Array(m * m * 2), indices = new Uint16Array(grid * grid * 6);
+/**
+ * The mesh of a tile: (grid + 1 + 2 margin)^2 vertices with exact directions and uv = (x, y), 2 (grid + 2 margin)^2 triangles. With margin > 0 the mesh runs
+ * `margin` cells past each edge of the tile (uv from -margin / grid to 1 + margin / grid, the HEALPix face formulas continued): the image shader draws only the
+ * pixels whose (lensed) source uv is inside [0, 1]^2, so a lens can pull light across a tile edge from the neighbouring tile's margin, with no seam.
+ */
+export function tileMesh(k, n, grid = 8, margin = 0) {
+  const cells = grid + 2 * margin, m = cells + 1, dirs = new Float64Array(m * m * 3), uvs = new Float32Array(m * m * 2), indices = new Uint16Array(cells * cells * 6);
   for (let j = 0; j < m; j++) for (let i = 0; i < m; i++) {
-    const v = j * m + i, d = tileDir(k, n, i / grid, j / grid);
+    const v = j * m + i, x = (i - margin) / grid, y = (j - margin) / grid, d = tileDir(k, n, x, y);
     dirs[v * 3] = d[0]; dirs[v * 3 + 1] = d[1]; dirs[v * 3 + 2] = d[2];
-    uvs[v * 2] = i / grid; uvs[v * 2 + 1] = j / grid;
+    uvs[v * 2] = x; uvs[v * 2 + 1] = y;
   }
   let q = 0;
-  for (let j = 0; j < grid; j++) for (let i = 0; i < grid; i++) {
+  for (let j = 0; j < cells; j++) for (let i = 0; i < cells; i++) {
     const a = j * m + i, b = a + 1, c = a + m, d = c + 1;
     indices[q++] = a; indices[q++] = b; indices[q++] = c; indices[q++] = b; indices[q++] = d; indices[q++] = c;
   }
-  return { grid, dirs, uvs, indices };
+  return { grid, margin, cells, dirs, uvs, indices };
 }
 
 // ---------------------------------------------------------------- choosing tiles
@@ -246,9 +252,10 @@ export function psiAt(C, cam) {
 
 /** Alpha of an image: section 22.9.3. */
 export function imageAlpha({ psiDeg, camDist, semiMajorLin, behind, semiMajorPx, evidence, thetaA, P }) {
-  if (behind || !(camDist >= ALPHA_MIN_CAM_AXES * semiMajorLin) || !(semiMajorPx >= ALPHA_MIN_PX)) return 0;
-  if (evidence) return 1 - smoothstep(ALPHA_EVIDENCE_PX0, ALPHA_EVIDENCE_PX1, Math.abs(thetaA * Math.sin(psiDeg * D2R) * P));
-  return 1 - smoothstep(ALPHA_PSI0_DEG, ALPHA_PSI1_DEG, psiDeg);
+  const near = smoothstep(ALPHA_HIDE_CAM_AXES, ALPHA_MIN_CAM_AXES, camDist / semiMajorLin);
+  if (behind || !(near > 0) || !(semiMajorPx >= ALPHA_MIN_PX)) return 0;
+  if (evidence) return near * (1 - smoothstep(ALPHA_EVIDENCE_PX0, ALPHA_EVIDENCE_PX1, Math.abs(thetaA * Math.sin(psiDeg * D2R) * P)));
+  return near * (1 - smoothstep(ALPHA_PSI0_DEG, ALPHA_PSI1_DEG, psiDeg));
 }
 
 // ---------------------------------------------------------------- scope
@@ -273,7 +280,7 @@ export function starMaskDiscs(stars, C, paDeg, a, b, { max = 64 } = {}) {
     const d = unit(st.dir || st.pos);
     if (dot(d, C) <= 0) continue;
     const [s, t] = planeCoords(imagePlaneVertex(d, C), C, paDeg, a, b);
-    if (s * s + t * t >= 1) continue;
+    if (s * s + t * t >= 1 || s * s + t * t < MASK_NUCLEUS * MASK_NUCLEUS) continue;
     out.push({ id: st.id, s, t, mag: st.mag, r: clamp(MASK_K * Math.pow(10, -0.2 * (st.mag - MASK_M0)), MASK_R_MIN, MASK_R_MAX) });
   }
   out.sort((p, q) => p.mag - q.mag);

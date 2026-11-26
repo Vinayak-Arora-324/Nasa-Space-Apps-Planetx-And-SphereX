@@ -64,6 +64,12 @@ test('tileMesh: layout, uv orientation and the 8 x 8 interpolation error at orde
   const d0 = tileDir(3, 100, 1 / 8, 3 / 8), v = 3 * 9 + 1;
   assert.ok(angle(d0, [m.dirs[v * 3], m.dirs[v * 3 + 1], m.dirs[v * 3 + 2]]) < 1e-15);
   assert.ok(m.indices.every((i) => i < 81));
+  // the margin: 2 cells past every edge, the face formulas continued, uv outside [0, 1]
+  const mg = tileMesh(3, 100, g, 2), w = 13;
+  assert.equal(mg.cells, 12); assert.equal(mg.dirs.length, w * w * 3); assert.equal(mg.indices.length, 144 * 6); assert.ok(mg.indices.every((i) => i < w * w));
+  assert.deepEqual([...mg.uvs.slice(0, 2)], [-0.25, -0.25]); assert.deepEqual([...mg.uvs.slice((w * w - 1) * 2)], [1.25, 1.25]);
+  const vi = (2 + 3) * w + (2 + 1);                                                // the margin mesh's (1, 3) is the plain mesh's
+  assert.ok(angle(d0, [mg.dirs[vi * 3], mg.dirs[vi * 3 + 1], mg.dirs[vi * 3 + 2]]) < 1e-15);
   for (let k = 2; k <= 9; k++) {
     let worst = 0;
     for (const n of [0, 1, 7 * 4 ** k + 5, 4 ** k + 3, 5 * 4 ** k + 4 ** k - 1, 12 * 4 ** k - 1, 3 * 4 ** k + 4 ** k / 2, 9 * 4 ** k + 13 % 4 ** k]) {
@@ -165,7 +171,9 @@ test('psiAt and imageAlpha: the fade and the hide rules', () => {
   assert.equal(imageAlpha({ ...base, psiDeg: 10 }), 1);
   assert.equal(imageAlpha({ ...base, psiDeg: 30 }), 0);
   assert.ok(Math.abs(imageAlpha({ ...base, psiDeg: 20 }) - 0.5) < 1e-12);
-  assert.equal(imageAlpha({ ...base, camDist: 14.9 }), 0); assert.equal(imageAlpha({ ...base, camDist: 15 }), 1);
+  // nearer than 3 semi-major axes it fades out, gone at 2 (the camera arrives at 3 a: the image is whole there)
+  assert.equal(imageAlpha({ ...base, camDist: 15 }), 1); assert.equal(imageAlpha({ ...base, camDist: 10 }), 0); assert.equal(imageAlpha({ ...base, camDist: 9 }), 0);
+  assert.ok(Math.abs(imageAlpha({ ...base, camDist: 12.5 }) - 0.5) < 1e-12); assert.ok(imageAlpha({ ...base, camDist: 14.95 }) > 0.99);
   assert.equal(imageAlpha({ ...base, behind: true }), 0);
   assert.equal(imageAlpha({ ...base, semiMajorPx: 23.9 }), 0); assert.equal(imageAlpha({ ...base, semiMajorPx: 24 }), 1);
   // Evidence: M31 (thetaA 0.026, P 1000): 26 px * sin(psi): full at <= 1 px
@@ -209,12 +217,15 @@ test('starMaskDiscs: the brightest stars inside the ellipse, by magnitude', () =
   const a = D * Math.tan(major * D2R / 120), b = D * Math.tan(minor * D2R / 120);
   const B = skyBasis(C), dirAt = (s, t) => { const mh = [0, 1, 2].map((i) => Math.cos(pa * D2R) * B.north[i] + Math.sin(pa * D2R) * B.east[i]), nh = [0, 1, 2].map((i) => -Math.sin(pa * D2R) * B.north[i] + Math.cos(pa * D2R) * B.east[i]); const p = C.map((x, i) => x + s * a * mh[i] + t * b * nh[i]); const l = Math.hypot(...p); return p.map((x) => x / l); };
   const stars = [{ id: 'in-bright', mag: 3, dir: dirAt(0.2, 0.1) }, { id: 'in-faint', mag: 12, dir: dirAt(-0.5, 0.3) }, { id: 'out', mag: 1, dir: dirAt(1.2, 0) }, { id: 'out-minor', mag: 2, dir: dirAt(0, 1.3) },
-    { id: 'behind', mag: 0, dir: C.map((x) => -x / D) }, { id: 'mid', mag: 8, pos: dirAt(0, 0).map((x) => x * 50) }];
+    { id: 'behind', mag: 0, dir: C.map((x) => -x / D) }, { id: 'mid', mag: 8, pos: dirAt(0.1, 0.05).map((x) => x * 50) }];
   for (let i = 0; i < 100; i++) stars.push({ id: 'f' + i, mag: 14 + i / 10, dir: dirAt(((i * 37) % 100) / 100 - 0.5, ((i * 53) % 100) / 100 - 0.5) });
   const r = starMaskDiscs(stars, C, pa, a, b);
   assert.equal(r.length, 64); assert.deepEqual(r.slice(0, 3).map((d) => d.id), ['in-bright', 'mid', 'in-faint']);
   assert.ok(!r.some((d) => ['out', 'out-minor', 'behind'].includes(d.id)));
-  assert.ok(Math.abs(r[0].s - 0.2) < 1e-3 && Math.abs(r[0].t - 0.1) < 1e-3);              // gnomonic: close to the construction (the points are on the plane already)
+  assert.ok(Math.abs(r[0].s - 0.2) < 1e-3 && Math.abs(r[0].t - 0.1) < 1e-3);
+  // a star on the nucleus (inside 5 % of a) is never masked: it is the object's own light (M110's nucleus, Phase 7 tour)
+  const nuc = starMaskDiscs([{ id: 'nucleus', mag: 1, dir: dirAt(0.03, 0.01) }, { id: 'just-out', mag: 2, dir: dirAt(0.06, 0) }], C, pa, a, b);
+  assert.deepEqual(nuc.map((d) => d.id), ['just-out']);              // gnomonic: close to the construction (the points are on the plane already)
   assert.ok(r.every((d, i) => i === 0 || d.mag >= r[i - 1].mag));
   assert.equal(starMaskDiscs(stars, C, pa, a, b, { max: 2 }).length, 2);
   // radius by magnitude, clamped

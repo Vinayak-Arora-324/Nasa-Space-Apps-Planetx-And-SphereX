@@ -399,7 +399,9 @@ test('image shaders: the IMAGE program lenses like the nebulae, reads the tile t
   assert.match(S.IMAGE_FS, /uniform vec4 u_lens\[12\];/); assert.match(S.IMAGE_FS, /lensShift\(v_rho\)/); assert.match(S.IMAGE_FS, /dFdx\(v_uv\)/); assert.match(S.IMAGE_FS, /dFdx\(v_st\)/);
   assert.match(S.IMAGE_FS, /textureGrad\(u_tex, uv, ux, uy\)/); assert.match(S.IMAGE_FS, /textureLod\(u_tex, uv, 4\.0\)/);
   assert.match(S.IMAGE_FS, /uniform vec3 u_mask\[64\];/); assert.match(S.IMAGE_FS, /for \(int i = 0; i < 64; i\+\+\)/); assert.match(S.IMAGE_FS, /smoothstep\(0\.9, 1\.0, rho\)/, 'the soft outer 10 %');
-  assert.match(S.IMAGE_FS, /#ifdef LDR/); assert.match(S.IMAGE_FS, /invT3\(a\)/);
+  assert.match(S.IMAGE_FS, /#ifdef LDR/); assert.doesNotMatch(S.IMAGE_FS, /invT3\(a\)/, 'per-channel inverse stretched the hue'); assert.match(S.IMAGE_FS, /invT\(pow\(Y, 1\.0\/2\.2\)\)\/Y/, 'the luminance goes through invT, the hue is kept');
+  assert.match(S.IMAGE_FS, /clamp\(\(uv \+ e\)\/\(2\.0\*e\), 0\.0, 1\.0\)\*clamp\(\(1\.0 \+ e - uv\)\/\(2\.0\*e\), 0\.0, 1\.0\)/, 'a pixel is drawn by the tile holding its source, handed over in a band');
+  assert.match(S.IMAGE_FS, /float k = clip\*u_alpha\*own\.x\*own\.y;/);
   for (const n of ['u_vp', 'u_tex', 'u_alpha', 'u_black', 'u_gain', 'u_ba', 'u_maskN', 'u_mask', 'u_lens', 'u_lensCount', 'u_res', 'u_tan', 'u_v2w']) assert.ok(S.IMAGE_UNIFORMS.includes(n), n);
   assert.ok(lensScene().sc.prog.image, 'the program is built with the others');
 });
@@ -453,27 +455,29 @@ test('the procedural look gives way by the image alpha: 1 - 0.95 x alpha, and th
   log.length = 0; sc.evidence = true; sc._drawNebulae([neb], false); assert.equal(log.find((c) => c[0] === 'bufferData')[2][7], 1);
 });
 
-test('an image tile is drawn as an 8 x 8 mesh on the image plane: 81 vertices of 11 floats, camera-relative, with the item\'s rho, additively', () => {
+test('an image tile is drawn as an 8 x 8 mesh with a 4-cell margin on the image plane: 17 x 17 vertices of 11 floats, the margin only under a lens, camera-relative, with the item\'s rho, additively', () => {
   const { sc, log } = imgScene(), m = m31();
   sc._visAll = [m.e]; sc.images = fakeImages(); sc.pxPerRad = 1000;
   const item = imgItem(m, [0, 0, 0]); sc._lensFrame = sc._lensFrameOf([]);
   sc._imgA = sc._imageFrame([item]); assert.equal(sc._imgDraw.length, 1);
   log.length = 0; sc._drawImages();
   const buf = log.find((c) => c[0] === 'bufferData' && c[1] === 'ARRAY_BUFFER'), data = buf[2];
-  assert.equal(data.length, 81 * 11); assert.ok(log.some((c) => c[0] === 'drawElements' && c[2] === 384 && c[3] === 'UNSIGNED_SHORT'));
+  assert.equal(data.length, 289 * 11); assert.ok(log.some((c) => c[0] === 'drawElements' && c[2] === 64 * 6 && c[3] === 'UNSIGNED_SHORT'), 'no lens: the tile\'s own 8 x 8 cells');
   const dir = [0, 1, 2].map((i) => Math.fround(data[i])); const L = Math.hypot(...dir);
   assert.ok(L > m.D * 0.99, 'on the plane through the centre: |P| >= |C|');
   // every vertex satisfies (P - C) . C^ = 0, to float32 rounding
   const cu = m.galPc.map((x) => x / m.D);
-  for (const v of [0, 40, 80]) { const P = [0, 1, 2].map((i) => data[v * 11 + i]); const off = (P[0] - m.galPc[0]) * cu[0] + (P[1] - m.galPc[1]) * cu[1] + (P[2] - m.galPc[2]) * cu[2]; assert.ok(Math.abs(off) < 2, `vertex ${v} off the plane by ${off} pc`); }
+  for (const v of [0, 144, 288]) { const P = [0, 1, 2].map((i) => data[v * 11 + i]); const off = (P[0] - m.galPc[0]) * cu[0] + (P[1] - m.galPc[1]) * cu[1] + (P[2] - m.galPc[2]) * cu[2]; assert.ok(Math.abs(off) < 2, `vertex ${v} off the plane by ${off} pc`); }
   assert.deepEqual([...data.subarray(7, 11)], [0, 0, 0, 0], 'no lens: rho 0');
-  assert.equal(data[3], 0); assert.equal(data[4], 0); assert.equal(data[80 * 11 + 3], 1); assert.equal(data[80 * 11 + 4], 1);   // uv from (0,0) to (1,1)
+  assert.equal(data[3], -0.5); assert.equal(data[4], -0.5); assert.equal(data[288 * 11 + 3], 1.5); assert.equal(data[288 * 11 + 4], 1.5);   // uv from (-0.5,-0.5) to (1.5,1.5): the tile is (0,0) to (1,1), plus the margin
+  assert.equal(data[(4 * 17 + 4) * 11 + 3], 0); assert.equal(data[(12 * 17 + 12) * 11 + 4], 1);
   const al = log.find((c) => c[0] === 'uniform1f' && c[1].name === 'u_alpha'); assert.equal(al[2], 1);
   assert.ok(log.some((c) => c[0] === 'uniform4fv' && c[1].name === 'u_lens') && log.some((c) => c[0] === 'uniform1i' && c[1].name === 'u_maskN'));
   assert.ok(Math.abs(L - Math.hypot(...imagePlaneVertex([0, 0, 1], [0, 0, 1])) ) >= 0);
   // with a lens in reach the vertices carry its rho
   log.length = 0; sc._lensFrame = sc._lensFrameOf([lensItem(80, { rel: [m.dir[0] * 1000, m.dir[1] * 1000, m.dir[2] * 1000] })]); sc._drawImages();
   const d2 = log.find((c) => c[0] === 'bufferData' && c[1] === 'ARRAY_BUFFER')[2]; assert.ok(d2[7] > 0, 'rho of lens 0');
+  assert.ok(log.some((c) => c[0] === 'drawElements' && c[2] === 256 * 6), 'under a lens the whole margin mesh is drawn');
 });
 
 test('?images=0 makes no request: the manager is off, no frame wants or draws an image', async () => {
@@ -494,7 +498,7 @@ test('?images=0 makes no request: the manager is off, no frame wants or draws an
 });
 
 test('no seam between tiles: the mask radius is an angle (the same at every order), the blur never lifts the sky, and neighbouring tiles agree on their shared edge', () => {
-  assert.match(S.IMAGE_FS, /min\(t, textureLod\(u_tex, uv, 4\.0\)\.rgb\)/, 'the mask can only remove light');
+  assert.match(S.IMAGE_FS, /min\(t, textureLod\(u_tex, uv, 4\.0\)\.rgb \+ 0\.06\)/, 'the mask can only remove light, and keeps the grain');
   assert.doesNotMatch(S.IMAGE_FS, /u_tile|u_order/, 'no per-tile uniform: everything but the texture is per image');
   // order 5 tiles 5359 and 5701 (M42) share an edge; their vertices there have the same plane position, plane coordinates and uv-edge
   const { sc } = imgScene(), D = 1300, ra = 83.82, dec = -5.39, c = Math.cos(dec * Math.PI / 180);
@@ -504,7 +508,9 @@ test('no seam between tiles: the mask radius is an angle (the same at every orde
     return sc._imageGeo({ id: 'm42', Cpc: dir.map((x) => x * D) }); };
   const g = mk(5), A = g.tiles.get(5359), B = g.tiles.get(5701);
   let shared = 0;
+  const inside = (T, i) => T.uv[2 * i] >= 0 && T.uv[2 * i] <= 1 && T.uv[2 * i + 1] >= 0 && T.uv[2 * i + 1] <= 1;   // the margins overlap; the tiles' own edges are shared
   for (let i = 0; i < A.cnt; i++) for (let j = 0; j < B.cnt; j++) {
+    if (!inside(A, i) || !inside(B, j)) continue;
     const d = Math.hypot(A.P[3 * i] - B.P[3 * j], A.P[3 * i + 1] - B.P[3 * j + 1], A.P[3 * i + 2] - B.P[3 * j + 2]);
     if (d < 1e-6) { shared++; assert.ok(Math.hypot(A.st[2 * i] - B.st[2 * j], A.st[2 * i + 1] - B.st[2 * j + 1]) < 1e-5, 'same plane coordinates, so the same clip alpha'); }
   }

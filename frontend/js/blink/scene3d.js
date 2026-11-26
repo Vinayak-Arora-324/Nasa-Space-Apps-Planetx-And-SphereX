@@ -67,6 +67,16 @@ const BB_GLOW_K = 0.08, BB_GLOW_MAX = 0.16, BB_RING = 0.4;
 // display level the brightest value maps to (below 1: the DSS saturates star cores, and a full-white core would bloom), IMG_DARKEN the share of the procedural look taken
 // away by a fully drawn image (the look is multiplied by 1 - IMG_DARKEN x the image's alpha, so it comes back as the image fades).
 const IMG_BLACK = 0.03, IMG_GAIN = 0.9, IMG_DARKEN = 0.95, IMG_VERTEX_FLOATS = 11, IMG_MASK_MAX = 64;
+// each tile's mesh runs this many of its 8 cells past every edge (half a tile), so a lens can pull a neighbouring tile's light across the edge (IMAGE_FS draws a pixel
+// from the tile holding its source). M31*'s shift at M110 is about a quarter of a tile: a 2-cell margin left an uncovered line along the edge. Only an image with a lens
+// in reach draws the margin (4x the area, the lens loop on each fragment); otherwise the inner 8 x 8 cells of the same vertices are drawn.
+const IMG_MESH_GRID = 8, IMG_MESH_MARGIN = 4, IMG_MESH_INDICES = (IMG_MESH_GRID + 2 * IMG_MESH_MARGIN) ** 2 * 6, IMG_MESH_INNER = IMG_MESH_GRID ** 2 * 6;
+function innerIndices(full) {   // the triangles of the tile's own cells, in the margin mesh's vertex numbering
+  const cells = IMG_MESH_GRID + 2 * IMG_MESH_MARGIN, out = new Uint16Array(IMG_MESH_INNER);
+  let q = 0;
+  for (let j = IMG_MESH_MARGIN; j < IMG_MESH_MARGIN + IMG_MESH_GRID; j++) for (let i = IMG_MESH_MARGIN; i < IMG_MESH_MARGIN + IMG_MESH_GRID; i++) out.set(full.subarray((j * cells + i) * 6, (j * cells + i) * 6 + 6), (q++) * 6);
+  return out;
+}
 // starMaskDiscs gives each disc radius in texture pixels; a star's blob is a fixed ANGLE on the plate, not a fixed number of pixels, so the pixels are those of this reference order (12.9 arcsec),
 // whatever order the image is at (at order 2 a pixel is 103 arcsec: radii in its own pixels were degrees wide and lifted the sky in a grey wedge).
 const IMG_MASK_REF_ORDER = 5;
@@ -285,7 +295,9 @@ export class Scene3D {
     if (this.mwImg) this._uploadSky();
     this.vaoEmpty = this.hdr ? this.hdr.vao : gl.createVertexArray();
     this.dynBuf = { stars: gl.createBuffer(), points: gl.createBuffer(), bb: gl.createBuffer(), nebula: gl.createBuffer(), galaxy: gl.createBuffer(), lens: gl.createBuffer(), image: gl.createBuffer() };
-    this.imgIbo = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.imgIbo); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, tileMesh(0, 0, 8).indices, gl.STATIC_DRAW);
+    const imgIdx = tileMesh(0, 0, IMG_MESH_GRID, IMG_MESH_MARGIN).indices;
+    this.imgIbo = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.imgIbo); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, imgIdx, gl.STATIC_DRAW);
+    this.imgIboInner = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.imgIboInner); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, innerIndices(imgIdx), gl.STATIC_DRAW);
     this._imgGeo = new Map(); if (this.images) this.images.reset();   // the textures belonged to the old context
     this.maxPt = gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE)[1];
     this.gpu = {};
@@ -1691,7 +1703,7 @@ export class Scene3D {
       const Cl = Math.hypot(...w.Cpc), a = Cl * a0, b = plan.paDeg == null || !(plan.minorArcmin > 0) ? a : Cl * Math.tan(plan.minorArcmin * D2R / 120), pa = plan.paDeg == null ? 0 : plan.paDeg;
       const tiles = new Map();
       for (const n of plan.tiles) {
-        const m = tileMesh(plan.k, n, 8), cnt = m.dirs.length / 3, P = new Float64Array(m.dirs.length), st = new Float32Array(cnt * 2);
+        const m = tileMesh(plan.k, n, IMG_MESH_GRID, IMG_MESH_MARGIN), cnt = m.dirs.length / 3, P = new Float64Array(m.dirs.length), st = new Float32Array(cnt * 2);
         for (let v = 0; v < cnt; v++) {
           const p = imagePlaneVertex([m.dirs[3 * v], m.dirs[3 * v + 1], m.dirs[3 * v + 2]], w.Cpc), s = planeCoords(p, w.Cpc, pa, a, b);
           P[3 * v] = p[0]; P[3 * v + 1] = p[1]; P[3 * v + 2] = p[2]; st[2 * v] = s[0]; st[2 * v + 1] = s[1];
@@ -1729,7 +1741,7 @@ export class Scene3D {
     if (!this._imgDraw.length) return;
     const gl = this.gl, pr = this.prog.image, cam = this.cam, F32 = Float32Array, IV = IMG_VERTEX_FLOATS, rhos = [0, 0, 0, 0];
     gl.useProgram(pr.p);
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.dynBuf.image); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.imgIbo);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.dynBuf.image);
     const st = 4 * IV;
     gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, st, 0);
     gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 2, gl.FLOAT, false, st, 12);
@@ -1744,6 +1756,8 @@ export class Scene3D {
       if (!tiles) continue;
       const g = this._imageGeo(w), upc = w.upc;
       this._lensRhos(w.it, rhos);
+      const lensed = rhos.some((r) => r > 0);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, lensed ? this.imgIbo : this.imgIboInner);
       gl.uniform1f(pr.u.u_alpha, w.alpha); gl.uniform1f(pr.u.u_ba, g.ba);
       gl.uniform1i(pr.u.u_maskN, g.maskN); gl.uniform3fv(pr.u.u_mask, g.mask);
       for (const t of tiles) {
@@ -1758,7 +1772,7 @@ export class Scene3D {
         }
         gl.bufferData(gl.ARRAY_BUFFER, data, gl.STREAM_DRAW);
         gl.bindTexture(gl.TEXTURE_2D, t.tex);
-        gl.drawElements(gl.TRIANGLES, 8 * 8 * 6, gl.UNSIGNED_SHORT, 0);
+        gl.drawElements(gl.TRIANGLES, lensed ? IMG_MESH_INDICES : IMG_MESH_INNER, gl.UNSIGNED_SHORT, 0);
       }
     }
     gl.disableVertexAttribArray(3);

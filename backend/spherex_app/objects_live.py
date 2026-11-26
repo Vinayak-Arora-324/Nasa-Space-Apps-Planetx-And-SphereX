@@ -254,6 +254,10 @@ def skybot_record(obj: dict, body: dict, mjd: float, jd: float) -> dict | None:
     else:
         return None
     vmag = body["vmag"]
+    if kind == "comet" and vmag == 0.0:
+        # SkyBoT writes 0.0 for a comet without magnitude parameters (P/2019 GG21, C/2014 OE4): a placeholder,
+        # not a measurement, so the card says n/a and the point is not drawn as bright as Vega
+        vmag = None
     vsrc = f"{SKYBOT_SRC} (total magnitude)" if kind == "comet" else SKYBOT_SRC
     props = {}
     if obj.get("class"):

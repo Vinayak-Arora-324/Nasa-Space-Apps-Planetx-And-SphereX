@@ -325,7 +325,8 @@ async function loadStars() {
     }
     gaiaState = 'ok';
   } catch (e) {
-    gaiaState = 'error'; gaiaError = e.message || String(e);
+    // never show markup from an upstream error page: keep the plain text, short
+    gaiaState = 'error'; gaiaError = String(e.message || e).replace(/<[^>]*>?/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 240);
     scene.endIntro();
   } finally {
     if (scene.introWaiting) scene.endIntro();   // no Gaia stars in the payload: nothing to reveal

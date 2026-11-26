@@ -234,6 +234,15 @@ def test_comet_magnitude_is_labelled_total():
     assert r["props"]["vmag"]["src"] == "IMCCE SkyBoT (total magnitude)"
 
 
+def test_comet_zero_magnitude_is_a_placeholder():
+    # SkyBoT gives 0.0 for a comet with no magnitude parameters (P/2019 GG21): no vmag and no render magnitude
+    r = _rec(_obj(name="P/2019 GG21", **{"class": "Comet"}, vmag=0.0))
+    assert "vmag" not in r["props"] and r["render"] == {}
+    assert objects.validate_record(r) == []
+    # an asteroid's 0.0 is left alone (no asteroid is that bright, but the rule is about comets only)
+    assert _rec(_obj(number=9, name="Metis", vmag=0.0))["props"]["vmag"]["v"] == 0.0
+
+
 # --- skybot source (stubbed service) ----------------------------------------------------------
 
 def _fake_skybot(objs=None, exc=None, seen=None):

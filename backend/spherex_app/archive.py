@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import collections
 import csv
+import html
 import io
 import logging
 import random
@@ -23,6 +24,22 @@ log = logging.getLogger("spherex_app.archive")
 
 class UpstreamError(RuntimeError):
     pass
+
+
+def plain_snippet(body: str, limit: int = 160) -> str:
+    """A short plain-text reading of an upstream error body: an HTML error page becomes its <title>
+    (or its visible text), never raw markup, so the message is safe to show in the interface."""
+    text = body or ""
+    if "<" in text:
+        m = re.search(r"<title[^>]*>(.*?)</title>", text, re.S | re.I)
+        if m and m.group(1).strip():
+            text = m.group(1)
+        else:
+            text = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", text, flags=re.S | re.I)
+            text = re.sub(r"<[^>]*>?", " ", text)
+        text = html.unescape(text)
+    text = re.sub(r"\s+", " ", text).strip()
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 
 class _Retryable(Exception):
@@ -124,7 +141,7 @@ def _check_status(r: httpx.Response, body: bytes | None = None) -> None:
     if r.status_code >= 500 or r.status_code == 429:
         raise _Retryable(f"HTTP {r.status_code}")
     if r.status_code >= 400:
-        snippet = (body or b"")[:200].decode("utf-8", "replace")
+        snippet = plain_snippet((body or b"")[:4000].decode("utf-8", "replace"))
         raise UpstreamError(f"HTTP {r.status_code} {snippet}".strip())
 
 
@@ -161,7 +178,10 @@ async def tap_csv(url: str, adql: str, *, irsa: bool, what: str,
     if text.lstrip().startswith("<"):
         # VOTable error document
         m = re.search(r"<INFO[^>]*name=\"QUERY_STATUS\"[^>]*>(.*?)</INFO>", text, re.S)
-        raise UpstreamError(f"{what}: {m.group(1).strip() if m else text[:200]}")
+        if m:
+            raise UpstreamError(f"{what}: {plain_snippet(m.group(1))}")
+        page = plain_snippet(text)
+        raise UpstreamError(f"{what}: the service returned an error page" + (f" ({page})" if page else ""))
     return list(csv.DictReader(io.StringIO(text)))
 
 

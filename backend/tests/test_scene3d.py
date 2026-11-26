@@ -516,3 +516,23 @@ def test_adql_selects_pm_and_rv():
         assert "g.pmra, g.pmdec, g.radial_velocity" in q
     assert "gaiadr3.gaia_source" in config.ARI3D_ADQL and "gaiaedr3_complements.distances" in config.ARI3D_ADQL
     assert "ORDER BY phot_g_mean_mag" in config.ARI3D_ADQL
+
+
+# --- upstream error pages reach the interface as plain text ------------------------------------
+
+def test_upstream_error_pages_become_plain_text(monkeypatch):
+    from spherex_app import archive
+    page = ('<!doctype html> <html lang="en"> <head> <meta charset="utf-8">'
+            '<title>503 Service Unavailable</title></head><body><h1>Down</h1></body></html>')
+    assert archive.plain_snippet(page) == "503 Service Unavailable"
+    assert archive.plain_snippet('<!doctype html> <html lang="en"> <head> <meta charset') == ""
+    assert archive.plain_snippet("<p>Oops &amp; down</p><script>var a = 1</script>") == "Oops & down"
+    assert len(archive.plain_snippet("x" * 500)) == 160
+
+    async def html_page(*_a, **_k):
+        return page
+    monkeypatch.setattr(archive, "get_text", html_page)
+    with pytest.raises(UpstreamError) as ei:
+        asyncio.run(archive.tap_csv("https://example.invalid/tap", "SELECT 1", irsa=False, what="Gaia TAP (ESA)"))
+    msg = str(ei.value)
+    assert "<" not in msg and msg == "Gaia TAP (ESA): the service returned an error page (503 Service Unavailable)"

@@ -1590,14 +1590,15 @@ export class Scene3D {
     cands.slice(0, 16).forEach((c, k) => {
       skip[k] = c.idx;
       const md = this._modelFor(c.idx), rel = F.relFromCam(cam, c.pc), dist = Math.hypot(...rel);
-      const distAu = cam.frame === 'system' ? dist : dist * AU_PER_PC, rAu = md.radiusAu;
+      const toAu = AU_PER_PC / F.unitsPerPc(cam);
+      const distAu = dist * toAu, rAu = md.radiusAu;
       const angPx = M.angRadius(rAu, distAu) * this.pxPerRad, s = M.sphereWeight(angPx);
       const inside = distAu < rAu * 1.001;
       this.dyn.set(c.idx, angPx);
       const wPoint = inside ? 0 : 1 - s;
       const col = this.st.gal.subarray(SF * c.idx + 4, SF * c.idx + 7);
       dynStars.push(rel[0], rel[1], rel[2], this.st.gal[SF * c.idx + 3], col[0] * wPoint, col[1] * wPoint, col[2] * wPoint, 0, 0, 0);   // exact position at the clock's date: no velocity
-      if (s > 0 && !inside) bodies.push({ kind: 0, rel, dist: distAu, rAu, s, md, idx: c.idx, units: cam.frame === 'system' ? 1 : AU_PER_PC });
+      if (s > 0 && !inside) bodies.push({ kind: 0, rel, dist: distAu, rAu, s, md, idx: c.idx, units: toAu });
     });
     this._lens = new Map([...lens, ...lens.markerOnly].map((it) => [it.id, it]));   // the card reads enlarged / factor / truePx / markerOnly / parentName
     for (const it of lens) if (!it.bendOnly) this.dyn.set(it.id, it.px);   // the pick reach and the selection ring follow the drawn size (a bend-only lens of the Evidence view keeps its marker's reach)
@@ -2202,7 +2203,8 @@ export class Scene3D {
   }
   _drawBody(b, t) {
     const gl = this.gl, pr = this.prog.body, u = pr.u;
-    const cv = M.rotateView(this.R, b.rel).map((v) => v / b.rAu);
+    const scale = (b.units || 1) / b.rAu;
+    const cv = M.rotateView(this.R, b.rel).map((v) => v * scale);
     const ev = this.evidence;
     const sp = b.kind === 1 ? b.e.spec.sphere(b.e.o, { evidence: ev }) : null;   // rgb, pole, features, ext of a sphere kind
     const vis = b.kind === 1 ? planetVisual(b.e.o.name) : null;

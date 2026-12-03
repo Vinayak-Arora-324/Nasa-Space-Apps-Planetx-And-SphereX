@@ -518,3 +518,25 @@ test('no seam between tiles: the mask radius is an angle (the same at every orde
   // the mask radius in semi-major axes does not depend on the image's order
   const r5 = mk(5).rPerPx, r2 = mk(2).rPerPx; assert.equal(r5, r2);
 });
+
+test('_drawBody scales star rel by b.units so galaxy-frame spheres match system-frame scale', () => {
+  const { sc, log } = lensScene();
+  sc.R = M.lookRotation([1, 0, 0]);
+  sc.tanX = 0.6; sc.tanY = 0.45; sc.expo = 1; sc.limit = 6;
+  sc.st = { gal: new Float32Array([0, 0, 0, -5.5, 1, 0.7, 0.5, 0, 0, 0]), meta: [{}], n: 1 };
+  const md = { teff: { v: 3600 }, radiusRsun: { v: 700 }, lumLsun: { v: 1e5 }, rgb: [1, 0.65, 0.45], limbU: 0.75, radiusAu: 700 * 0.00465047, isGiant: true, isWhiteDwarf: false };
+  const distPc = 0.025, distAu = distPc * F.AU_PER_PC;
+  const drawAndGet = (body) => {
+    log.length = 0;
+    sc._drawBody(body, 0);
+    const uC = log.find((c) => c[0] === 'uniform3f' && c[1].name === 'u_c');
+    const uRect = log.find((c) => c[0] === 'uniform4f' && c[1].name === 'u_rect');
+    return { uC: uC && uC.slice(2), uRect: uRect && uRect.slice(2) };
+  };
+  const sys = drawAndGet({ kind: 0, rel: [distAu, 0, 0], dist: distAu, rAu: md.radiusAu, s: 1, md, idx: 0, units: 1 });
+  const galB = drawAndGet({ kind: 0, rel: [distPc, 0, 0], dist: distAu, rAu: md.radiusAu, s: 1, md, idx: 0, units: F.AU_PER_PC });
+  assert.ok(sys.uC && galB.uC, 'both frames draw the star impostor');
+  for (let k = 0; k < 3; k++) assert.ok(Math.abs(galB.uC[k] - sys.uC[k]) < 1e-9, `u_c[${k}] matches across frames`);
+  for (let k = 0; k < 4; k++) assert.ok(Math.abs(galB.uRect[k] - sys.uRect[k]) < 1e-9, `u_rect[${k}] matches across frames`);
+  assert.ok(Math.abs(Math.hypot(...galB.uC) - distAu / md.radiusAu) < 1e-6, 'u_c length is true distance in stellar radii');
+});

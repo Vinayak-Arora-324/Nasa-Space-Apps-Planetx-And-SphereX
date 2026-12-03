@@ -148,7 +148,7 @@ out vec4 v_psf;                                              // core sigma, wing
 // One point-spread function for every star, as in a real eye or camera: a tight core plus faint power-law wings
 // (Moffat, beta 1.5, so ~r^-3). Brightness only scales it. A faint star is a dim point; a bright one saturates its core
 // and lights up more of its wings, so it looks bigger exactly the way a bright star does in a photograph.
-const float WING = 0.05, WING_R = 2.0, VISIBLE = 0.01;      // wing peak (of the core's), wing scale (CSS px), cut-off
+const float WING = 0.075, WING_R = 2.1, VISIBLE = 0.01;      // wing peak (of the core's), wing scale (CSS px), cut-off
 void main(){
   for (int i = 0; i < 16; i++) if (gl_VertexID == u_skip[i]) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 0.0; v_col = vec3(0.0); v_amp = 0.0; v_psf = vec4(1.0); return; }
   vec3 rel = a_pos + a_vel*u_dtYears - u_eye;
@@ -249,7 +249,7 @@ float erfA(float x){                                         // Winitzki: erf to
   return sign(x)*sqrt(1.0 - exp(-x2*(1.2732395 + ax2)/(1.0 + ax2)));
 }
 float boxG(float x, float k){ return erfA((x + 0.5)*k) - erfA((x - 0.5)*k); }
-const float WING = 0.05;                                     // must match STAR_VS
+const float WING = 0.075;                                    // must match STAR_VS
 void main(){
   vec2 d = (gl_PointCoord - 0.5)*v_psf.w;                   // offset from the star in device px (sub-pixel exact)
   float k = 0.70710678/v_psf.x, c0 = boxG(0.0, k);
@@ -303,14 +303,19 @@ void main(){
 }`;
 export const BODY_FS = `#version 300 es
 precision highp float;
+precision highp sampler2D;
 in vec2 v_ndc;
 out vec4 o;
-uniform vec2 u_tan;
-uniform vec3 u_c, u_col, u_light, u_pole;
-uniform mat3 u_v2w;
+uniform vec2 u_tan, u_ringR;
+uniform vec3 u_c, u_col, u_light, u_pole, u_atmCol, u_lightCol, u_exoA, u_exoB, u_exoC;
+uniform mat3 u_v2w, u_body;
 uniform int u_kind;                       // 0 star, 1 planet
 uniform float u_u, u_surf, u_glow, u_time, u_evid, u_w, u_ext, u_pix, u_ring, u_band, u_atm;
 uniform float u_gran, u_gamp, u_spots, u_seed;   // granule size (stellar radii), granulation contrast, starspots on/off, per-star seed
+uniform vec4 u_texFlags;                  // x hasTex, y hasClouds, z hasNight, w hasRingTex
+uniform vec4 u_pMat;                      // x bump, y ocean, z rough, w atmAmp
+uniform vec4 u_exo;                       // x archetype (0 off, 1 lava, 2 rocky, 3 temperate, 4 subneptune, 5 gasgiant), y seed, z heat, w param
+uniform sampler2D u_tex, u_clouds, u_night, u_ringTex;
 ${TONE_GLSL}
 float hash(vec3 p){ p = fract(p*0.3183099 + 0.1); p *= 17.0; return fract(p.x*p.y*p.z*(p.x + p.y + p.z)); }
 float vnoise(vec3 x){
@@ -364,6 +369,57 @@ float starspots(vec3 s, float fp){
   }
   return I;
 }
+// Orthonormal octave rotation matrix so 3D fBM has no grid-aligned artefacts.
+const mat3 FBM_ROT = mat3(0.00, 0.80, 0.60, -0.80, 0.36, -0.48, -0.60, -0.48, 0.64);
+float fbm3(vec3 p){
+  float v = 0.0, a = 0.5;
+  for (int i = 0; i < 3; i++) { v += a*vnoise(p); p = FBM_ROT*p*2.03 + vec3(11.3, 7.1, 5.7); a *= 0.5; }
+  return v/0.875;
+}
+float fbm5(vec3 p){
+  float v = 0.0, a = 0.5;
+  for (int i = 0; i < 5; i++) { v += a*vnoise(p); p = FBM_ROT*p*2.04 + vec3(13.1, 7.7, 5.3); a *= 0.5; }
+  return v/0.96875;
+}
+// Procedural impact crater field in 3D: bowl depression + raised rim around Worley cell centres.
+float craterLayer(vec3 p){
+  vec3 w = worley(p, 0.0);
+  float r = w.x;
+  float mask = step(0.42, w.z);
+  float bowl = -0.34*(1.0 - smoothstep(0.0, 0.27, r));
+  float rim = 0.16*exp(-pow((r - 0.31)/0.075, 2.0));
+  return mask*(bowl + rim);
+}
+// Procedural exoplanet terrain elevation (used for both shading and 3D finite-difference bump normals).
+float exoElevation(vec3 sb, vec3 off, float et, float param){
+  vec3 q = sb*2.7 + off;
+  vec3 warp = vec3(fbm3(q + vec3(1.7, 9.2, 4.1)), fbm3(q + vec3(8.3, 2.8, 6.4)), fbm3(q + vec3(3.5, 6.9, 1.9))) - 0.5;
+  float h = fbm5(q + 0.65*warp);
+  if (et > 1.5 && et < 2.5) {
+    h += (0.55 + 0.55*param)*(craterLayer(sb*3.6 + off*0.7) + 0.5*craterLayer(sb*8.4 + off*1.3 + 5.0));
+  }
+  return h;
+}
+// Signed distance field for an irregular 3D asteroid inside the unit bounding sphere.
+float asteroidSdf(vec3 p, vec3 ax, vec3 off){
+  vec3 pa = p/max(ax, vec3(0.3));
+  float base = (length(pa) - 0.72)*min(ax.x, min(ax.y, ax.z));
+  float disp = (fbm3(p*1.9 + off) - 0.5)*0.22 + 0.075*craterLayer(p*3.6 + off*0.7);
+  return base - disp;
+}
+// Ring sample at radius rr in planetary radii: returns (linear RGB, optical depth alpha).
+vec4 sampleRing(float rr){
+  float u = clamp((rr - u_ringR.x)/max(u_ringR.y - u_ringR.x, 1e-4), 0.0, 1.0);
+  if (u_texFlags.w > 0.5) {
+    vec4 rt = texture(u_ringTex, vec2(u, 0.5));
+    float fine = 0.92 + 0.08*sin(rr*190.0 + 2.0*sin(rr*47.0));
+    return vec4(mix(rt.rgb*2.1, vec3(0.76, 0.66, 0.50), 0.28)*fine, rt.a);
+  }
+  float band = 0.55 + 0.45*sin(rr*70.0 + 3.0*sin(rr*23.0));
+  float ra = rr < 1.24 ? 0.0 : rr < 1.53 ? 0.35 : rr < 1.95 ? 0.9 : rr < 2.03 ? 0.04 : 0.7;
+  ra *= 0.75 + 0.25*band;
+  return vec4(vec3(0.72, 0.58, 0.38)*(0.55 + 0.45*band), ra);
+}
 void main(){
   vec3 d = normalize(vec3(v_ndc*u_tan, -1.0));
   float t = dot(d, u_c);
@@ -373,6 +429,13 @@ void main(){
   float h2 = min(h*h, 0.9999);
   float t0 = t - sqrt(1.0 - h2);
   vec3 n = normalize(t0*d - u_c);
+  // Continuous spherical UVs and seam-free derivatives computed outside divergent branches (zero 180-deg seam).
+  vec3 sBody = normalize(u_body * n);
+  vec2 eqUv = vec2(0.5 + atan(sBody.y, sBody.x)*0.1591549431, 0.5 - asin(clamp(sBody.z, -1.0, 1.0))*0.3183098862);
+  float uAlt = fract(eqUv.x + 0.5);
+  float dux = abs(dFdx(eqUv.x)) < abs(dFdx(uAlt)) ? dFdx(eqUv.x) : dFdx(uAlt);
+  float duy = abs(dFdy(eqUv.x)) < abs(dFdy(uAlt)) ? dFdy(eqUv.x) : dFdy(uAlt);
+  vec2 duvDx = vec2(dux, dFdx(eqUv.y)), duvDy = vec2(duy, dFdy(eqUv.y));
   vec3 rgb = vec3(0.0); float a = 0.0;
   if (u_kind == 0) {
     if (cov > 0.0) {
@@ -383,12 +446,25 @@ void main(){
       vec3 uc = u_u*vec3(0.82, 1.0, 1.18), om = vec3(1.0 - mu);
       vec3 I = pow(max(1.0 - 0.8*uc*om - 0.35*uc*om*om, 0.04), vec3(1.4));   // with a photographic contrast curve
       float g = 1.0;
-      if (u_evid < 0.5) {                                      // illustrative surface: granulation, network, spots
+      vec3 plageTint = vec3(1.0);
+      if (u_evid < 0.5) {                                      // illustrative surface: macro plasma turbulence, granulation, network, spots
         vec3 s = u_v2w*n;                                      // surface point on the unit sphere, world-fixed
         float fp = u_pix*t0/max(mu, 0.08);                     // one pixel's size on the surface, in stellar radii
-        float tm = u_time*0.08, ctr = 0.35 + 0.65*mu;           // granulation contrast fades towards the limb
-        // Each scale shows only once its cells are a few pixels across; below that it averages out to a smooth disc,
-        // as a real star does in a photograph.
+        float tm = u_time*0.08, ctr = 0.35 + 0.65*mu;          // granulation contrast fades towards the limb
+        // Intermediate-scale convective plasma & magnetic active regions visible on any resolved star disc (> ~12 px).
+        float wm = smoothstep(0.10, 0.018, fp);
+        if (wm > 0.0) {
+          vec3 sp0 = s*4.2 + vec3(u_seed*0.13, u_seed*0.29, u_seed*0.41);
+          vec3 sw = vec3(fbm3(sp0 + vec3(tm*0.18, 0.0, 0.0)), fbm3(sp0 + vec3(4.3, -tm*0.15, 2.1)), fbm3(sp0 + vec3(8.7, 3.1, tm*0.14))) - 0.5;
+          float plasma = fbm5(sp0*2.1 + 1.35*sw) - 0.5;
+          float magNet = pow(1.0 - abs(2.0*fbm3(sp0*1.4 + 0.9*sw + 7.0) - 1.0), 3.0);
+          float activeLat = exp(-pow((abs(s.z) - 0.34)/0.26, 2.0));
+          float faculae = magNet*(0.28 + 0.72*(1.0 - mu)*(1.0 - mu))*(0.45 + 0.95*activeLat);
+          float ampM = max(u_gamp, 0.055);
+          g *= 1.0 + wm*(ampM*1.65*ctr*plasma + ampM*1.35*faculae);
+          plageTint = mix(vec3(1.0), vec3(1.18, 1.08, 0.92), clamp(wm*faculae*0.7, 0.0, 0.45));
+        }
+        // Fine photospheric granulation once cells resolve across several pixels.
         float wg = smoothstep(1.5, 4.0, u_gran/fp);
         if (wg > 0.0) g += u_gamp*wg*ctr*(granules(s/u_gran, tm) + 0.5*wg*granules(s*(2.03/u_gran) + 17.0, tm*1.7));
         float sg = 18.0*u_gran, wsg = smoothstep(1.5, 4.0, sg/fp);
@@ -399,41 +475,292 @@ void main(){
         }
         if (u_spots > 0.5) g *= starspots(s, fp);
       }
-      rgb = u_col*I*(g*u_surf)*cov; a = cov;
+      rgb = u_col*plageTint*I*(g*u_surf)*cov; a = cov;
     }
-    if (cov < 1.0 && t > 0.0 && u_glow > 0.0) {                // glare: what an eye or a camera adds around a bright disc
+    if (cov < 1.0 && t > 0.0 && u_glow > 0.0) {                // glare + animated coronal streamers & chromospheric limb
       float x = max(h - 1.0, 0.0);
-      float fall = 0.55*exp(-x*7.0) + 0.45/(1.0 + 25.0*x*x);
-      rgb += u_col*u_glow*fall*smoothstep(u_ext, u_ext*0.55, h)*(1.0 - cov);
+      float fall = 0.55*exp(-x*6.5) + 0.45/(1.0 + 22.0*x*x);
+      float rayMod = 1.0;
+      vec3 chromo = vec3(0.0);
+      if (u_evid < 0.5) {
+        vec3 nLimb = u_v2w*(-q/max(h, 1e-5));
+        float ang = atan(nLimb.y, nLimb.x) + nLimb.z*1.7;
+        float str1 = fbm3(nLimb*3.2 + vec3(u_time*0.035, -u_time*0.025, u_seed*0.1));
+        float str2 = 0.5 + 0.5*sin(ang*7.0 + 3.5*str1 + u_seed);
+        rayMod = 0.72 + 0.58*str1*(0.55 + 0.45*str2)*smoothstep(0.0, 0.25, x);
+        // Thin fiery chromosphere & tiny prominence wisps hugging the limb (h = 1.0 .. 1.18).
+        float prom = smoothstep(0.56, 0.86, fbm3(nLimb*9.0 + vec3(u_time*0.08, u_seed*0.2, 0.0)));
+        float limb = exp(-x*26.0)*(0.45 + 1.15*prom*exp(-x*9.0));
+        vec3 cHue = mix(vec3(1.0, 0.42, 0.18), vec3(0.75, 0.88, 1.0), clamp((u_col.b - u_col.r)*1.4 + 0.25, 0.0, 1.0));
+        chromo = cHue*(u_glow*0.95*limb);
+      }
+      rgb += (u_col*u_glow*fall*rayMod + chromo)*smoothstep(u_ext, u_ext*0.52, h)*(1.0 - cov);
+    }
+  } else if (u_kind == 2) {                                    // close-up small body: dwarf planet or 3D ray-marched irregular asteroid
+    vec3 L = normalize(u_light);
+    float isDwarf = u_exo.x;
+    float eseed = u_seed;
+    vec3 off = vec3(eseed*0.37, eseed*0.71 + 3.3, eseed*0.53 + 7.9);
+    if (isDwarf > 0.5) {
+      if (cov > 0.0) {
+        float mu = clamp(dot(n, -d), 0.0, 1.0), ndl = dot(n, L);
+        float xyLen = length(sBody.xy);
+        vec3 tEb = xyLen > 1e-4 ? vec3(-sBody.y/xyLen, sBody.x/xyLen, 0.0) : vec3(1.0, 0.0, 0.0);
+        vec3 tNb = cross(sBody, tEb);
+        vec3 tE = tEb*u_body, tN = tNb*u_body;
+        float h0 = exoElevation(sBody, off, 2.0, 0.72);
+        vec3 alb = mix(u_exoA, u_exoB, smoothstep(0.24, 0.62, h0));
+        alb = mix(alb, u_exoC, smoothstep(0.64, 0.90, h0));
+        float eps = clamp(u_pix*t0*1.4, 0.002, 0.025);
+        float hE = exoElevation(normalize(sBody + eps*tEb), off, 2.0, 0.72);
+        float hN = exoElevation(normalize(sBody + eps*tNb), off, 2.0, 0.72);
+        vec3 nLit = normalize(n - 1.35*(clamp((hE - h0)/(eps*4.5), -0.65, 0.65)*tE + clamp((hN - h0)/(eps*4.5), -0.65, 0.65)*tN));
+        float term = smoothstep(-0.08, 0.07, ndl);
+        float mu0 = max(dot(nLit, L), 0.0);
+        float ls = 1.65*mu0/(mu0 + max(mu, 0.08) + 0.12);
+        float diff = mix(mu0, ls, u_pMat.z)*term;
+        rgb = alb*(0.006 + diff)*u_surf*cov; a = cov;
+      }
+    } else if (t > 0.0 && h < 1.0) {
+      // Sphere-trace irregular triaxial rocky asteroid inside the unit bounding sphere.
+      vec3 ax = max(u_exo.yzw, vec3(0.4));
+      float halfCh = sqrt(max(1.0 - h*h, 0.0));
+      float tMin = max(0.0, t - halfCh), tMax = t + halfCh;
+      vec3 roB = u_body*(-u_c), rdB = u_body*d;
+      float tt = tMin, sd = 1.0;
+      bool hit = false;
+      for (int i = 0; i < 18; i++) {
+        vec3 p = roB + rdB*tt;
+        sd = asteroidSdf(p, ax, off);
+        if (sd < 0.003) { hit = true; break; }
+        tt += sd*0.85;
+        if (tt > tMax) break;
+      }
+      if (hit) {
+        vec3 p = roB + rdB*tt;
+        float e = 0.006;
+        vec3 gB = vec3(
+          asteroidSdf(p + vec3(e,0,0), ax, off) - asteroidSdf(p - vec3(e,0,0), ax, off),
+          asteroidSdf(p + vec3(0,e,0), ax, off) - asteroidSdf(p - vec3(0,e,0), ax, off),
+          asteroidSdf(p + vec3(0,0,e), ax, off) - asteroidSdf(p - vec3(0,0,e), ax, off)
+        );
+        vec3 nA = normalize(gB*u_body);
+        float mu = clamp(dot(nA, -d), 0.0, 1.0), ndl = dot(nA, L);
+        float cr = craterLayer(p*5.5 + off*1.1);
+        float det = fbm5(p*6.2 + off);
+        vec3 alb = mix(u_exoA, u_exoB, smoothstep(0.22, 0.72, det + 0.45*cr));
+        alb = mix(alb, u_exoC, smoothstep(0.68, 0.92, det + 0.6*cr)*0.75);
+        float mu0 = max(ndl, 0.0);
+        float ls = 1.65*mu0/(mu0 + max(mu, 0.08) + 0.12);
+        float edgeA = clamp(smoothstep(0.0, 0.14, mu), 0.35, 1.0);
+        rgb = alb*(0.006 + mix(mu0, ls, u_pMat.z)*smoothstep(-0.08, 0.07, ndl))*u_surf*edgeA;
+        a = edgeA;
+      }
     }
   } else {
     vec3 L = normalize(u_light);
     vec3 sph = vec3(0.0); float sa = 0.0;
     if (cov > 0.0) {
-      vec3 alb = mix(u_col, vec3(0.5), u_evid);
-      if (u_band > 0.5 && u_evid < 0.5) {                      // illustrative cloud bands on the gas giants
+      float mu = clamp(dot(n, -d), 0.0, 1.0);
+      float ndl = dot(n, L);
+      bool hasTex = u_texFlags.x > 0.5 && u_evid < 0.5;
+      bool isExo = !hasTex && u_exo.x > 0.5 && u_evid < 0.5;
+      vec3 alb = mix(u_col, vec3(0.22), u_evid);
+      if (hasTex) {
+        alb = textureGrad(u_tex, eqUv, duvDx, duvDy).rgb;
+      } else if (!isExo && u_band > 0.5 && u_evid < 0.5) {     // fallback illustrative cloud bands before texture loads
         float lat = asin(clamp(dot(n, u_pole), -1.0, 1.0));
         alb *= 0.84 + 0.3*(0.5 + 0.5*sin(lat*20.0 + 2.2*sin(lat*6.0)));
       }
-      float ndl = dot(n, L), lit = smoothstep(-0.1, 0.5, ndl); // soft terminator
-      sph = alb*(0.012 + lit)*u_surf;
-      if (u_atm > 0.5 && u_evid < 0.5) sph += vec3(0.35, 0.55, 1.0)*pow(1.0 - clamp(dot(n, -d), 0.0, 1.0), 3.0)*0.5*smoothstep(-0.3, 0.4, ndl);
+      // Body-fixed tangent frame in view space (for micro-relief bump and cloud drop shadow).
+      float xyLen = length(sBody.xy);
+      vec3 tEb = xyLen > 1e-4 ? vec3(-sBody.y/xyLen, sBody.x/xyLen, 0.0) : vec3(1.0, 0.0, 0.0);
+      vec3 tNb = cross(sBody, tEb);
+      vec3 tE = tEb * u_body, tN = tNb * u_body;
+      float ocean = 0.0, exoCloud = 0.0, exoCloudSh = 0.0;
+      vec3 exoEmit = vec3(0.0);
+      vec3 nLit = n;
+      if (isExo) {
+        float et = u_exo.x, eseed = u_exo.y, eheat = u_exo.z, epar = u_exo.w;
+        vec3 off = vec3(eseed*0.37, eseed*0.71 + 4.1, eseed*0.53 + 9.3);
+        if (et < 3.5) {
+          // Rocky archetypes (1 lava, 2 rocky/cratered, 3 temperate/ocean): 3D elevation + finite-difference bump.
+          float h0 = exoElevation(sBody, off, et, epar);
+          float absLat = abs(sBody.z);
+          if (et < 1.5) {                                      // 1. Lava / ultra-hot rocky world
+            vec3 wv = vec3(fbm3(sBody*3.4 + off), fbm3(sBody*3.4 + off + 5.7), fbm3(sBody*3.4 + off + 11.3)) - 0.5;
+            float crk = pow(1.0 - abs(2.0*fbm5(sBody*5.4 + 1.05*wv + off*0.6) - 1.0), 4.5);
+            float sea = smoothstep(0.38 + 0.14*eheat, 0.23 + 0.10*eheat, h0);
+            float dayMelt = smoothstep(-0.18, 0.72, ndl);
+            alb = mix(u_exoA, u_exoB, smoothstep(0.24, 0.80, h0));
+            exoEmit = u_exoC*(crk*(0.45 + 0.85*dayMelt) + sea*(0.22 + 1.15*dayMelt))*(0.45 + 0.85*eheat);
+          } else if (et < 2.5) {                               // 2. Cratered / desert / icy rocky world
+            alb = mix(u_exoA, u_exoB, smoothstep(0.24, 0.62, h0));
+            alb = mix(alb, u_exoC, smoothstep(0.58, 0.88, h0));
+            float frost = smoothstep(0.42, 0.05, eheat)*smoothstep(0.58, 0.92, absLat + 0.2*(h0 - 0.5));
+            alb = mix(alb, vec3(0.76, 0.82, 0.88), frost*0.7);
+          } else {                                             // 3. Temperate / ocean / super-Earth
+            float seaLvl = 0.44 + 0.14*(epar - 0.5);
+            float iceLat = mix(0.22, 0.88, eheat);
+            float ice = smoothstep(iceLat - 0.08, iceLat + 0.08, absLat + 0.14*(h0 - 0.5));
+            ocean = smoothstep(seaLvl + 0.018, seaLvl - 0.022, h0)*(1.0 - ice);
+            float landT = clamp((h0 - seaLvl)/max(1.0 - seaLvl, 0.1), 0.0, 1.0);
+            vec3 landCol = mix(u_exoB, u_exoC, smoothstep(0.18, 0.76, landT));
+            landCol = mix(landCol, vec3(0.78, 0.82, 0.88), smoothstep(0.76, 0.94, landT)*0.75);
+            vec3 waterCol = mix(u_exoA*0.65, u_exoA*1.35, smoothstep(seaLvl - 0.22, seaLvl, h0));
+            alb = mix(landCol, waterCol, ocean);
+            alb = mix(alb, vec3(0.84, 0.88, 0.94), ice);
+            // Procedural animated cloud layer with subtle shadow offset.
+            vec3 cp = vec3(sBody.x, sBody.y, sBody.z)*3.5 + off*0.4 + vec3(u_time*0.008, 0.0, 0.0);
+            vec3 cw = vec3(fbm3(cp + 2.1), fbm3(cp + 7.4), fbm3(cp + 12.6)) - 0.5;
+            exoCloud = smoothstep(0.49 - 0.12*epar, 0.82, fbm5(cp + 1.15*cw));
+            vec3 cpSh = cp + (u_body * L)*0.035;
+            exoCloudSh = smoothstep(0.51 - 0.12*epar, 0.84, fbm3(cpSh + 1.15*cw));
+          }
+          float ebump = u_pMat.x*(1.0 - ocean)*smoothstep(0.02, 0.18, xyLen);
+          if (ebump > 0.01) {
+            float eps = clamp(u_pix*t0*1.4, 0.002, 0.025);
+            float hE = exoElevation(normalize(sBody + eps*tEb), off, et, epar);
+            float hN = exoElevation(normalize(sBody + eps*tNb), off, et, epar);
+            float gx = clamp((hE - h0)/(eps*4.5), -0.65, 0.65);
+            float gy = clamp((hN - h0)/(eps*4.5), -0.65, 0.65);
+            nLit = normalize(n - ebump*(gx*tE + gy*tN));
+          }
+        } else if (et < 4.5) {                                 // 4. Sub-Neptune / mini-Neptune / ice giant
+          vec3 wv = vec3(fbm3(sBody*2.2 + off), fbm3(sBody*2.2 + off + 6.1), fbm3(sBody*2.2 + off + 11.7)) - 0.5;
+          float bLat = sBody.z*(6.5 + 5.5*epar) + 0.55*wv.x + 0.25*fbm3(sBody*4.2 + off);
+          float band = 0.5 + 0.5*sin(bLat*3.14159 + eseed);
+          float wisp = fbm5(vec3(sBody.x*2.2, sBody.y*2.2, sBody.z*7.5) + 0.85*wv + off*0.5);
+          alb = mix(u_exoA, u_exoB, smoothstep(0.15, 0.85, band*0.75 + wisp*0.25));
+          alb = mix(alb, u_exoC, smoothstep(0.56, 0.86, wisp)*0.72);
+        } else {                                               // 5. Gas giant / Hot Jupiter
+          vec3 wv = vec3(fbm3(sBody*2.5 + off), fbm3(sBody*2.5 + off + 5.3), fbm3(sBody*2.5 + off + 10.9)) - 0.5;
+          vec3 bp = vec3(sBody.x*2.6, sBody.y*2.6, sBody.z*9.2) + 0.95*wv + off*0.5;
+          float turb = fbm5(bp);
+          float bLat = sBody.z*(10.5 + 8.5*epar) + 0.85*(turb - 0.5) + 0.35*wv.y;
+          float zone = 0.5 + 0.5*sin(bLat*3.14159 + eseed*0.7);
+          float fine = 0.5 + 0.5*sin(bLat*7.2 + 2.4*turb);
+          alb = mix(u_exoA, u_exoB, smoothstep(0.18, 0.84, zone*0.75 + fine*0.25));
+          // Anticyclonic oval storm at mid-latitude.
+          float sLon = fract(eseed*0.13)*6.2831853 - 3.1415926;
+          float sLat = (fract(eseed*0.29) < 0.5 ? -1.0 : 1.0)*(0.22 + 0.22*fract(eseed*0.41));
+          vec3 sc = vec3(cos(sLat)*cos(sLon), cos(sLat)*sin(sLon), sin(sLat));
+          vec3 sd = sBody - sc;
+          float dLon = dot(sd, vec3(-sin(sLon), cos(sLon), 0.0)), dLat = sd.z;
+          float stormR = length(vec2(dLon/0.24, dLat/0.12));
+          float storm = exp(-stormR*stormR*2.2)*smoothstep(1.3, 0.1, stormR);
+          alb = mix(alb, u_exoC*0.55, storm*(eheat < 0.45 ? 0.85 : 0.25));
+          if (eheat > 0.45) {                                  // Hot Jupiter glowing thermal rifts & dayside hotspot
+            float hj = smoothstep(0.45, 0.95, eheat);
+            float rift = smoothstep(0.54, 0.84, turb)*(1.0 - 0.5*zone);
+            float hot = smoothstep(-0.35, 0.85, ndl + 0.18*dot(tE, L));
+            exoEmit = u_exoC*hj*(rift*(0.35 + 0.95*hot) + 0.16*hot*hot);
+          }
+        }
+      }
+      if (hasTex && u_pMat.y > 0.5) {
+        ocean = smoothstep(0.012, 0.055, alb.b - max(alb.r, alb.g)*0.82) * smoothstep(0.18, 0.02, alb.r);
+      }
+      // Micro-relief normal perturbation from albedo luminance gradients (Moon, Mercury, Mars, Earth continents).
+      float bump = hasTex ? u_pMat.x * (1.0 - ocean) * smoothstep(0.03, 0.25, xyLen) : 0.0;
+      if (bump > 0.01) {
+        float su = max(1.0/2048.0, length(vec2(duvDx.x, duvDy.x)));
+        float sv = max(1.0/1024.0, length(vec2(duvDx.y, duvDy.y)));
+        vec3 lw = vec3(0.299, 0.587, 0.114);
+        float h0 = dot(alb, lw);
+        float hU = dot(textureGrad(u_tex, vec2(eqUv.x + su, eqUv.y), duvDx, duvDy).rgb, lw);
+        float hV = dot(textureGrad(u_tex, vec2(eqUv.x, clamp(eqUv.y + sv, 0.001, 0.999)), duvDx, duvDy).rgb, lw);
+        nLit = normalize(n + bump*(-(hU - h0)*tE + (hV - h0)*tN));
+      }
+      // Ring shadow cast onto Saturn's (or a ringed exoplanet's) cloud tops.
+      float ringSh = 1.0;
+      if (u_ring > 0.5 && u_evid < 0.5) {
+        float lp = dot(L, u_pole);
+        if (abs(lp) > 1e-4) {
+          float k = -dot(n, u_pole)/lp;
+          if (k > 0.0) {
+            float hr = length(n + k*L);
+            if (hr > u_ringR.x && hr < u_ringR.y) ringSh = 1.0 - 0.78*sampleRing(hr).a;
+          }
+        }
+      }
+      // Photometric diffuse term: blends Lambert with Lommel-Seeliger-like regolith response for airless bodies.
+      vec3 lCol = u_evid < 0.5 ? u_lightCol : vec3(1.0);
+      float term = smoothstep(-0.08, 0.07, ndl);
+      float mu0 = max(dot(nLit, L), 0.0), mu0G = max(ndl, 0.0);
+      float ls = 1.65*mu0/(mu0 + max(mu, 0.08) + 0.12);
+      float diff = mix(mu0, ls, u_evid < 0.5 ? u_pMat.z : 0.0) * term * ringSh;
+      vec3 surfCol = alb*(vec3(0.006) + lCol*diff);
+      // Earth / temperate exoplanet dynamic clouds (with drop shadow) and ocean sun glint.
+      float cloud = exoCloud;
+      if (hasTex && u_texFlags.y > 0.5) {
+        vec2 cUv = vec2(eqUv.x - u_time*0.00018, eqUv.y);
+        cloud = smoothstep(0.06, 0.85, textureGrad(u_clouds, cUv, duvDx, duvDy).r);
+        vec2 shOff = vec2(dot(L, tE), -dot(L, tN))*0.0018;
+        float cSh = smoothstep(0.10, 0.85, textureGrad(u_clouds, cUv + shOff, duvDx, duvDy).r);
+        surfCol *= 1.0 - 0.45*cSh*term;
+      } else if (exoCloudSh > 0.005) {
+        surfCol *= 1.0 - 0.38*exoCloudSh*term;
+      }
+      if (ocean > 0.01) {
+        vec3 H = normalize(L - d);
+        float spec = pow(max(dot(n, H), 0.0), 56.0)*(0.35 + 0.65*pow(1.0 - mu, 3.0))*ocean*(1.0 - cloud)*term*smoothstep(0.0, 0.22, ndl);
+        surfCol += lCol*vec3(1.0, 0.96, 0.88)*spec*0.85;
+      }
+      if (cloud > 0.005) {
+        float cDiff = (0.008 + 0.95*pow(mu0G, 0.85)*term)*ringSh;
+        surfCol = mix(surfCol, lCol*vec3(0.95, 0.97, 1.0)*cDiff, cloud*0.90);
+      }
+      sph = surfCol*u_surf + exoEmit;
+      // Earth night-side city lights.
+      if (hasTex && u_texFlags.z > 0.5) {
+        vec3 city = textureGrad(u_night, eqUv, duvDx, duvDy).rgb;
+        float nightM = smoothstep(0.10, -0.18, ndl)*(1.0 - 0.55*cloud);
+        sph += city*vec3(1.25, 0.92, 0.55)*(nightM*0.95);
+      }
+      // On-disc atmospheric Fresnel / Rayleigh limb scatter (and warm twilight band on Earth-like atmospheres).
+      float atmAmp = u_evid < 0.5 ? (u_pMat.w > 0.0 ? u_pMat.w : (u_atm > 0.5 ? 0.55 : 0.0)) : 0.0;
+      if (atmAmp > 0.0) {
+        vec3 ac = (u_pMat.w > 0.0 ? u_atmCol : vec3(0.18, 0.48, 1.0))*mix(vec3(1.0), lCol, 0.5);
+        float rim = pow(1.0 - mu, 3.2);
+        float dayAtm = smoothstep(-0.22, 0.38, ndl);
+        float twi = exp(-pow((ndl + 0.03)/0.14, 2.0))*clamp((ac.b - ac.r)*1.5, 0.0, 1.0);
+        sph += mix(ac, vec3(1.0, 0.42, 0.14), 0.45*twi)*(rim*dayAtm*atmAmp*0.72);
+      }
       sph *= cov; sa = cov;
     }
-    rgb = sph; a = sa;
-    if (u_ring > 0.5 && u_evid < 0.5) {                        // Saturn's ring: a flat annulus in the equatorial plane
+    // Thin outer atmospheric halo outside the geometric limb (fits within ext = 1.1).
+    float haloAmp = u_evid < 0.5 ? (u_pMat.w > 0.0 ? u_pMat.w : (u_atm > 0.5 ? 0.55 : 0.0)) : 0.0;
+    vec3 haloRgb = vec3(0.0);
+    if (cov < 1.0 && t > 0.0 && haloAmp > 0.0) {
+      vec3 ac = (u_pMat.w > 0.0 ? u_atmCol : vec3(0.18, 0.48, 1.0))*mix(vec3(1.0), u_lightCol, 0.5);
+      vec3 nLimb = -q/max(h, 1e-5);
+      float x = max(h - 1.0, 0.0);
+      float glow = exp(-x*36.0)*smoothstep(1.09, 1.015, h)*smoothstep(-0.25, 0.45, dot(nLimb, L))*haloAmp*0.62*(1.0 - cov);
+      haloRgb = ac*glow;
+    }
+    rgb = sph + haloRgb; a = sa;
+    if (u_ring > 0.5 && u_evid < 0.5) {                        // Saturn's or ringed exoplanet's equatorial annulus with mutual shadows
       float dn = dot(d, u_pole);
       if (abs(dn) > 1e-4) {
         float tr = dot(u_c, u_pole)/dn;
         vec3 rp = tr*d - u_c; float rr = length(rp);
-        if (tr > 0.0 && rr > 1.24 && rr < 2.33 && (cov < 0.5 || tr < t0)) {
-          float band = 0.55 + 0.45*sin(rr*70.0 + 3.0*sin(rr*23.0));
-          float ra = rr < 1.53 ? 0.35 : rr < 1.95 ? 0.9 : rr < 2.03 ? 0.04 : 0.7;      // C ring, B ring, Cassini division, A ring
-          ra *= 0.75 + 0.25*band;
-          float pl = dot(rp, L);
-          float shadow = (pl < 0.0 && length(rp - pl*L) < 1.0) ? 0.1 : 1.0;           // Saturn's shadow on the ring
-          vec3 rc = vec3(0.86, 0.78, 0.64)*(0.55 + 0.45*band)*shadow*u_surf;
-          rgb = rc*ra + rgb*(1.0 - ra); a = ra + a*(1.0 - ra);
+        if (tr > 0.0 && rr > u_ringR.x && rr < u_ringR.y) {
+          vec4 rs = sampleRing(rr);
+          float rw = max(fwidth(rr), 0.002);
+          float edgeFade = smoothstep(u_ringR.x, u_ringR.x + rw, rr)*smoothstep(u_ringR.y, u_ringR.y - rw, rr);
+          float ra = rs.a*edgeFade;
+          if (ra > 0.002) {
+            float pl = dot(rp, L);
+            float shadow = pl < 0.0 ? mix(0.06, 1.0, smoothstep(0.97, 1.02, length(rp - pl*L))) : 1.0;
+            float phase = 0.85 + 0.25*pow(0.5 + 0.5*dot(-d, L), 2.0);
+            vec3 rc = rs.rgb*u_lightCol*shadow*phase*u_surf;
+            if (cov > 0.0 && tr > t0) {
+              rgb = sph + haloRgb + rc*ra*(1.0 - sa); a = sa + ra*(1.0 - sa);
+            } else {
+              rgb = rc*ra + rgb*(1.0 - ra); a = ra + a*(1.0 - ra);
+            }
+          }
         }
       }
     }
@@ -471,7 +798,11 @@ void main(){
   vec3 w = normalize(u_v2w*v_dir);
   if (u_lensCount > 0) w = inverseDirSum(w, u_skyRho);          // the inverse map at infinity (section 22.4.2)
   float ra = atan(w.y, w.x), dec = asin(clamp(w.z, -1.0, 1.0));
-  vec3 c = texture(u_sky, vec2(fract(0.5 - ra*0.15915494), 0.5 - dec*0.31830989)).rgb*u_k;
+  vec2 uv = vec2(fract(0.5 - ra*0.15915494), 0.5 - dec*0.31830989);
+  float uAlt = fract(uv.x + 0.5);
+  vec2 dux = vec2(abs(dFdx(uv.x)) < abs(dFdx(uAlt)) ? dFdx(uv.x) : dFdx(uAlt), dFdx(uv.y));
+  vec2 duy = vec2(abs(dFdy(uv.x)) < abs(dFdy(uAlt)) ? dFdy(uv.x) : dFdy(uAlt), dFdy(uv.y));
+  vec3 c = textureGrad(u_sky, uv, dux, duy).rgb*u_k;
 #ifdef LDR
   c = srgb(tonemap(c));
 #endif
@@ -581,9 +912,16 @@ float vnoise(vec2 p, float s){
   f = f*f*(3.0 - 2.0*f);
   return mix(mix(hash21(i, s), hash21(i + vec2(1,0), s), f.x), mix(hash21(i + vec2(0,1), s), hash21(i + vec2(1,1), s), f.x), f.y);
 }
-float fbm(vec2 p, float s){   // 3 octaves of value noise, 0..1
+float fbm(vec2 p, float s){   // 6 octaves of rotated value noise, 0..1
+  const mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
   float a = 0.5, t = 0.0, n = 0.0;
-  for (int i = 0; i < 3; i++) { t += a*vnoise(p, s); n += a; p = p*2.03 + 7.1; a *= 0.5; }
+  for (int i = 0; i < 6; i++) { t += a*vnoise(p, s); n += a; p = rot*p*2.03 + vec2(7.1, 4.3); a *= 0.5; }
+  return t/n;
+}
+float ridge(vec2 p, float s){   // 4-octave ridged filaments for ionization fronts and SNR shock arcs
+  const mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
+  float a = 0.5, t = 0.0, n = 0.0;
+  for (int i = 0; i < 4; i++) { float r = 1.0 - abs(2.0*vnoise(p, s) - 1.0); t += a*r*r; n += a; p = rot*p*2.08 + vec2(5.7, 9.1); a *= 0.5; }
   return t/n;
 }
 void main(){
@@ -602,25 +940,45 @@ void main(){
     if (mode > 10.5) ring *= step(0.5, fract(atan(uv.y, uv.x) * 3.8197186));   // dashed: 24 dashes
     c = v_col.rgb * (alpha * u_k * ring);
   } else {
-    float edge = 1.0 - smoothstep(1.0, 1.3, rho);                     // the quad reaches 1.3: nothing may be left at its edge
-    vec2 q = uv*2.2;
-    float n = fbm(q, seed);
+    float edge = 1.0 - smoothstep(0.95, 1.3, rho);                    // the quad reaches 1.3: nothing may be left at its edge
+    vec2 q = uv*2.3;
+    vec2 w1 = vec2(fbm(q + vec2(1.7, 9.2), seed), fbm(q + vec2(8.3, 2.8), seed + 1.3)) - 0.5;
+    vec2 qw = q + 1.15*w1;
+    float n = fbm(qw, seed);
+    float fil = ridge(qw*1.35 + 2.5, seed + 2.7);
     float prof;
     vec3 col = v_col.rgb;
-    if (mode < 0.5) prof = smoothstep(1.0, 0.55, rho) * (0.55 + 0.45*n);                          // emission
-    else if (mode < 1.5) prof = smoothstep(1.0, 0.3, rho) * (0.72 + 0.28*n);                      // reflection: softer
-    else if (mode < 2.5) {                                                                        // planetary: an annulus, a faint centre
-      float ring = exp(-pow((rho - 0.7)/0.17, 2.0));
-      prof = (ring + 0.12*smoothstep(0.7, 0.0, rho)) * (0.8 + 0.2*n);
-      col = mix(v_col.rgb, vec3(1.0, 0.32, 0.28), smoothstep(0.35, 0.95, rho));                   // teal core to red rim
-    } else if (mode < 3.5) {                                                                      // supernova remnant: a thin shell with filaments
-      float shell = exp(-pow((rho - 0.9)/0.09, 2.0));
-      float fil = pow(fbm(q*1.7 + 3.0, seed + 1.0), 2.0)*2.2;
-      prof = shell*(0.12 + fil) + 0.08*smoothstep(1.0, 0.0, rho)*n;
-      col = mix(v_col.rgb, vec3(0.3, 0.8, 0.85), smoothstep(0.35, 0.75, fbm(q*0.9 + 9.0, seed)));  // orange, teal
-    } else prof = smoothstep(1.0, 0.55, rho) * (0.55 + 0.45*n);                                   // dark: the emission profile
+    if (mode < 0.5) {                                                                             // emission: H-alpha + O III core + ionized ridges + dark dust lanes
+      float dust = 1.0 - 0.62*smoothstep(0.52, 0.84, fbm(qw*1.65 + vec2(4.1, -3.2), seed + 5.1));
+      float core = exp(-rho*rho*3.2);
+      prof = smoothstep(1.05, 0.25, rho)*(0.38 + 0.62*n + 0.45*fil*n)*dust + 0.32*core*n;
+      col = mix(v_col.rgb, vec3(0.32, 0.86, 0.88), clamp(core*0.75 + 0.35*(fil - 0.45), 0.0, 0.68));
+      col = mix(col, vec3(1.0, 0.62, 0.52), clamp(fil*n*0.45, 0.0, 0.35));
+    } else if (mode < 1.5) {                                                                      // reflection: silky striated Merope-like wisps
+      float wisp = ridge(vec2(qw.x*1.1, qw.y*2.4) + 0.6*w1, seed + 1.9);
+      prof = smoothstep(1.05, 0.18, rho)*(0.42 + 0.58*n)*(0.62 + 0.68*wisp);
+      col = mix(v_col.rgb, vec3(0.82, 0.92, 1.0), clamp(wisp*0.45 + exp(-rho*rho*4.5)*0.4, 0.0, 0.65));
+    } else if (mode < 2.5) {                                                                      // planetary: crisp double-shell ionization + faint central glow
+      float rWarp = rho + 0.07*(n - 0.5);
+      float outerRing = exp(-pow((rWarp - 0.74)/0.14, 2.0));
+      float innerRing = exp(-pow((rWarp - 0.46)/0.13, 2.0));
+      float cav = 0.22*smoothstep(0.72, 0.0, rWarp)*(0.7 + 0.3*n);
+      float wd = 0.35*exp(-rho*rho*36.0);
+      prof = (outerRing*(0.72 + 0.48*fil) + 0.62*innerRing*(0.75 + 0.35*n) + cav + wd);
+      col = mix(vec3(0.28, 0.92, 0.84), vec3(1.0, 0.32, 0.26), smoothstep(0.42, 0.86, rWarp));
+      col = mix(col, vec3(0.88, 0.95, 1.0), clamp(wd*2.2, 0.0, 0.85));
+    } else if (mode < 3.5) {                                                                      // supernova remnant: tangled filamentary shock arcs
+      float rWarp = rho + 0.09*(n - 0.5);
+      float shell = exp(-pow((rWarp - 0.86)/0.11, 2.0));
+      float arc = pow(ridge(qw*2.0 + 3.0, seed + 1.0), 1.6)*2.4;
+      prof = shell*(0.16 + arc) + 0.14*smoothstep(1.0, 0.0, rho)*n*fil;
+      col = mix(v_col.rgb, vec3(0.26, 0.84, 0.92), smoothstep(0.32, 0.72, fbm(qw*1.1 + 9.0, seed)));
+    } else {                                                                                      // dark: irregular domain-warped dust cloud
+      float clump = smoothstep(0.28, 0.78, n);
+      prof = smoothstep(1.02, 0.35, rho)*(0.35 + 0.85*clump);
+    }
     prof *= edge;
-    if (mode > 3.5) { o = vec4(0.0, 0.0, 0.0, clamp(alpha*prof, 0.0, 0.9)); if (o.a < 0.002) discard; return; }
+    if (mode > 3.5) { o = vec4(0.0, 0.0, 0.0, clamp(alpha*prof, 0.0, 0.92)); if (o.a < 0.002) discard; return; }
     c = col * (alpha * u_k * prof);
   }
   if (max(c.r, max(c.g, c.b)) < 1e-5) discard;
@@ -736,9 +1094,10 @@ float vnoise(vec2 p, float s){
   f = f*f*(3.0 - 2.0*f);
   return mix(mix(hash21(i, s), hash21(i + vec2(1,0), s), f.x), mix(hash21(i + vec2(0,1), s), hash21(i + vec2(1,1), s), f.x), f.y);
 }
-float fbm(vec2 p, float s){
+float fbm(vec2 p, float s){   // 6 octaves of rotated value noise, 0..1
+  const mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
   float a = 0.5, t = 0.0, n = 0.0;
-  for (int i = 0; i < 3; i++) { t += a*vnoise(p, s); n += a; p = p*2.03 + 7.1; a *= 0.5; }
+  for (int i = 0; i < 6; i++) { t += a*vnoise(p, s); n += a; p = rot*p*2.03 + vec2(7.1, 4.3); a *= 0.5; }
   return t/n;
 }
 void main(){
@@ -748,47 +1107,75 @@ void main(){
   float rho = length(uvL);
   float mode = v_p.x, seed = v_p.y, bulgeShare = v_p.z, face = v_p.w;
   float scl = max(v_q.w, 0.05);
-  float edge = 1.0 - smoothstep(0.85, 1.25, rho);                       // the quad reaches 1.3: nothing may be left at its edge
-  vec3 base = v_col.rgb, warm = mix(base, vec3(1.0, 0.82, 0.58), 0.65);
+  float edge = 1.0 - smoothstep(0.85, 1.25, rho);                          // the quad reaches 1.3: nothing may be left at its edge
+  vec3 base = v_col.rgb, warm = mix(base, vec3(1.0, 0.84, 0.58), 0.72);
   vec3 col = base;
   float I = 0.0;
   if (mode < 0.5) {
-    float bulge = exp(-pow(rho/0.16, 0.7));
+    float bulge = exp(-pow(rho/0.15, 0.68));
     float disc = exp(-rho/scl);
     vec2 d = dL;
     float r = length(d);
-    if (v_q.x > 0.0) {                                                   // two log-spiral arms in disc coordinates
+    vec3 discCol = base;
+    if (v_q.x > 0.0) {                                                     // multi-arm spiral + dust lanes + OB/HII star-forming knots
       float th = atan(d.y, d.x);
-      float arm = pow(0.5 + 0.5*cos(2.0*(th - log(max(r, 0.12)/0.12)/v_q.x) + seed*6.2832), 2.0);
-      float clump = 0.7 + 0.6*fbm(d*7.0, seed);
-      float amt = face*smoothstep(0.05, 0.2, r)*(1.0 - smoothstep(0.9, 1.2, r));
-      disc *= mix(1.0, (0.3 + 1.5*arm)*clump, amt);
-    } else disc *= 0.85 + 0.3*fbm(uvL*5.0, seed);
+      float logR = log(max(r, 0.10)/0.10)/v_q.x;
+      float warp = (fbm(d*4.2, seed + 3.1) - 0.5)*1.1;
+      float ph2 = 2.0*(th - logR) + seed*6.2832 + warp;
+      float ph4 = 4.0*(th - logR*1.04) + seed*3.7 + warp*1.3;
+      float armMain = pow(0.5 + 0.5*cos(ph2), 2.2);
+      float armSpur = pow(0.5 + 0.5*cos(ph4), 3.0);
+      float arm = clamp(armMain + 0.42*armSpur, 0.0, 1.35);
+      // Dark concave dust lanes tucked along the inner edge of the main spiral arms.
+      float dustEdge = pow(0.5 + 0.5*cos(ph2 + 0.68), 4.0)*smoothstep(0.32, 0.78, fbm(d*11.0 + warp, seed + 7.4));
+      float clump = 0.55 + 0.95*fbm(d*8.5 + 0.6*warp, seed);
+      // Bright blue OB associations & rose-pink H II knots along the spiral ridges.
+      float knotN = fbm(d*18.5 + 0.4*warp, seed + 13.7);
+      float ob = smoothstep(0.60, 0.86, knotN)*armMain;
+      float hii = smoothstep(0.68, 0.90, fbm(d*24.0, seed + 21.3))*armMain;
+      float amt = face*smoothstep(0.05, 0.18, r)*(1.0 - smoothstep(0.88, 1.2, r));
+      float dust = 1.0 - 0.58*dustEdge*amt;
+      disc *= mix(1.0, (0.24 + 1.55*arm)*clump*dust + 0.65*ob + 0.55*hii, amt);
+      discCol = mix(base, vec3(0.68, 0.84, 1.0), clamp(ob*amt*0.75 + 0.25*armMain*amt, 0.0, 0.72));
+      discCol = mix(discCol, vec3(1.0, 0.36, 0.56), clamp(hii*amt*0.85, 0.0, 0.65));
+    } else {
+      float n0 = fbm(uvL*6.0, seed);
+      disc *= 0.80 + 0.42*n0;
+    }
     float bar = 0.0;
-    if (v_q.y > 0.0) {                                                   // a bar along the disc azimuth v_q.z
+    if (v_q.y > 0.0) {                                                     // a bar along the disc azimuth v_q.z
       float cb = cos(v_q.z), sb = sin(v_q.z);
       vec2 b = vec2(d.x*cb + d.y*sb, -d.x*sb + d.y*cb);
-      bar = exp(-pow(abs(b.x)/v_q.y, 4.0) - pow(b.y/(v_q.y*0.3), 2.0))*face;
+      bar = exp(-pow(abs(b.x)/v_q.y, 4.0) - pow(b.y/(v_q.y*0.28), 2.0))*face;
     }
-    float lane = 1.0 - (1.0 - face)*0.65*exp(-pow(uvL.y/0.10, 2.0))*smoothstep(0.08, 0.35, abs(uvL.x));   // edge-on: a dark mid-plane lane
-    float wb = bulgeShare*1.6*bulge + bar*0.9;
+    // Edge-on dark mid-plane dust lane with filamentary modulation.
+    float laneN = 0.65 + 0.65*fbm(vec2(uvL.x*8.0, uvL.y*24.0), seed + 9.2);
+    float lane = 1.0 - (1.0 - face)*0.78*clamp(laneN, 0.0, 1.0)*exp(-pow(uvL.y/0.095, 2.0))*smoothstep(0.06, 0.32, abs(uvL.x));
+    float wb = bulgeShare*1.65*bulge + bar*0.95;
     float wd = (1.0 - bulgeShare)*disc*lane;
     I = wb + wd;
-    col = (warm*wb + base*wd)/max(I, 1e-4);
+    col = (warm*wb + discCol*wd)/max(I, 1e-4);
   } else if (mode < 1.5) {
-    I = 1.1*exp(-4.2*pow(rho + 0.003, 0.3));                              // an elliptical: a de Vaucouleurs-like cusp and halo
+    I = 1.15*exp(-4.1*pow(rho + 0.003, 0.3));                              // an elliptical: de Vaucouleurs cusp and halo
+    col = mix(base, warm, exp(-rho*2.8)*0.55);
   } else if (mode < 2.5) {
-    float n = fbm(uvL*5.5, seed);
-    I = exp(-rho/scl)*(0.35 + 1.9*n*n);                                   // an irregular: clumps in an exponential
+    vec2 wv = vec2(fbm(uvL*3.5, seed), fbm(uvL*3.5 + 5.2, seed + 1.7)) - 0.5;
+    float n = fbm(uvL*6.0 + 0.85*wv, seed);
+    float hii = smoothstep(0.66, 0.88, fbm(uvL*16.0, seed + 8.3));
+    I = exp(-rho/scl)*(0.30 + 2.0*n*n + 0.6*hii);                          // an irregular: star-forming clumps + H II knots
+    col = mix(base, vec3(0.72, 0.88, 1.0), clamp(n*0.45, 0.0, 0.45));
+    col = mix(col, vec3(1.0, 0.38, 0.56), clamp(hii*0.75, 0.0, 0.6));
   } else {
-    int nb = int(v_q.x + 0.5);                                            // a group: soft blobs inside the ellipse
+    int nb = int(v_q.x + 0.5);                                             // a group: soft structured member halos
     for (int i = 0; i < 3; i++) {
       if (i >= nb) break;
       float a = seed*1.7 + float(i)*2.4 + 1.0;
       vec2 c = vec2(cos(a), sin(a))*(0.42 + 0.1*float(i));
       vec2 q = uvL - c;
-      I += exp(-dot(q, q)/(0.045 + 0.02*float(i - 2*(i/2))));
+      float m = exp(-dot(q, q)/(0.042 + 0.02*float(i - 2*(i/2))));
+      I += m*(0.75 + 0.5*fbm(q*12.0, seed + float(i)*3.1));
     }
+    col = mix(base, warm, 0.35);
   }
   I *= edge;
   vec3 c = col*(v_col.a*u_k*I);
@@ -797,6 +1184,76 @@ void main(){
   c = srgb(tonemap(c));
 #endif
   c = dither(gl_FragCoord.xy, c);                                          // +-1/2 of an 8-bit step: no banding in a smooth glow (section 19.3.5)
+  o = vec4(c, 1.0);
+}`;
+
+// Comets: camera-facing 3D ribbon per active comet in the Sun's system frame (scene3d-smallbodies.js).
+// Draws an icy white-cyan coma (C2/CN Swan fluorescence), a straight electric-blue CO+ ion tail pointing
+// strictly anti-solar with animated solar-wind streamers, and a wider curved pale-gold dust tail.
+export const COMET_VS = `#version 300 es
+precision highp float;
+layout(location=0) in vec3 a_pos;
+layout(location=1) in vec2 a_uv;                                           // u along anti-solar tail (-head..1), v cross-tail (-1..1)
+layout(location=2) in vec4 a_p;                                            // act, seed, dustBend, foreshort
+layout(location=3) in vec2 a_g;                                            // headRatio (coma/tail), aspectW (halfW/tail)
+uniform mat4 u_vp;
+out vec2 v_uv;
+out vec4 v_p;
+out vec2 v_g;
+void main(){
+  gl_Position = u_vp * vec4(a_pos, 1.0);
+  v_uv = a_uv; v_p = a_p; v_g = a_g;
+}`;
+export const COMET_FS = `#version 300 es
+precision highp float;
+in vec2 v_uv;
+in vec4 v_p;
+in vec2 v_g;
+out vec4 o;
+uniform float u_time;
+${TONE_GLSL}
+float chash(vec2 p, float s){
+  p = fract(p*vec2(127.1, 311.7) + s*13.37);
+  p += dot(p, p + 34.1 + s);
+  return fract(p.x*p.y);
+}
+float cnoise(vec2 p, float s){
+  vec2 i = floor(p), f = fract(p); f = f*f*(3.0 - 2.0*f);
+  return mix(mix(chash(i, s), chash(i + vec2(1,0), s), f.x), mix(chash(i + vec2(0,1), s), chash(i + vec2(1,1), s), f.x), f.y);
+}
+void main(){
+  float u = v_uv.x, v = v_uv.y;
+  float act = v_p.x, seed = v_p.y, bend = v_p.z, foreshort = v_p.w;
+  float headR = max(v_g.x, 1e-4), aspW = max(v_g.y, 1e-4);
+  // Radial distance from nucleus in units of coma radius (isotropic on screen).
+  vec2 cPos = vec2(u/headR, v*(aspW/headR));
+  float cr = length(cPos);
+  float comaCore = exp(-cr*cr*9.5);
+  float comaHalo = 0.42/(1.0 + 4.5*cr*cr)*smoothstep(2.4, 0.4, cr);
+  vec3 comaCol = vec3(1.15, 1.22, 1.28)*comaCore + vec3(0.32, 0.88, 0.86)*comaHalo;
+  // Tails extend anti-solar (u > 0), fading cleanly before u = 1 and |v| = 1.
+  vec3 tailCol = vec3(0.0);
+  if (u > -headR*0.6) {
+    float tu = clamp(u, 0.0, 1.0);
+    float fadeU = smoothstep(-headR*0.5, headR*0.35, u)*pow(max(1.0 - tu, 0.0), 1.65)*smoothstep(1.0, 0.72, abs(v));
+    // 1. Straight electric-blue CO+ plasma ion tail with animated solar-wind filamentary rays.
+    float ionW = mix(0.045, 0.16, tu);
+    float ionCross = exp(-pow(v/ionW, 2.0));
+    float ray = 0.65 + 0.55*cnoise(vec2(tu*7.5 - u_time*0.45, v*14.0), seed);
+    float ion = ionCross*fadeU*ray*0.65*foreshort;
+    // 2. Broader curved creamy-gold dust tail following syndyne curve v = bend * tu^2.
+    float dustW = mix(0.09, 0.42, pow(tu, 0.8));
+    float dv = v - bend*tu*tu;
+    float dustCross = exp(-pow(dv/dustW, 2.0));
+    float striae = 0.75 + 0.40*cnoise(vec2(tu*4.0, dv*8.5), seed + 5.1);
+    float dust = dustCross*fadeU*striae*0.52*(0.35 + 0.65*foreshort);
+    tailCol = vec3(0.28, 0.62, 1.25)*ion + vec3(1.05, 0.86, 0.62)*dust;
+  }
+  vec3 c = (comaCol + tailCol)*clamp(0.45 + 0.55*act, 0.25, 1.85);
+  if (max(c.r, max(c.g, c.b)) < 1e-4) discard;
+#ifdef LDR
+  c = srgb(tonemap(c));
+#endif
   o = vec4(c, 1.0);
 }`;
 
@@ -889,5 +1346,7 @@ export const LENS_UNIFORMS = ['u_lens', 'u_lensCount'];
 export const LENS_FRAG_UNIFORMS = [...LENS_UNIFORMS, 'u_res', 'u_tan', 'u_v2w'];
 export const IMAGE_UNIFORMS = ['u_vp', 'u_tex', 'u_alpha', 'u_black', 'u_gain', 'u_ba', 'u_maskN', 'u_mask', ...LENS_FRAG_UNIFORMS];
 export const SPRITE_UNIFORMS_STAR =['u_vp', 'u_eye', 'u_toPc', 'u_expo', 'u_limit', 'u_dpr', 'u_maxPt', 'u_sig', 'u_skip', 'u_dtYears', 'u_img', ...LENS_UNIFORMS];
-export const BODY_UNIFORMS = ['u_rect', 'u_tan', 'u_c', 'u_col', 'u_light', 'u_pole', 'u_v2w', 'u_kind', 'u_u', 'u_surf', 'u_glow', 'u_time',
-  'u_evid', 'u_w', 'u_ext', 'u_pix', 'u_ring', 'u_band', 'u_atm', 'u_gran', 'u_gamp', 'u_spots', 'u_seed'];
+export const COMET_UNIFORMS = ['u_vp', 'u_time'];
+export const BODY_UNIFORMS = ['u_rect', 'u_tan', 'u_ringR', 'u_c', 'u_col', 'u_light', 'u_pole', 'u_atmCol', 'u_lightCol', 'u_exoA', 'u_exoB', 'u_exoC', 'u_v2w', 'u_body', 'u_kind', 'u_u', 'u_surf', 'u_glow', 'u_time',
+  'u_evid', 'u_w', 'u_ext', 'u_pix', 'u_ring', 'u_band', 'u_atm', 'u_gran', 'u_gamp', 'u_spots', 'u_seed',
+  'u_texFlags', 'u_pMat', 'u_exo', 'u_tex', 'u_clouds', 'u_night', 'u_ringTex'];

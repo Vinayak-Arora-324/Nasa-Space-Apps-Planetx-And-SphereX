@@ -14,7 +14,7 @@ import { starModel, granulation } from './scene3d-physics.js';
 import { Autopilot, arrivalDistance, suggestSpeed, TURN_SECONDS, autoThrottleSpeed, keepOutside, headingWeight, corridorDistance, THROTTLE, carrySpeed, SpeedTracker, hudSpeed } from './scene3d-nav.js';
 import { renderStarCard, renderBodyCard } from './scene3d-card.js';
 import { SkyClock, jdNow } from './skyclock.js';
-import { VIEW_JD_RANGE, oscPath, motionSummary } from './scene3d-motion.js';
+import { VIEW_JD_RANGE, oscPath, motionSummary, evalMover } from './scene3d-motion.js';
 import { planetOrbitPath, PLANET_IDS, EARTH_ORBIT_NP, ephemValidity, MOON_MEAN_DIAMETER_DEG } from './ephem.js';
 import { loadLayers, saveLayers, layerOf, kindSpec, layers as layerDefs, fmtNum as regFmtNum, childGroups, isSupermassive, preferredStarDistance, preferredDistanceRows, gaiaDataRow, isMilkyWay, starEpochRow, starMotionRow, ephemerisRows } from './scene3d-registry.js';
 import { ObjectStore, visibleObjects, framePos, groupState, groupTarget, pickObjects, choosePick, labelCandidates, planGo, hostCountText, kindsPhrase,
@@ -28,6 +28,8 @@ import { createImageManager, imagesOffFromSearch } from './scene3d-images.js';
 import { imageEligible, imagePlaneVertex, planeCoords, psiAt, imageAlpha, tileMesh, starMaskDiscs, tilePxRad } from './hips-tiles.js';
 import { makeProgram, supportsHdr, HdrChain } from './scene3d-gl.js';
 import * as S from './scene3d-shaders.js';
+import { planetVisual, exoplanetVisual, hostLightColor, planetBasis, viewToBody3 } from './scene3d-planets.js';
+import { smallBodyRadiusAu, smallBodyVisual, cometQuad, COMET_VERTEX_FLOATS } from './scene3d-smallbodies.js';
 import { REF_EPOCH, STAR_FLOATS as SF, STAR_STRIDE, HOST_REFRESH_YEARS, dtYearsOf, julianYearOfJd, gaiaMotion, contextMotion, livePositions, starPosNow, putStarMotion, systemStarData, motionCounts } from './scene3d-stars.js';
 import { getSystem } from '../api.js';
 
@@ -55,6 +57,7 @@ const REVEAL_REF = 0.3;          // the dolly zoom keeps stars at this fraction 
 const SNAP_FADE_S = 1.2, SNAP_DROP_S = 0.25;
 const SUN_ABS_G = 4.67, SUN_BP_RP = 0.82;
 const Z_UP = [0, 0, 1];
+const ID3 = new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1]);
 const SUN_HOST = { idx: 0, key: 'ss:sun', name: 'Sun', pc: [0, 0, 0] };
 const GROUP_RGB = [1.0, 0.92, 0.75], GROUP_PX_SIZE = 8, HOME_PX = 12;   // HOME_PX: the home markers' ring
 // Cluster glow brightness: BB_K x the exposure (capped), so a glow stays a faint wash even in a dark, high-exposure view. The Evidence
@@ -290,11 +293,20 @@ export class Scene3D {
       galaxy: makeProgram(gl, S.GALAXY_VS, S.GALAXY_FS, ['u_k', ...S.LENS_FRAG_UNIFORMS], d),
       lens: makeProgram(gl, S.LENS_VS, S.LENS_FS, ['u_halo'], d),
       image: makeProgram(gl, S.IMAGE_VS, S.IMAGE_FS, S.IMAGE_UNIFORMS, d),
+      comet: makeProgram(gl, S.COMET_VS, S.COMET_FS, S.COMET_UNIFORMS, d),
     };
+    this._anisoExt = gl.getExtension('EXT_texture_filter_anisotropic') || gl.getExtension('WEBKIT_EXT_texture_filter_anisotropic') || null;
+    this._anisoMax = this._anisoExt ? Math.min(8, gl.getParameter(this._anisoExt.MAX_TEXTURE_MAX_ANISOTROPY_EXT) || 1) : 1;
     this.skyTex = null;
     if (this.mwImg) this._uploadSky();
+    this.blankTex = this._makeBlankTex();
+    this._planetTex = this._planetTex || new Map();
+    for (const ent of this._planetTex.values()) {
+      ent.tex = ent.img ? this._uploadPlanetTex(ent.img, ent.clamp) : null;
+      if (ent.tex) ent.state = 'ready';
+    }
     this.vaoEmpty = this.hdr ? this.hdr.vao : gl.createVertexArray();
-    this.dynBuf = { stars: gl.createBuffer(), points: gl.createBuffer(), bb: gl.createBuffer(), nebula: gl.createBuffer(), galaxy: gl.createBuffer(), lens: gl.createBuffer(), image: gl.createBuffer() };
+    this.dynBuf = { stars: gl.createBuffer(), points: gl.createBuffer(), bb: gl.createBuffer(), nebula: gl.createBuffer(), galaxy: gl.createBuffer(), lens: gl.createBuffer(), image: gl.createBuffer(), comet: gl.createBuffer() };
     const imgIdx = tileMesh(0, 0, IMG_MESH_GRID, IMG_MESH_MARGIN).indices;
     this.imgIbo = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.imgIbo); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, imgIdx, gl.STATIC_DRAW);
     this.imgIboInner = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.imgIboInner); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, innerIndices(imgIdx), gl.STATIC_DRAW);
@@ -307,10 +319,57 @@ export class Scene3D {
     gl.bindTexture(gl.TEXTURE_2D, tex);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE, this.mwImg);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    if (this._anisoExt && this._anisoMax > 1) gl.texParameterf(gl.TEXTURE_2D, this._anisoExt.TEXTURE_MAX_ANISOTROPY_EXT, this._anisoMax);
     gl.bindTexture(gl.TEXTURE_2D, null);
     this.skyTex = tex;
+  }
+  _makeBlankTex() {
+    const gl = this.gl, tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    return tex;
+  }
+  _uploadPlanetTex(bm, clamp) {
+    const gl = this.gl;
+    if (this.lost) return null;
+    const tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE, bm);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, clamp ? gl.CLAMP_TO_EDGE : gl.REPEAT);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    if (this._anisoExt && this._anisoMax > 1) gl.texParameterf(gl.TEXTURE_2D, this._anisoExt.TEXTURE_MAX_ANISOTROPY_EXT, this._anisoMax);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    return tex;
+  }
+  /** Lazy-loads a planet WebP texture and returns its WebGLTexture once ready, else null (fallback shading). */
+  _planetTexOf(url, clamp = false) {
+    if (!url || this.lost || !this._planetTex) return null;
+    let ent = this._planetTex.get(url);
+    if (ent) return ent.state === 'ready' ? ent.tex : null;
+    ent = { state: 'loading', img: null, tex: null, clamp };
+    this._planetTex.set(url, ent);
+    if (typeof fetch !== 'function' || typeof createImageBitmap !== 'function') { ent.state = 'error'; return null; }
+    fetch(url).then((r) => { if (!r.ok) throw new Error(`${r.status}`); return r.blob(); })
+      .then((bl) => createImageBitmap(bl, { imageOrientation: 'none', premultiplyAlpha: 'none', colorSpaceConversion: 'none' }))
+      .then((bm) => {
+        ent.img = bm;
+        if (!this.lost) { ent.tex = this._uploadPlanetTex(bm, clamp); ent.state = ent.tex ? 'ready' : 'error'; }
+      })
+      .catch(() => { ent.state = 'error'; });
+    return null;
   }
   /** Store CPU data under key and upload it (skipped while the context is lost; restore uploads it again). */
   _put(key, data, n) { this.cpu[key] = { data, n }; this._upload(key); }
@@ -349,6 +408,13 @@ export class Scene3D {
     c.removeEventListener('pointerup', h.pu); c.removeEventListener('pointercancel', h.pu); c.removeEventListener('pointerleave', h.pl);
     c.removeEventListener('wheel', h.wheel); c.removeEventListener('webglcontextlost', h.lost); c.removeEventListener('webglcontextrestored', h.restored);
     this.running = false; cancelAnimationFrame(this._raf);
+    if (this._planetTex) {
+      for (const ent of this._planetTex.values()) {
+        if (ent.tex && !this.lost) this.gl.deleteTexture(ent.tex);
+        if (ent.img && ent.img.close) ent.img.close();
+      }
+      this._planetTex.clear();
+    }
   }
 
   // ------------------------------------------------------------------ data
@@ -1535,6 +1601,7 @@ export class Scene3D {
     });
     this._lens = new Map([...lens, ...lens.markerOnly].map((it) => [it.id, it]));   // the card reads enlarged / factor / truePx / markerOnly / parentName
     for (const it of lens) if (!it.bendOnly) this.dyn.set(it.id, it.px);   // the pick reach and the selection ring follow the drawn size (a bend-only lens of the Evidence view keeps its marker's reach)
+    const comets = [];
     for (const e of vis) {
       if (e.renderer === 'sphere') {                              // a point that cross-fades into a ray-traced sphere
         const rAu = e.spec.arriveAu(e.o), relv = framePos(e, cam), dist = Math.hypot(relv[0], relv[1], relv[2]);
@@ -1542,6 +1609,19 @@ export class Scene3D {
         this.dyn.set(e.id, angPx);
         if (dist > rAu) dynPts.push(relv[0], relv[1], relv[2], e.spec.pointSize(e.o), 1 - s, c[0], c[1], c[2]);
         if (s > 0 && dist > rAu) bodies.push({ kind: 1, rel: relv, dist, rAu, s, e });
+      } else if (sun && !this.evidence && e.sysAu) {
+        if (e.kind === 'comet') {
+          comets.push(e);
+        } else if (e.kind === 'dwarf_planet' || e.kind === 'asteroid') {
+          const relv = framePos(e, cam), dist = Math.hypot(relv[0], relv[1], relv[2]);
+          const rAu = smallBodyRadiusAu(e.o);
+          const angPx = M.angRadius(rAu, dist) * this.pxPerRad;
+          if (angPx > 0.8 && dist > rAu * 1.05) {
+            const s = M.sphereWeight(angPx);
+            this.dyn.set(e.id, angPx);
+            if (s > 0) bodies.push({ kind: 2, rel: relv, dist, rAu, s, e });
+          }
+        }
       }
     }
     // lines
@@ -1556,6 +1636,7 @@ export class Scene3D {
     }
     if (bufOk) this._drawPoints(this.gpu.points, cam.pos);
     if (dynPts.length) this._drawDynPoints(new Float32Array(dynPts));
+    if (comets.length) this._drawComets(comets);
     this._drawLensing(lens);                                      // after the stars, "over" blending: the black disc hides what is behind it (not for the Evidence view's bend-only lenses)
     // a lensing entry keeps its marker in the Evidence view and when its look is too small to draw (lensVisible); otherwise its look is the marker
     let marks = markerPoints(lensVisible(vis, lens, this.evidence), groups, cam, bb, { groupPx: GROUP_PX_SIZE, groupRgb: GROUP_RGB });   // galaxy-frame markers, cluster centres, group markers
@@ -1573,7 +1654,7 @@ export class Scene3D {
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       for (const b of bodies) this._drawBody(b, t);
     }
-    if (hdr) hdr.finish({ strength: this.bloomK * (0.1 + 0.2 * clamp(-Math.log10(this.expo) / 4, 0, 1)), exposure: 1, threshold: this.bloomT });
+    if (hdr) hdr.finish({ strength: this.bloomK * (0.14 + 0.22 * clamp(-Math.log10(this.expo) / 4, 0, 1)), exposure: 1, threshold: this.bloomT });
     else gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
   // ------------------------------------------------------------------ lensing: the per-frame lens block
@@ -1648,6 +1729,7 @@ export class Scene3D {
     gl.generateMipmap(gl.TEXTURE_2D);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    if (this._anisoExt && this._anisoMax > 1) gl.texParameterf(gl.TEXTURE_2D, this._anisoExt.TEXTURE_MAX_ANISOTROPY_EXT, this._anisoMax);
     gl.bindTexture(gl.TEXTURE_2D, null);
     return tex;
   }
@@ -2086,11 +2168,47 @@ export class Scene3D {
     gl.bufferData(gl.ARRAY_BUFFER, data, gl.STREAM_DRAW);
     this._drawPoints({ b: this.dynBuf.points, n: data.length / 8 }, [0, 0, 0]);
   }
+  /** Draws active comet comas + anti-solar ion & curved dust tails in the Sun's system frame (additive HDR, skipped in Evidence view). */
+  _drawComets(comets) {
+    if (this.evidence || !comets.length) return;
+    const cam = this.cam, parts = [], mjd = this.store.mjd, scr = [0, 0, 0];
+    for (const e of comets) {
+      const rel = framePos(e, cam);
+      if (!rel || !e.sysAu) continue;
+      let velAu = null;
+      const m = this.store.mover(e.id);
+      if (m && Number.isFinite(mjd)) {
+        const next = evalMover(m, mjd + 0.5, scr);
+        if (next) velAu = [(next[0] - e.sysAu[0]) * 2, (next[1] - e.sysAu[1]) * 2, (next[2] - e.sysAu[2]) * 2];
+      }
+      const q = cometQuad({ id: e.id, rel, sysAu: e.sysAu, velAu, pxPerRad: this.pxPerRad, alpha: e.greyed ? GREY_ALPHA : 1 });
+      if (q) parts.push(q);
+    }
+    if (!parts.length) return;
+    const CVF = COMET_VERTEX_FLOATS, data = new Float32Array(parts.length * 6 * CVF);
+    parts.forEach((q, i) => data.set(q, i * q.length));
+    const gl = this.gl, pr = this.prog.comet, st = 4 * CVF;
+    gl.useProgram(pr.p);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.dynBuf.comet);
+    gl.bufferData(gl.ARRAY_BUFFER, data, gl.STREAM_DRAW);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, st, 0);
+    gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 2, gl.FLOAT, false, st, 12);
+    gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 4, gl.FLOAT, false, st, 20);
+    gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 2, gl.FLOAT, false, st, 36);
+    gl.uniformMatrix4fv(pr.u.u_vp, false, this.vp);
+    gl.uniform1f(pr.u.u_time, this._t);
+    gl.drawArrays(gl.TRIANGLES, 0, data.length / CVF);
+    gl.disableVertexAttribArray(3);
+  }
   _drawBody(b, t) {
     const gl = this.gl, pr = this.prog.body, u = pr.u;
     const cv = M.rotateView(this.R, b.rel).map((v) => v / b.rAu);
-    const sp = b.kind === 1 ? b.e.spec.sphere(b.e.o, { evidence: this.evidence }) : null;   // rgb, pole, features, ext of a sphere kind
-    const ext = b.kind === 0 ? (this.evidence ? 1.1 : 3) : sp.ext;
+    const ev = this.evidence;
+    const sp = b.kind === 1 ? b.e.spec.sphere(b.e.o, { evidence: ev }) : null;   // rgb, pole, features, ext of a sphere kind
+    const vis = b.kind === 1 ? planetVisual(b.e.o.name) : null;
+    const hostModel = b.kind === 1 && !vis && this.cam.frame === 'system' && this.cam.host && Number.isInteger(this.cam.host.idx) ? this._modelFor(this.cam.host.idx) : null;
+    const exo = b.kind === 1 && !vis && b.e.o.kind === 'exoplanet' ? exoplanetVisual(b.e.o, { hostModel, sysAu: b.e.sysAu }) : null;
+    const ext = b.kind === 0 ? (ev ? 1.1 : 3) : b.kind === 2 ? 1.1 : (!ev && exo && exo.ring ? Math.max(sp.ext, exo.ring.outer + 0.1) : sp.ext);
     const rect = M.quadRect(cv, ext, this.tanX, this.tanY);
     if (!rect) return;
     gl.useProgram(pr.p);
@@ -2100,14 +2218,16 @@ export class Scene3D {
     gl.uniform3f(u.u_c, cv[0], cv[1], cv[2]);
     gl.uniform1f(u.u_pix, (2 * this.tanY) / this.canvas.height);
     gl.uniform1f(u.u_time, this._t);
-    gl.uniform1f(u.u_evid, this.evidence ? 1 : 0);
+    gl.uniform1f(u.u_evid, ev ? 1 : 0);
     gl.uniform1f(u.u_w, b.s);
     gl.uniform1f(u.u_ext, ext);
     const R = this.R;
     gl.uniformMatrix3fv(u.u_v2w, false, M.viewToWorld3(R));
+    gl.uniform1i(u.u_tex, 0); gl.uniform1i(u.u_clouds, 1); gl.uniform1i(u.u_night, 2); gl.uniform1i(u.u_ringTex, 3);
+    const units = [gl.TEXTURE0, gl.TEXTURE1, gl.TEXTURE2, gl.TEXTURE3];
     if (b.kind === 0) {
       const md = b.md, x = M.spriteV(M.apparentMag(this.st.gal[SF * b.idx + 3], b.dist / AU_PER_PC), this.limit) * this.expo;
-      const surf = (0.3 + 0.25 * M.discRadiance(md.teff.v)) * clamp(x, 0.05, 1);    // well below white, so limb darkening and colour show
+      const surf = (0.55 + 0.45 * M.discRadiance(md.teff.v)) * clamp(x, 0.08, 1.35);  // gently enters HDR so bright stars feed bloom while limb stays rich
       const gr = granulation(md);
       gl.uniform1f(u.u_gran, gr.size); gl.uniform1f(u.u_gamp, gr.contrast); gl.uniform1f(u.u_spots, gr.spots ? 1 : 0);
       gl.uniform1f(u.u_seed, (b.idx * 2654435761) % 65536);
@@ -2117,19 +2237,71 @@ export class Scene3D {
       gl.uniform3f(u.u_col, ...md.rgb.map((c) => Math.pow(c, 2.2)));
       gl.uniform1f(u.u_u, md.limbU);
       gl.uniform1f(u.u_surf, surf);
-      gl.uniform1f(u.u_glow, this.evidence ? 0 : 0.35 * surf);
+      gl.uniform1f(u.u_glow, ev ? 0 : 0.42 * surf);
       gl.uniform1f(u.u_ring, 0); gl.uniform1f(u.u_band, 0); gl.uniform1f(u.u_atm, 0);
-    } else {
-      const L = M.norm(b.e.sysAu.map((v) => -v)), pole = sp.pole ? M.radecToXyz(sp.pole[0], sp.pole[1], 1) : Z_UP;
-      const Lv = M.rotateView(R, L), Pv = M.rotateView(R, pole);
-      gl.uniform1i(u.u_kind, 1);
-      gl.uniform3f(u.u_col, sp.rgb[0], sp.rgb[1], sp.rgb[2]);
+      gl.uniformMatrix3fv(u.u_body, false, ID3);
+      gl.uniform4f(u.u_texFlags, 0, 0, 0, 0);
+      gl.uniform4f(u.u_pMat, 0, 0, 0, 0);
+      gl.uniform4f(u.u_exo, 0, 0, 0, 0);
+      gl.uniform3f(u.u_atmCol, 0, 0, 0);
+      gl.uniform3f(u.u_lightCol, 1, 1, 1);
+      gl.uniform3f(u.u_exoA, 0, 0, 0); gl.uniform3f(u.u_exoB, 0, 0, 0); gl.uniform3f(u.u_exoC, 0, 0, 0);
+      gl.uniform2f(u.u_ringR, 1.11, 2.33);
+      for (let i = 0; i < 4; i++) { gl.activeTexture(units[i]); gl.bindTexture(gl.TEXTURE_2D, this.blankTex); }
+    } else if (b.kind === 2) {
+      const sb = smallBodyVisual(b.e.o);
+      const basis = planetBasis(sb, this.clock.jd);
+      const L = M.norm(b.e.sysAu.map((v) => -v));
+      const Lv = M.rotateView(R, L), Pv = M.rotateView(R, basis.z);
+      gl.uniform1i(u.u_kind, 2);
+      gl.uniform3f(u.u_col, ...sb.colB);
       gl.uniform3f(u.u_light, Lv[0], Lv[1], Lv[2]); gl.uniform3f(u.u_pole, Pv[0], Pv[1], Pv[2]);
-      gl.uniform1f(u.u_u, 0); gl.uniform1f(u.u_surf, 0.5); gl.uniform1f(u.u_glow, 0);
+      gl.uniformMatrix3fv(u.u_body, false, viewToBody3(R, basis));
+      gl.uniform1f(u.u_u, 0); gl.uniform1f(u.u_surf, sb.surf); gl.uniform1f(u.u_glow, 0);
+      gl.uniform1f(u.u_gran, 1); gl.uniform1f(u.u_gamp, 0); gl.uniform1f(u.u_spots, 0); gl.uniform1f(u.u_seed, sb.seed);
+      gl.uniform1f(u.u_ring, 0); gl.uniform1f(u.u_band, 0); gl.uniform1f(u.u_atm, 0);
+      gl.uniform4f(u.u_texFlags, 0, 0, 0, 0);
+      gl.uniform4f(u.u_pMat, 0, 0, sb.rough, 0);
+      gl.uniform4f(u.u_exo, sb.isDwarf, sb.axis[0], sb.axis[1], sb.axis[2]);
+      gl.uniform3f(u.u_atmCol, 0, 0, 0);
+      gl.uniform3f(u.u_lightCol, 1, 1, 1);
+      gl.uniform3f(u.u_exoA, ...sb.colA); gl.uniform3f(u.u_exoB, ...sb.colB); gl.uniform3f(u.u_exoC, ...sb.colC);
+      gl.uniform2f(u.u_ringR, 1.24, 2.33);
+      for (let i = 0; i < 4; i++) { gl.activeTexture(units[i]); gl.bindTexture(gl.TEXTURE_2D, this.blankTex); }
+    } else {
+      const mat = vis || exo;
+      const basis = mat ? planetBasis(mat, this.clock.jd) : null;
+      const L = M.norm(b.e.sysAu.map((v) => -v));
+      const pole = basis ? basis.z : (sp.pole ? M.radecToXyz(sp.pole[0], sp.pole[1], 1) : Z_UP);
+      const Lv = M.rotateView(R, L), Pv = M.rotateView(R, pole);
+      const tex = !ev && vis && vis.tex ? this._planetTexOf(vis.tex, false) : null;
+      const clouds = !ev && vis && vis.clouds ? this._planetTexOf(vis.clouds, false) : null;
+      const night = !ev && vis && vis.night ? this._planetTexOf(vis.night, false) : null;
+      const ringTex = !ev && vis && vis.ringTex ? this._planetTexOf(vis.ringTex, true) : null;
+      const hasRing = sp.features.ring || (!ev && exo && exo.ring ? 1 : 0);
+      const lCol = !ev && exo && hostModel && this.cam.host && this.cam.host.key !== SUN_HOST.key ? hostLightColor(hostModel) : [1, 1, 1];
+      gl.uniform1i(u.u_kind, 1);
+      // Linearise fallback sRGB display colour into linear light (matches stars above; avoids double gamma wash-out).
+      gl.uniform3f(u.u_col, ...sp.rgb.map((c) => Math.pow(c, 2.2)));
+      gl.uniform3f(u.u_light, Lv[0], Lv[1], Lv[2]); gl.uniform3f(u.u_pole, Pv[0], Pv[1], Pv[2]);
+      gl.uniformMatrix3fv(u.u_body, false, basis ? viewToBody3(R, basis) : ID3);
+      gl.uniform1f(u.u_u, 0); gl.uniform1f(u.u_surf, ev ? 0.5 : (mat ? mat.surf : 0.85)); gl.uniform1f(u.u_glow, 0);
       gl.uniform1f(u.u_gran, 1); gl.uniform1f(u.u_gamp, 0); gl.uniform1f(u.u_spots, 0); gl.uniform1f(u.u_seed, 0);
-      gl.uniform1f(u.u_ring, sp.features.ring); gl.uniform1f(u.u_band, sp.features.band); gl.uniform1f(u.u_atm, sp.features.atm);
+      gl.uniform1f(u.u_ring, hasRing); gl.uniform1f(u.u_band, sp.features.band); gl.uniform1f(u.u_atm, sp.features.atm);
+      gl.uniform4f(u.u_texFlags, tex ? 1 : 0, clouds ? 1 : 0, night ? 1 : 0, ringTex ? 1 : 0);
+      gl.uniform4f(u.u_pMat, !ev && mat ? mat.bump : 0, !ev && vis ? vis.ocean : 0, ev ? 0 : (mat ? mat.rough : 0.25), !ev && mat ? mat.atmAmp : (sp.features.atm ? 0.55 : 0));
+      gl.uniform4f(u.u_exo, !ev && exo ? exo.type : 0, exo ? exo.seed : 0, exo ? exo.heat : 0, exo ? exo.param : 0);
+      gl.uniform3f(u.u_atmCol, ...(mat ? mat.atmCol : [0.18, 0.48, 1.0]));
+      gl.uniform3f(u.u_lightCol, lCol[0], lCol[1], lCol[2]);
+      gl.uniform3f(u.u_exoA, ...(exo ? exo.colA : [0, 0, 0]));
+      gl.uniform3f(u.u_exoB, ...(exo ? exo.colB : [0, 0, 0]));
+      gl.uniform3f(u.u_exoC, ...(exo ? exo.colC : [0, 0, 0]));
+      gl.uniform2f(u.u_ringR, ...(mat && mat.ring ? [mat.ring.inner, mat.ring.outer] : [1.24, 2.33]));
+      const slots = [tex, clouds, night, ringTex];
+      for (let i = 0; i < 4; i++) { gl.activeTexture(units[i]); gl.bindTexture(gl.TEXTURE_2D, slots[i] || this.blankTex); }
     }
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.activeTexture(gl.TEXTURE0);
     gl.bindVertexArray(null);
   }
 

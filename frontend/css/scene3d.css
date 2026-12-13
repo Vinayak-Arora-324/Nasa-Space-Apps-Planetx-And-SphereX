@@ -93,11 +93,13 @@
 .btn[aria-pressed="true"], .btn[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); }
 
 /* ---- help ---- */
-.help { position: absolute; z-index: 8; inset: 0; display: grid; place-items: center; padding: 16px; background: rgba(5, 7, 11, 0.6); }
-.help-card { width: min(440px, 100%); padding: 20px 22px; border: 1px solid var(--ctl-border); border-radius: 10px; background: rgba(5, 7, 11, 0.94); }
+/* the row is the overlay's height, so the card is capped at the window: only the list scrolls, and the title and Start stay in view */
+.help { position: absolute; z-index: 8; inset: 0; display: grid; grid-template-rows: minmax(0, 1fr); place-items: center; padding: 16px; background: rgba(5, 7, 11, 0.6); }
+.help-card { display: flex; flex-direction: column; width: min(440px, 100%); max-height: 100%; padding: 20px 22px; border: 1px solid var(--ctl-border); border-radius: 10px; background: rgba(5, 7, 11, 0.94); }
 .help-title { margin: 0 0 6px; font: 500 24px/1.2 var(--serif); }
 .help-line { margin: 0 0 12px; color: var(--text-2); }
-.help-list { margin: 0 0 16px; padding-left: 18px; color: var(--text-2); font-size: 13px; }
+.help-list { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; margin: 0 0 16px; padding-left: 18px; color: var(--text-2); font-size: 13px; }
+#help-start { align-self: flex-start; flex: none; }
 .help-list li { margin-bottom: 4px; }
 
 /* ---- layers panel: opens above the bottom bar; the pills are the rewind's ---- */

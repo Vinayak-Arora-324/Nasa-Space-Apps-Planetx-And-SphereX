@@ -115,7 +115,7 @@ def test_openngc_pinned_files_hash(role):
         "host is serving altered bytes.")
 
 
-# --- object search (object framework section 23) ------------------------------------------------
+# --- object search (object framework section 24) ------------------------------------------------
 
 def test_sesame_lists_aliases_with_the_i_option():
     url = catalogs._with_aliases(config.SESAME_URL)

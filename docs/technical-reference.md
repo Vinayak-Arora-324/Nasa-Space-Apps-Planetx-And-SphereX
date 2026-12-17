@@ -147,7 +147,7 @@ All angles are ICRS degrees and times are MJD. Proper motions are in mas/yr with
 
 - `GET /api/health` returns `{"ok": true}`.
 - `GET /api/resolve?q=` resolves coordinates in any common format, or an object name via CDS Sesame/SIMBAD. Positions with a proper motion are at epoch 2000.0.
-- `GET /api/search?q=&mjd&limit=8` is the search box's instant half (object framework §23). It searches the names and designations of the bundled datasets, the named bright stars, and the Sun, Moon and planets, placed for `mjd` (default now). Each row has `id`, `kind`, `name`, `ra`, `dec`, `dist_pc`, `source`, `matched` (the designation that matched, when it is not the name) and `select`, the ids the 3D view tries in order to select it.
+- `GET /api/search?q=&mjd&limit=8` is the search box's instant half (object framework §24). It searches the names and designations of the bundled datasets, the named bright stars, and the Sun, Moon and planets, placed for `mjd` (default now). Each row has `id`, `kind`, `name`, `ra`, `dec`, `dist_pc`, `source`, `matched` (the designation that matched, when it is not the name) and `select`, the ids the 3D view tries in order to select it.
 - `GET /api/search/remote?q=&mjd` is the slower half: CDS Sesame for the exact name (with SIMBAD's aliases, so a bundled record or a Gaia/Hipparcos star key is recognised) and IMCCE SsODNet for asteroids, comets and dwarf planets. It is always 200; a service that failed is named in `errors`.
 - `GET /api/search/place?name=&mjd` places a small body from `/api/search/remote` with the SkyBoT resolver. Its id is the one `/api/objects` gives the same body; 404 when SkyBoT knows no such body.
 - `GET /api/frames?ra&dec` lists all SPHEREx frames covering the position (metadata only).

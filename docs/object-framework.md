@@ -1,6 +1,6 @@
 # Object framework for the 3D view (Phase 0)
 
-Status: **approved 2026-11-18** (with the decisions in §14). Phase 0 is implemented; see §15 for what changed during implementation. **Phase 1 (exoplanets, clusters) is designed in §16, approved and implemented 2026-11-18 (decisions in §16.18, implementation notes in §16.19). Phase 2 (nebulae, black holes) is designed in §17, approved and implemented 2026-11-19 (conditions in §17.16, implementation notes in §17.18). Phase 3 (the `cosmos` frame, galaxies, the Milky Way, supermassive black holes) is designed in §18, approved 2026-11-19 (decisions in §18.18) and implemented (§18.19). Phase 4 (fixes and data quality) is designed in §19, approved 2026-11-20 (decisions in §19.14) and implemented (§19.15). Phase 5 (time and behaviour: orbit animation, the general evidence rule for hosted kinds, the cluster member highlight) is designed in §20, approved 2026-11-20 (decisions in §20.17) and implemented (§20.18). Phase 6 ("Turn back the sky" on the shared catalogues, and star motion) is designed in §21, approved 2026-11-20 (decisions in §21.18) and implemented (§21.19). Phase 7 (true gravitational lensing, real image billboards, credits shown once) is designed in §22 and approved 2026-11-23 (decisions in §22.16). Object search (find any object by name and open it in 3D, selected) is in §23, first slice implemented 2026-12-13.**
+Status: **approved 2026-11-18** (with the decisions in §14). Phase 0 is implemented; see §15 for what changed during implementation. **Phase 1 (exoplanets, clusters) is designed in §16, approved and implemented 2026-11-18 (decisions in §16.18, implementation notes in §16.19). Phase 2 (nebulae, black holes) is designed in §17, approved and implemented 2026-11-19 (conditions in §17.16, implementation notes in §17.18). Phase 3 (the `cosmos` frame, galaxies, the Milky Way, supermassive black holes) is designed in §18, approved 2026-11-19 (decisions in §18.18) and implemented (§18.19). Phase 4 (fixes and data quality) is designed in §19, approved 2026-11-20 (decisions in §19.14) and implemented (§19.15). Phase 5 (time and behaviour: orbit animation, the general evidence rule for hosted kinds, the cluster member highlight) is designed in §20, approved 2026-11-20 (decisions in §20.17) and implemented (§20.18). Phase 6 ("Turn back the sky" on the shared catalogues, and star motion) is designed in §21, approved 2026-11-20 (decisions in §21.18) and implemented (§21.19). Phase 7 (true gravitational lensing, real image billboards, credits shown once) is designed in §22 and approved 2026-11-23 (decisions in §22.16). Object search (find any object by name and open it in 3D, selected) is in §24, first slice implemented 2026-12-13.**
 
 This document defines how every kind of object gets into the 3D fly-through (`frontend/scene3d.html`): one record
 schema shared by backend and frontend, one endpoint that merges live and prebuilt sources, a frontend registry that
@@ -6637,14 +6637,56 @@ A headless tour of one object of every kind found six problems. Five are fixed; 
 - **Not fixed: the Crab has no distance.** OpenNGC and Sharpless carry no distances for supernova remnants. A pinned
   SNR distance catalogue (for example Ranasinghe & Leahy 2023) would be a new dataset and needs its own design.
 
-## 23. Object search
+## 23. Spacetime curvature grid (2026-12-13, branch worktree-spacetime-curvature)
+
+A checkbox on a pinned card, **Show spacetime curvature**, draws an illustrative grid around the selected compact body:
+a star (or the Sun), planet, moon, dwarf planet, asteroid, comet, exoplanet or black hole. Clusters, nebulae and galaxies
+get no checkbox, because they are not compact masses. The on/off state is saved in localStorage (`blink.scene3d.curvature`)
+and follows the selection, so ticking it once shows the grid for whatever is selected next.
+
+**What is drawn.** An embedding diagram: the equatorial slice of the curved space around a uniform sphere, lifted so that
+distances along the sheet are the true radial distances. Outside the body it is Flamm's paraboloid,
+z = z(R) + 2√r_s (√(r − r_s) − √(R − r_s)). Inside it is the interior Schwarzschild solution,
+z = √(R³/r_s) (1 − √(1 − r_s r²/R³)). A black hole's sheet starts at its horizon. The shape is exact. The depth is
+exaggerated so that the well is `depthTarget(r_s/R)` of the grid's radius: a log scale from 0.08 (r_s/R = 10⁻¹²) to 0.38,
+so a white dwarf's well still looks deeper than the Sun's, and the Sun's deeper than Earth's. A well already that deep is
+drawn at its true depth (a black hole: factor 1). The body rests in the bottom of the well (the bottom ring is R below its
+centre). The sheet lies in the frame's x–y plane, so it looks level with the camera's up.
+
+**Size.** The grid's radius is 20 R, or 0.35 × the camera's distance when that is larger. From far away (a Gaia star
+kiloparsecs off) the grid is about 40° wide and its depth factor is very large; the card gives the factor.
+
+**Masses (`massOf`).**
+
+| Kind | Mass | Tier |
+|---|---|---|
+| Sun | 1 M☉ | measured |
+| Star | the model's `massMsun` (FLAME, the archive record) | as given |
+| Star without one | M ∝ L^(1/3.5), halved for a giant; 0.6 M☉ for a white dwarf | inferred |
+| Planets, Moon, Pluto, Ceres, Eris, Haumea | JPL GM | measured |
+| Other small bodies | from the radius and an assumed density (2000 kg/m³, comets 600) | illustrative |
+| Exoplanet | `props.mass`, else `props.msini` (labelled minimum, with a note) | as given |
+| Black hole | `props.mass` | as given |
+
+**Card rows** (tier of the mass, except the depth): mass used, Schwarzschild radius, r_s/R, light bent at the edge
+(2 r_s/R; none at a horizon), how much slower a surface clock runs (1 − √(1 − r_s/R), and seconds a year), and the
+drawn depth factor (illustrative). The checkbox is disabled in the Evidence view, and the grid is not drawn there.
+
+**Limits.** The grid is not lensed, and it has no depth test: a body's sphere hides the grid lines in front of it too.
+Lines are 1 px GL_LINES, additive, like the orbits.
+
+**Code.** `frontend/js/blink/spacetime.js` (pure maths, tested in `frontend/tests/spacetime.test.mjs`).
+Renderer: `Scene3D._curveBody`, `_drawCurve` and `_curveCard`, and `setCurvature`. Card: `curvatureBlock` in
+`scene3d-card.js`. Styles in `css/scene3d.css`. Help text in `scene3d.html`.
+
+## 24. Object search
 
 Status: **first slice implemented 2026-12-13.** Asked for on 2026-12-13: search for any object by name, rather than
 the preset list, and go straight to it. Decided with the user: a picked result opens the **3D view with the object
 selected**; planets, the Moon and named asteroids and comets are searchable; Sesame is asked **automatically as you
 type**.
 
-### 23.1 What answers
+### 24.1 What answers
 
 | Source | When | What it finds | Cost |
 |---|---|---|---|
@@ -6664,7 +6706,7 @@ kept only if it is an asteroid, comet or dwarf planet of the Sun's system whose 
 word of one) starts with what was typed. SsODNet lists a numbered asteroid also as 2×10⁷ + its number
 (`20082332` for 82332 Las Vegas): the number is the smallest all-digit alias, less 2×10⁷ when above it.
 
-### 23.2 Ranking
+### 24.2 Ranking
 
 `norm` drops case, accents, spaces and punctuation and spells Greek letters and SIMBAD's abbreviations out
 (`ε Indi`, `eps Indi`, `epsilon indi` are one key). Each record is indexed by its name, its designations and every
@@ -6678,7 +6720,7 @@ by kind, then magnitude.
 In the box, local rows show first and remote rows join without repeating an id. A Sesame row whose name is exactly
 what was typed moves to the top.
 
-### 23.3 Rows
+### 24.3 Rows
 
 Each row: `id`, `kind`, `name`, `ra`, `dec` (degrees; a planet's geocentric place at the date, a small body's only
 after `place`), `dist_pc`, `mag`, `source` (`catalogue`, `bright-stars`, `ephemeris`, `sesame`, `catalogue+sesame`,
@@ -6687,14 +6729,14 @@ after `place`), `dist_pc`, `mag`, `source` (`catalogue`, `bright-stars`, `epheme
 `epoch` and `plx`: the sky page carries it to the 2026.0 reference epoch, as `goName` already did. An exoplanet, or a
 black hole in a binary, is placed at its host star.
 
-### 23.4 Small bodies
+### 24.4 Small bodies
 
 A SsODNet row has no position. Picking it asks `/api/search/place?name=<number, or the comet's designation>`, which
 asks SkyBoT's resolver for the geocentre at now (the 3D view's default date), and makes the id the way
 `objects_live.skybot_record` does (`mp:<number>`, `comet:<designation>`, `mp:<name>` unnumbered). The 3D view's own
 SkyBoT cone then contains the same record under the same id.
 
-### 23.5 Opening the 3D view on it
+### 24.5 Opening the 3D view on it
 
 The sky page opens `scene3d.html?ra&dec&name&sel=<id>&sel=<id>…`. The 3D page:
 
@@ -6710,7 +6752,7 @@ The sky page opens `scene3d.html?ra&dec&name&sel=<id>&sel=<id>…`. The 3D page:
 A star selection used to be dropped whenever the star list was rebuilt, because star indices change. It now follows
 its key, so a star selected from the objects payload survives the Gaia stars arriving later.
 
-### 23.6 Checks (2026-12-13, headless Chrome, warm cache)
+### 24.6 Checks (2026-12-13, headless Chrome, warm cache)
 
 | Typed | Row picked | 3D view |
 |---|---|---|
@@ -6720,7 +6762,7 @@ its key, so a star selected from the objects payload survives the Gaia stars arr
 | trappist-1 e | TRAPPIST-1 e | the exoplanet's own card |
 | Proxima Cen | Proxima Cen (NEA host) | selected, through its alias, as the XHIP star HIP 70890 |
 
-### 23.7 Not done yet
+### 24.7 Not done yet
 
 - **A Sesame object the 3D view does not draw** (a star missing from the Gaia cone, a galaxy outside the bundled
   catalogues) gets only the centred view and the note; a labelled marker for it, selectable, is the next step.

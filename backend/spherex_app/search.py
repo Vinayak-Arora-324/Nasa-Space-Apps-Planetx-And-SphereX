@@ -1,4 +1,4 @@
-"""Object search for the sky page's search box (docs/object-framework.md section 23).
+"""Object search for the sky page's search box (docs/object-framework.md section 24).
 
 Two halves, so the box can answer at once and then add what only the network knows:
 

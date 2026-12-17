@@ -1,4 +1,4 @@
-// A searched object in the 3D view (docs/object-framework.md section 23.5): Scene3D.selectTarget picks the first id it has, a star selection
+// A searched object in the 3D view (docs/object-framework.md section 24.5): Scene3D.selectTarget picks the first id it has, a star selection
 // survives the star list being rebuilt, a solar-system body switches to the Solar system scene, and a hosted record falls back to its host star.
 // Scene3D is built on a WebGL stub (no GPU needed), as in scene3d-stars.test.mjs.
 import test from 'node:test';

@@ -1,4 +1,4 @@
-// The sky page's object search (docs/object-framework.md section 23): what the box shows while a name is typed.
+// The sky page's object search (docs/object-framework.md section 24): what the box shows while a name is typed.
 // Two sources answer: /api/search (the bundled catalogues and the solar-system ephemeris, at once) and, after a
 // pause in typing, /api/search/remote (Sesame for the exact name, SsODNet for asteroids and comets). The local
 // rows show first; the remote ones join them when they come, without duplicating an object already listed.
@@ -133,7 +133,7 @@ export class SearchController {
   clear() { this._cancel(); this._seq++; this.state = { q: '', local: [], remoteRows: [], rows: [], localBusy: false, remote: 'idle', error: '' }; this.onChange(this.state); }
 }
 
-/** The 3D page's URL parameters for a picked row: the ids it tries to select (section 23.5). */
+/** The 3D page's URL parameters for a picked row: the ids it tries to select (section 24.5). */
 export function selectParams(r) {
   return (r && Array.isArray(r.select) ? r.select : []).filter((s) => typeof s === 'string' && s).slice(0, 8);
 }

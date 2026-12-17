@@ -1,4 +1,4 @@
-"""Object search (docs/object-framework.md section 23): the name index, the Sesame and SsODNet rows, the
+"""Object search (docs/object-framework.md section 24): the name index, the Sesame and SsODNet rows, the
 SkyBoT resolver, the /api/search endpoints and /api/objects?keep=. Offline: every upstream is stubbed."""
 
 from __future__ import annotations

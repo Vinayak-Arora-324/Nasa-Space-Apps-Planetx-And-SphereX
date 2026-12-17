@@ -4,6 +4,7 @@ import { clockText } from './skyclock.js';
 import { TimeBar, statusSegments } from './timebar.js';
 import { Requerier, requeryStatus } from './scene3d-requery.js';
 import { Scene3D, fmtNum } from './scene3d.js';
+import { TouchJoystick, shouldShowJoystick } from './scene3d-joystick.js';
 import { contextStars } from './scene3d-math.js';
 import { layers as layerList, kinds as kindList, kindSpec, beyondKinds, imageCreditItem } from './scene3d-registry.js';
 import { kindsPhrase, countPhrase, capNotes, creditItems, datasetCounts, starCreditItem } from './scene3d-objects.js';
@@ -132,6 +133,21 @@ if (scene) {
   const timeBar = new TimeBar({ root: $('timebar'), clock: scene.clock });
   scene.clock.on('settle', ({ jd }) => requerier.onSettle(jd - MJD0));
   setInterval(() => { requerier.tick(); const c = scene.clock; timeBar.setStatus(statusSegments({ summary: scene.motionText(), clock: c, epoch: scene.gaiaEpoch, motion: scene.starMotion, requery: requeryStatus({ state: requerier.state, mjd: c.mjd, playing: c.playing, rate: c.rate, now: performance.now() }) })); }, 250);
+
+  const touchRoot = $('touch-nav');
+  if (touchRoot) {
+    const joystick = new TouchJoystick({ root: touchRoot, onChange: (v) => scene.setMoveInput(v) });
+    const coarsePointer = window.matchMedia?.('(pointer: coarse)') || null;
+    const noHover = window.matchMedia?.('(hover: none)') || null;
+    const forceJoy = q.get('joystick') === '1';
+    let touchSeen = false;
+    const syncJoystick = () => joystick.setVisible(shouldShowJoystick({ coarse: !!coarsePointer?.matches, noHover: !!noHover?.matches, touchSeen, locked: document.pointerLockElement === $('gl') || !!scene.locked, force: forceJoy }));
+    coarsePointer?.addEventListener?.('change', syncJoystick);
+    noHover?.addEventListener?.('change', syncJoystick);
+    document.addEventListener('pointerlockchange', syncJoystick);
+    window.addEventListener('pointerdown', (e) => { if (e.pointerType === 'touch' && !touchSeen) { touchSeen = true; syncJoystick(); } }, { capture: true, passive: true });
+    syncJoystick();
+  }
 }
 
 function refreshStatus() {

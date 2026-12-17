@@ -3,6 +3,7 @@ import * as M from './scene3d-math.js';
 import * as F from './scene3d-frames.js';
 import { starModel, granulation } from './scene3d-physics.js';
 import { Autopilot, arrivalDistance, suggestSpeed, autoThrottleSpeed, keepOutside, headingWeight, corridorDistance, THROTTLE, carrySpeed, SpeedTracker, hudSpeed } from './scene3d-nav.js';
+import { combineMoveInput } from './scene3d-joystick.js';
 import { renderStarCard, renderBodyCard } from './scene3d-card.js';
 import { SkyClock, jdNow } from './skyclock.js';
 import { VIEW_JD_RANGE, oscPath, motionSummary, evalMover } from './scene3d-motion.js';
@@ -140,7 +141,7 @@ export class Scene3D {
       _mem: { id: null, state: 'none', file: null, list: null, solid: null, highlighted: 0, starVer: -1 }, _memFiles: new Map(), _starVer: 0,
       _vis: [], _visAll: [], _bb: [], _gf: 1, _groups: {}, pxPerRad: 1,
       st: { n: 0, pos: new Float64Array(0), pos0: new Float64Array(0), vel: new Float64Array(0), posDt: 0, data: new Float32Array(0), gal: new Float32Array(0), meta: [] },
-      counts: { gaia: 0, ctx: 0, obj: 0 }, keys: new Set(), touch: new Map(), pinch: null, hover: null, sel: null, locked: false, sys: new Map(), models: new Map(),
+      counts: { gaia: 0, ctx: 0, obj: 0 }, keys: new Set(), joy: { x: 0, y: 0, ud: 0, boost: false }, touch: new Map(), pinch: null, hover: null, sel: null, locked: false, sys: new Map(), models: new Map(),
       _keyIdx: new Map(), _alias: new Map(), _starSig: null, _visSig: '', _bufHost: null, ap: null, dyn: new Map(), dpr: 1, cssW: 1, cssH: 1, vp: new Float32Array(16), R: M.lookRotation([1, 0, 0]),
       expo: 1, expoTarget: 1, vScan: 0, hdrBad: false, lost: false, running: false, _last: 0, _hudT: 0, _cardT: 0, _cardSig: '', _raf: 0, _pickSig: '', _pickSel: null, _frameNo: 0, _t: 0,
       autoSpeed: true, throttle: THROTTLE.def, _near: null, _nearNo: -1, _xh: null, _xhT: -1e9, speedPc: 0, _spd: new SpeedTracker(), _home: [], _mwFade: 0, _intro: null, _outro: null, _arrival: null, _snap: null, mwImg: null,
@@ -219,7 +220,7 @@ export class Scene3D {
   }
   _bind() {
     const c = this.canvas;
-    this._ev = [[window, 'keydown', (e) => this._key(e, true)], [window, 'keyup', (e) => this._key(e, false)], [window, 'blur', () => this.keys.clear()],
+    this._ev = [[window, 'keydown', (e) => this._key(e, true)], [window, 'keyup', (e) => this._key(e, false)], [window, 'blur', () => { this.keys.clear(); this.joy.x = 0; this.joy.y = 0; this.joy.ud = 0; }],
       [document, 'mousemove', (e) => { if (this.locked) this._look(e.movementX, e.movementY); }], [document, 'pointerlockchange', () => this._lockChange()],
       [c, 'pointerdown', (e) => this._pdown(e)], [c, 'pointermove', (e) => this._pmove(e)], [c, 'pointerup', (e) => this._pup(e)], [c, 'pointercancel', (e) => this._pup(e)],
       [c, 'pointerleave', (e) => { if (e.pointerType !== 'touch') this.hover = null; }], [c, 'wheel', (e) => this._wheel(e), { passive: false }], [c, 'webglcontextlost', (e) => this._onLost(e)], [c, 'webglcontextrestored', () => this._onRestored()]];
@@ -453,11 +454,17 @@ export class Scene3D {
     if (this.autoSpeed) this.throttle = clamp(this.throttle * k, THROTTLE.min, THROTTLE.max); else cam.speed = clamp(cam.speed * k, r.min, r.max);
     this._hudT = 0;
   }
+  setMoveInput({ x = 0, y = 0, ud = 0, boost = false } = {}) {
+    if (this._outro) return;
+    const nx = Number.isFinite(x) ? clamp(x, -1, 1) : 0, ny = Number.isFinite(y) ? clamp(y, -1, 1) : 0, nud = Number.isFinite(ud) ? clamp(ud, -1, 1) : 0;
+    this.joy = { x: nx, y: ny, ud: nud, boost: !!boost };
+    if (nx !== 0 || ny !== 0 || nud !== 0) { this._takeOver(); this.ap = null; }
+  }
   _step(dt) {
     const cam = this.cam; if (!cam || dt <= 0 || this.ap) return;
-    const k = this.keys, boost = k.has('ShiftLeft') || k.has('ShiftRight') ? 10 : 1, f = M.dirFromYawPitch(cam.yaw, cam.pitch), r = M.norm(M.cross(f, Z_UP));
-    const fb = +(k.has('KeyW') || k.has('ArrowUp')) - +(k.has('KeyS') || k.has('ArrowDown')), lr = +(k.has('KeyD') || k.has('ArrowRight')) - +(k.has('KeyA') || k.has('ArrowLeft')), ud = +(k.has('KeyR') || k.has('Space')) - +k.has('KeyF');
-    const wx = f[0] * fb + r[0] * lr, wy = f[1] * fb + r[1] * lr, wz = f[2] * fb + r[2] * lr + ud, len = Math.hypot(wx, wy, wz), s = len > 1e-9 ? this._cruise() * boost / len : 0, a = 1 - Math.exp(-dt * 8);
+    const { fb, lr, ud, boost, scale } = combineMoveInput(this.keys, this.joy);
+    const f = M.dirFromYawPitch(cam.yaw, cam.pitch), r = M.norm(M.cross(f, Z_UP));
+    const wx = f[0] * fb + r[0] * lr, wy = f[1] * fb + r[1] * lr, wz = f[2] * fb + r[2] * lr + ud, len = Math.hypot(wx, wy, wz), s = len > 1e-9 ? this._cruise() * boost * scale / len : 0, a = 1 - Math.exp(-dt * 8);
     cam.vel[0] += (wx * s - cam.vel[0]) * a; cam.vel[1] += (wy * s - cam.vel[1]) * a; cam.vel[2] += (wz * s - cam.vel[2]) * a;
     for (let i = 0; i < 3; i++) cam.pos[i] += cam.vel[i] * dt;
     if (cam.frame === 'system') { const sp = this._nearBody().spheres; if (sp.length) cam.pos = keepOutside(cam.pos, sp); }

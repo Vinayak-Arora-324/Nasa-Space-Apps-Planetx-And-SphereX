@@ -6636,3 +6636,45 @@ A headless tour of one object of every kind found six problems. Five are fixed; 
 - **A comet with "Visual mag 0.0":** SkyBoT's placeholder, now no magnitude (§21.19).
 - **Not fixed: the Crab has no distance.** OpenNGC and Sharpless carry no distances for supernova remnants. A pinned
   SNR distance catalogue (for example Ranasinghe & Leahy 2023) would be a new dataset and needs its own design.
+
+## 23. Spacetime curvature grid (2026-12-13, branch worktree-spacetime-curvature)
+
+A checkbox on a pinned card, **Show spacetime curvature**, draws an illustrative grid around the selected compact body:
+a star (or the Sun), planet, moon, dwarf planet, asteroid, comet, exoplanet or black hole. Clusters, nebulae and galaxies
+get no checkbox, because they are not compact masses. The on/off state is saved in localStorage (`blink.scene3d.curvature`)
+and follows the selection, so ticking it once shows the grid for whatever is selected next.
+
+**What is drawn.** An embedding diagram: the equatorial slice of the curved space around a uniform sphere, lifted so that
+distances along the sheet are the true radial distances. Outside the body it is Flamm's paraboloid,
+z = z(R) + 2√r_s (√(r − r_s) − √(R − r_s)). Inside it is the interior Schwarzschild solution,
+z = √(R³/r_s) (1 − √(1 − r_s r²/R³)). A black hole's sheet starts at its horizon. The shape is exact. The depth is
+exaggerated so that the well is `depthTarget(r_s/R)` of the grid's radius: a log scale from 0.08 (r_s/R = 10⁻¹²) to 0.38,
+so a white dwarf's well still looks deeper than the Sun's, and the Sun's deeper than Earth's. A well already that deep is
+drawn at its true depth (a black hole: factor 1). The body rests in the bottom of the well (the bottom ring is R below its
+centre). The sheet lies in the frame's x–y plane, so it looks level with the camera's up.
+
+**Size.** The grid's radius is 20 R, or 0.35 × the camera's distance when that is larger. From far away (a Gaia star
+kiloparsecs off) the grid is about 40° wide and its depth factor is very large; the card gives the factor.
+
+**Masses (`massOf`).**
+
+| Kind | Mass | Tier |
+|---|---|---|
+| Sun | 1 M☉ | measured |
+| Star | the model's `massMsun` (FLAME, the archive record) | as given |
+| Star without one | M ∝ L^(1/3.5), halved for a giant; 0.6 M☉ for a white dwarf | inferred |
+| Planets, Moon, Pluto, Ceres, Eris, Haumea | JPL GM | measured |
+| Other small bodies | from the radius and an assumed density (2000 kg/m³, comets 600) | illustrative |
+| Exoplanet | `props.mass`, else `props.msini` (labelled minimum, with a note) | as given |
+| Black hole | `props.mass` | as given |
+
+**Card rows** (tier of the mass, except the depth): mass used, Schwarzschild radius, r_s/R, light bent at the edge
+(2 r_s/R; none at a horizon), how much slower a surface clock runs (1 − √(1 − r_s/R), and seconds a year), and the
+drawn depth factor (illustrative). The checkbox is disabled in the Evidence view, and the grid is not drawn there.
+
+**Limits.** The grid is not lensed, and it has no depth test: a body's sphere hides the grid lines in front of it too.
+Lines are 1 px GL_LINES, additive, like the orbits.
+
+**Code.** `frontend/js/blink/spacetime.js` (pure maths, tested in `frontend/tests/spacetime.test.mjs`).
+Renderer: `Scene3D._curveBody`, `_drawCurve` and `_curveCard`, and `setCurvature`. Card: `curvatureBlock` in
+`scene3d-card.js`. Styles in `css/scene3d.css`. Help text in `scene3d.html`.

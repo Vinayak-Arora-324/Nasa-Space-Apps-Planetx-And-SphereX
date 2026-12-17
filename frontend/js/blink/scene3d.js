@@ -23,6 +23,7 @@ import { planetVisual, exoplanetVisual, hostLightColor, planetBasis, viewToBody3
 import { smallBodyRadiusAu, smallBodyVisual, cometQuad, COMET_VERTEX_FLOATS } from './scene3d-smallbodies.js';
 import { REF_EPOCH, STAR_FLOATS as SF, STAR_STRIDE, HOST_REFRESH_YEARS, dtYearsOf, julianYearOfJd, gaiaMotion, contextMotion, livePositions, starPosNow, putStarMotion, systemStarData, motionCounts } from './scene3d-stars.js';
 import { getSystem } from '../api.js';
+import { massOf, curvatureOf, wellGrid, cardRows as curveRows, radiusKmOf } from './spacetime.js';
 
 const { D2R, LY_PER_PC: LY, V_EXPO } = M, { AU_PER_PC } = F;
 const XHAIR_DEG = 2, XHAIR_MS = 100, CONE_DIST = 3000, CORE_SIGMA_PX = 0.42, LIMIT_DEFAULT = 12, LIMIT_MIN = 0, LIMIT_MAX = 25;
@@ -35,6 +36,11 @@ const IMG_BLACK = 0.03, IMG_GAIN = 0.9, IMG_DARKEN = 0.95, IMG_VERTEX_FLOATS = 1
 const IMG_MESH_GRID = 8, IMG_MESH_MARGIN = 4, IMG_MESH_INDICES = (IMG_MESH_GRID + 2 * IMG_MESH_MARGIN) ** 2 * 6, IMG_MESH_INNER = IMG_MESH_GRID ** 2 * 6;
 const NEB_K = 0.45, NEB_MAX = 0.9, NEB_DARK = 1.6, NEB_QUAD = 1.3, NEB_PX_MAX = 2e5, LOOK_TURN_S = 0.8, GAL_K = 3 * NEB_K, GAL_MAX = 3 * NEB_MAX, FLY_POINT_STOP_PC = 1, LENS_PX_MAX = 2e4;
 const WORLD_TRIPS = new Set(['star', 'galaxy', 'point']), NEB_MODE = { emission: 0, reflection: 1, planetary: 2, snr: 3, dark: 4 };
+// the spacetime-curvature grid (spacetime.js): its saved on/off, colour, and the compact kinds whose card offers it
+const CURVE_KEY = 'blink.scene3d.curvature', CURVE_RGB = [0.45, 0.78, 1.0], CURVE_ALPHA = 0.5;
+const CURVE_KINDS = new Set(['star', 'sun', 'planet', 'moon', 'dwarf_planet', 'asteroid', 'comet', 'exoplanet', 'black_hole']);
+const loadCurve = () => { try { return globalThis.localStorage.getItem(CURVE_KEY) === '1'; } catch { return false; } };
+const saveCurve = (on) => { try { globalThis.localStorage.setItem(CURVE_KEY, on ? '1' : '0'); } catch { /* storage blocked */ } };
 const MOVE_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyR', 'KeyF', 'Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ShiftLeft', 'ShiftRight']);
 const CORNERS = [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]];
 const LAYOUTS = {
@@ -128,7 +134,7 @@ export class Scene3D {
       _lensMon: Object.assign(newLensMonitor(), { simplified: lensSimplified }), _lensFrame: this._noLenses(),
       _bufs: {}, _skip: new Int32Array(16), _noSkip: new Int32Array(16).fill(-1), _rhos: [0, 0, 0, 0], _scr3: [0, 0, 0], _v2wR: null, _v2wM: null, _tw: new Map(),
       cpu: {}, gpu: {}, limit: LIMIT_DEFAULT, evidence: false, bloomK: 1, bloomT: 0.45, ctx: [], gaia: null, namedIdx: [],
-      layers: loadLayers(), store: new ObjectStore(), _ver: 0, clock, payloadMjd: null, gaiaEpoch: REF_EPOCH, _dtYears: dtY, _hostDt: dtY, _posStale: false, starMotion: { rv: 0, moving: 0 },
+      layers: loadLayers(), curveOn: loadCurve(), _curve: null, store: new ObjectStore(), _ver: 0, clock, payloadMjd: null, gaiaEpoch: REF_EPOCH, _dtYears: dtY, _hostDt: dtY, _posStale: false, starMotion: { rv: 0, moving: 0 },
       _spos: new Float64Array(MPERF_N), _sposN: 0, _sposK: 0, _vNow: 0, _vLast: null, _motionNo: 0, _timeDirty: false, _hostSet: new Set(), _movRecs: [], _greySnap: new Uint8Array(0),
       _ptEntries: [], _ptData: null, _lineJd: null, _lineSel: '', _earthLive: null, _objectsLoaded: false, _mperf: new Float64Array(MPERF_N), _mperfN: 0, _mperfK: 0, _cardMotion: 0,
       _mem: { id: null, state: 'none', file: null, list: null, solid: null, highlighted: 0, starVer: -1 }, _memFiles: new Map(), _starVer: 0,
@@ -172,6 +178,7 @@ export class Scene3D {
     for (const ent of this._planetTex.values()) { ent.tex = ent.img ? this._uploadTex(ent.img, { srgb: true, wrapS: ent.clamp ? gl.CLAMP_TO_EDGE : gl.REPEAT }) : null; if (ent.tex) ent.state = 'ready'; }
     this.vaoEmpty = this.hdr ? this.hdr.vao : gl.createVertexArray(); this.dynBuf = {}; this.dynVao = {};
     for (const k of ['stars', 'points', 'bb', 'nebula', 'galaxy', 'lens', 'image', 'comet']) { this.dynBuf[k] = gl.createBuffer(); this.dynVao[k] = this._makeVao(this.dynBuf[k], k); }
+    this.dynBuf.curve = gl.createBuffer(); this.dynVao.curve = this._makeVao(this.dynBuf.curve, 'lines');   // the spacetime-curvature grid
     const imgIdx = tileMesh(0, 0, IMG_MESH_GRID, IMG_MESH_MARGIN).indices;
     const mkIbo = (arr) => { const b = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, b); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, arr, gl.STATIC_DRAW); return b; };
     this.imgIbo = mkIbo(imgIdx); this.imgIboInner = mkIbo(innerIndices(imgIdx)); this._imgGeo = new Map(); this.images?.reset();
@@ -401,6 +408,8 @@ export class Scene3D {
   resetView() { this.setScene(this.scene); }
   setEvidence(on) { this.evidence = !!on; this._cardSig = ''; this._xhT = -1e9; this.store.setEvidence(this.evidence); this._dirty(true); this.hooks.onEvidence(this.evidence); }
   toggleEvidence() { this.setEvidence(!this.evidence); }
+  /** The card's spacetime-curvature checkbox: while on, the selected body gets its embedding-diagram grid (spacetime.js). Saved in localStorage. */
+  setCurvature(on) { this.curveOn = !!on; saveCurve(this.curveOn); this._cardSig = ''; }
   toggleAutoSpeed() { if (this.autoSpeed) { const r = F.rangeOf(this.cam.frame); this.cam.speed = clamp(this._cruise(), r.min, r.max); } this.autoSpeed = !this.autoSpeed; this._hudT = 0; }
   _key(e, down) {
     const code = e.code; if (!down) { this.keys.delete(code); return; }
@@ -747,6 +756,7 @@ export class Scene3D {
     }
     if (!inSys) { if (this.layers.cone && starsOn) this._drawLines('lineStars', gf); }
     else { if (bufOk && this.layers.orbits) this._drawLines('lineSys'); if (sun && this.layers.cone) this._drawLines('coneSolar', 1, this._earthLive); }
+    this._drawCurve();                                            // the selected body's spacetime-curvature grid, when the card's checkbox is on
     if (starsOn) { this._drawStars('stars', skip); if (dynStars.length) { const b = this._scratch('dst', dynStars.length); b.set(dynStars); this._drawDynStars(b); } }
     if (bufOk) this._drawPoints(this.gpu.points, cam.pos);
     if (dynPts.length) { const b = this._scratch('dpt', dynPts.length); b.set(dynPts); this._drawDynPoints(b); }
@@ -938,6 +948,57 @@ export class Scene3D {
     gl.uniform1i(u.u_sky, 0); gl.uniform2f(u.u_tan, this.tanX, this.tanY); gl.uniformMatrix3fv(u.u_v2w, false, this._v2w()); gl.uniform1f(u.u_k, k);
     this._lensUniforms(u); gl.uniform4fv(u.u_skyRho, this._lensFrame.skyRho); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.bindVertexArray(null);
   }
+  // ------------------------------------------------------------------ spacetime curvature (spacetime.js)
+  /**
+   * What the curvature grid needs about a selection: { kind, mass, radiusKm } (mass from massOf, null when none is known), or null for a selection that is not a compact body
+   * (groups, clusters, nebulae, galaxies). A black hole's radius is its r_s; a small body without a catalogue radius uses the drawn one.
+   */
+  _curveBody(sel) {
+    if (!sel || sel.kind === 'group') return null;
+    if (sel.kind === 'star' || sel.kind === 'sun') {
+      const idx = sel.kind === 'sun' ? 0 : sel.idx, md = this._modelFor(idx), kind = this.st.meta[idx].kind === 'sun' ? 'sun' : 'star';
+      return { kind, mass: massOf(kind, null, { starModel: md }), radiusKm: md.radiusAu * M.KM_PER_AU };
+    }
+    const e = this._entry(sel.id);
+    if (!e || !CURVE_KINDS.has(e.kind)) return null;
+    const mass = massOf(e.kind, e.o);
+    let radiusKm = radiusKmOf(e.kind, e.o);
+    if (!(radiusKm > 0) && (e.kind === 'asteroid' || e.kind === 'comet' || e.kind === 'dwarf_planet')) radiusKm = smallBodyRadiusAu(e.o) * M.KM_PER_AU;
+    if (e.kind === 'black_hole' && mass) radiusKm = curvatureOf(mass.msun, 0).rsKm;
+    return { kind: e.kind, mass, radiusKm: radiusKm > 0 ? radiusKm : null };
+  }
+  /** The grid of the selected body, drawn as additive lines like the orbits; sets this._curve ({ key, exaggeration }) for the card. Not in the Evidence view: it is illustrative. */
+  _drawCurve() {
+    this._curve = null;
+    const sel = this.sel;
+    if (!this.curveOn || this.evidence || !sel || !this._valid(sel)) return;
+    const b = this._curveBody(sel), rel = b?.mass && b.radiusKm ? this._selPos(sel) : null;
+    if (!rel) return;
+    const c = curvatureOf(b.mass.msun, b.radiusKm), perKm = F.unitsPerPc(this.cam) / (AU_PER_PC * M.KM_PER_AU);
+    const g = wellGrid({ center: rel, R: Math.max(b.radiusKm, c.rsKm) * perKm, rs: c.rsKm * perKm, dist: len3(rel), up: Z_UP, rgb: CURVE_RGB, alpha: CURVE_ALPHA });
+    this._curve = { key: this._selKey(sel), exaggeration: g.exaggeration };
+    const gl = this.gl, pr = this.prog.line, vao = this.dynVao.curve;
+    gl.useProgram(pr.p);
+    if (vao) gl.bindVertexArray(vao); else this._bindLayout(this.dynBuf.curve, 'lines');
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.dynBuf.curve); gl.bufferData(gl.ARRAY_BUFFER, g.data, gl.DYNAMIC_DRAW);
+    gl.uniform1f(pr.u.u_a, 1); gl.uniformMatrix4fv(pr.u.u_vp, false, this.vp); gl.uniform3f(pr.u.u_eye, 0, 0, 0);   // the grid is built camera-relative
+    gl.drawArrays(gl.LINES, 0, g.n); if (vao) gl.bindVertexArray(null);
+  }
+  /** The card's curvature block (scene3d-card.js curvatureBlock) for a pinned selection, or null when it has none (not a compact body, or a hover card). */
+  _curveCard(sel, pinned) {
+    if (!pinned) return null;
+    const b = this._curveBody(sel);
+    if (!b) return null;
+    const onToggle = (on) => this.setCurvature(on);
+    const disabled = this.evidence ? 'An illustration: hidden in the Evidence view'
+      : !b.mass ? 'No mass is known for it' : !b.radiusKm ? 'No radius is known for it' : null;
+    if (disabled) return { on: this.curveOn, onToggle, disabled };
+    const c = curvatureOf(b.mass.msun, b.radiusKm), cur = this._curve?.key === this._selKey(sel) ? this._curve : null;
+    const notes = ['The grid is an embedding diagram: the space around it in its equatorial plane, curved so that distances along the sheet are the true ones. Its shape is exact; its depth is exaggerated as stated.'];
+    if (b.mass.minimum) notes.push('Only a minimum mass (M sin i) is known, so the real curvature may be larger.');
+    if (b.mass.tier === 'illustrative') notes.push('Its mass is not measured: it is estimated from its size and an assumed density.');
+    return { on: this.curveOn, onToggle, rows: curveRows(c, b.mass, { exaggeration: cur ? cur.exaggeration : null }), notes };
+  }
   _drawLines(key, alpha = 1, origin = null) {
     const g = this.gpu[key]; if (!g?.n) return;
     const gl = this.gl, pr = this.prog.line, c = this.cam.pos, o = origin || ZERO3; gl.useProgram(pr.p);
@@ -1077,7 +1138,7 @@ export class Scene3D {
         dataRow: m.kind === 'gaia' || (m.kind === 'obj' && m.id.startsWith('gdr3:')) || rec?.provenance?.dataset === 'bh-curated' ? gaiaDataRow() : null, children: this._childrenFor(m.key, pinned),
         epochRow: m.kind === 'gaia' ? starEpochRow(this.gaiaEpoch, 'Gaia DR3') : m.kind === 'ctx' ? starEpochRow(Number.isFinite(m.epoch) ? m.epoch : 1991.25, 'Hipparcos, XHIP') : null,
         motionRow: m.kind === 'sun' ? null : starMotionRow({ kind: m.pm && m.kind === 'obj' ? 'ctx' : m.kind, pm: m.pm }, { clockYear: julianYearOfJd(this.clock.jd), epoch: m.kind === 'ctx' ? (Number.isFinite(m.epoch) ? m.epoch : 1991.25) : this.gaiaEpoch }),
-        loading: s?.state === 'loading' && pinned, error: s?.state === 'error' ? `Could not load system details: ${s.error}` : null });
+        curvature: this._curveCard(sel, pinned), loading: s?.state === 'loading' && pinned, error: s?.state === 'error' ? `Could not load system details: ${s.error}` : null });
     }
     const plan = this._planFor(sel), goLabel = plan.type === 'solar-scene' ? 'Show in the Solar system' : plan.type === 'look' ? 'Turn to it' : 'Go there';
     const onGo = pinned ? () => this._go(sel) : undefined, goDisabled = this._hostMissing(plan) ? 'host star not in this view' : null;
@@ -1087,13 +1148,13 @@ export class Scene3D {
       const rows = Object.entries(g.byKind).map(([k, n]) => { const noun = kindSpec(k)?.noun[n === 1 ? 0 : 1] || k; return [noun[0].toUpperCase() + noun.slice(1), String(n), 'measured', 'objects in this view']; });
       return renderBodyCard(this.card, { title: g.name, subtitle: sub, rows, onGo, goLabel, goDisabled });
     }
-    if (sel.kind === 'sun') { const s = this._system(0); return renderStarCard(this.card, this._modelFor(0), { title: this._starName(0), subtitle: 'The Sun', distFromCameraText: this.evidence || !rel ? null : this._fromYou(rel), onGo, goLabel, loading: s?.state === 'loading' && pinned, error: s?.state === 'error' ? `Could not load system details: ${s.error}` : null }); }
+    if (sel.kind === 'sun') { const s = this._system(0); return renderStarCard(this.card, this._modelFor(0), { title: this._starName(0), subtitle: 'The Sun', distFromCameraText: this.evidence || !rel ? null : this._fromYou(rel), onGo, goLabel, curvature: this._curveCard(sel, pinned), loading: s?.state === 'loading' && pinned, error: s?.state === 'error' ? `Could not load system details: ${s.error}` : null }); }
     const e = this._entry(sel.id), c = e.spec.card(e.o, { fromYou: this.evidence ? null : fromYouFor(e, rel, (r) => this._fromYou(r)), evidence: this.evidence, fmtNum, place: this.store.placement(e.id), lensing: this._lens?.get(e.id) || null, lensSimplified: this.lensSimplified,
       hostName: e.host ? this.store.hostName(e.host) : null, hostRecord: e.host ? this.store.starRecord(e.host) : null, parentName: e.o.parent ? this.store.hostName(e.o.parent) : null, children: e.kind === 'galaxy' ? this.store.childrenOf(e.id) : undefined,
       mjd: this.store.mjd, payloadMjd: this.payloadMjd, validity: this.store.validity(e.id), mover: this.store.mover(e.id), earthAu: this._earthLive || undefined, members: this._membersCtx(e.o), image: this.images?.enabled ? this.images.imageInfo(e.id) : null });
     const ex = this._ephemRows(e); let rows = c.rows;
     if (ex) { const at = c.rows.findIndex((r) => r[0] === 'From you' || r[0] === 'Colour and lighting'); rows = c.rows.slice(); rows.splice(at < 0 ? rows.length : at, 0, ...ex.rows); }
-    renderBodyCard(this.card, { title: c.title, subtitle: c.subtitle, rows, notes: ex?.notes.length ? [...(c.notes || []), ...ex.notes] : c.notes, onGo, goLabel, goDisabled, children: e.kind === 'galaxy' ? this._childrenFor(e.id, pinned) : null });
+    renderBodyCard(this.card, { title: c.title, subtitle: c.subtitle, rows, notes: ex?.notes.length ? [...(c.notes || []), ...ex.notes] : c.notes, onGo, goLabel, goDisabled, children: e.kind === 'galaxy' ? this._childrenFor(e.id, pinned) : null, curvature: this._curveCard(sel, pinned) });
   }
   _ephemRows(e) { return !e?.id.startsWith('ss:') || (e.kind !== 'planet' && e.kind !== 'moon') ? null : ephemerisRows({ body: e.o.name, jd: this.clock.jd, validity: ephemValidity(this.clock.jd, e.o.name.toLowerCase()), convention: 'geometric', moonDiameterDeg: MOON_MEAN_DIAMETER_DEG }); }
   _updateCard(t) {

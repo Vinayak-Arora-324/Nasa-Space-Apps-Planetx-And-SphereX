@@ -52,9 +52,31 @@ function startCard(host, title, subtitle) {
   return { doc, dl: el(doc, 'dl', 'card-rows'), used: new Set() };
 }
 
-function finish(doc, root, dl, used, notes, onGo, loading, error, goLabel, children, goDisabled) {
+/**
+ * The spacetime-curvature checkbox and, while it is ticked, its rows: curvature = { on, onToggle(on), rows: [label, text, tier, src][], notes: string[], disabled: reason | null }.
+ * Built before the legend is, so the legend explains the rows' glyphs too; placed after the planet list.
+ */
+function curvatureBlock(doc, curvature, used) {
+  const box = el(doc, 'div', 'card-curve');
+  const lab = el(doc, 'label', 'card-curve-check'), cb = el(doc, 'input');
+  cb.type = 'checkbox'; cb.checked = !!curvature.on;
+  if (curvature.disabled) { cb.disabled = true; lab.title = curvature.disabled; }
+  if (typeof curvature.onToggle === 'function') cb.addEventListener('change', () => curvature.onToggle(cb.checked));
+  lab.appendChild(cb); lab.appendChild(el(doc, 'span', null, 'Show spacetime curvature'));
+  box.appendChild(lab);
+  if (curvature.on && !curvature.disabled) {
+    const dl = el(doc, 'dl', 'card-rows');
+    for (const [label, text, tier, src] of curvature.rows || []) addRow(doc, dl, label, text, tier, src || '', used);
+    box.appendChild(dl);
+    for (const n of curvature.notes || []) box.appendChild(el(doc, 'p', 'card-note', n));
+  }
+  return box;
+}
+
+function finish(doc, root, dl, used, notes, onGo, loading, error, goLabel, children, goDisabled, curvature) {
   const kids = children?.items?.length ? children : null;
   if (kids) for (const it of kids.items) used.add(tierOf(it.tier));
+  const curve = curvature ? curvatureBlock(doc, curvature, used) : null;
   root.appendChild(dl);
   if (used.size) {
     const leg = el(doc, 'div', 'card-legend');
@@ -66,6 +88,7 @@ function finish(doc, root, dl, used, notes, onGo, loading, error, goLabel, child
     root.appendChild(leg);
   }
   if (kids) addChildren(doc, root, kids);
+  if (curve) root.appendChild(curve);
   for (const n of notes || []) root.appendChild(el(doc, 'p', 'card-note', n));
   if (loading) root.appendChild(el(doc, 'p', 'card-loading', 'Loading details…'));
   if (error) root.appendChild(el(doc, 'p', 'card-error', String(error)));
@@ -77,7 +100,7 @@ function finish(doc, root, dl, used, notes, onGo, loading, error, goLabel, child
   }
 }
 
-export function renderStarCard(host, model, { title, subtitle, distFromCameraText, onGo, loading, error, goLabel, goDisabled, children, distRows, dataRow, epochRow, motionRow } = {}) {
+export function renderStarCard(host, model, { title, subtitle, distFromCameraText, onGo, loading, error, goLabel, goDisabled, children, distRows, dataRow, epochRow, motionRow, curvature } = {}) {
   const { doc, dl, used } = startCard(host, title || 'Star', subtitle);
   const m = model || {}, nu = m.notUsed || {};
   const row = (l, V, u, d) => { if (V && Number.isFinite(V.v)) addRow(doc, dl, l, fmtValue(V, u, d), V.tier, V.src, used); };
@@ -94,11 +117,11 @@ export function renderStarCard(host, model, { title, subtitle, distFromCameraTex
   for (const r of [epochRow, motionRow]) if (r) addRow(doc, dl, r[0], r[1], r[2], r[3] || '', used);
   if (distFromCameraText) addRow(doc, dl, 'From you', distFromCameraText, 'illustrative', 'distance from the camera right now', used);
   if (dataRow) addRow(doc, dl, dataRow[0], dataRow[1], dataRow[2], dataRow[3] || '', used);
-  finish(doc, host, dl, used, m.notes, onGo, loading, error, goLabel, children, goDisabled);
+  finish(doc, host, dl, used, m.notes, onGo, loading, error, goLabel, children, goDisabled, curvature);
 }
 
-export function renderBodyCard(host, { title, subtitle, rows = [], onGo, notes, goLabel, goDisabled, children } = {}) {
+export function renderBodyCard(host, { title, subtitle, rows = [], onGo, notes, goLabel, goDisabled, children, curvature } = {}) {
   const { doc, dl, used } = startCard(host, title || '', subtitle);
   for (const [l, t, tr, s] of rows) addRow(doc, dl, l, t, tr, s || '', used);
-  finish(doc, host, dl, used, notes, onGo, false, null, goLabel, children, goDisabled);
+  finish(doc, host, dl, used, notes, onGo, false, null, goLabel, children, goDisabled, curvature);
 }

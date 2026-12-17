@@ -98,9 +98,13 @@ def parse_sesame(xml_text: str, q: str) -> dict:
         plx = _fnum(res.find("plx"), "v")
         has_pm = pmra is not None or pmdec is not None
         name = (res.findtext("oname") or q).strip()
-        return {"name": name, "ra": ra, "dec": dec, "pmra": pmra, "pmdec": pmdec, "plx": plx,
-                "epoch": 2000.0 if has_pm else None,
-                "otype": (res.findtext("otype") or None), "source": "sesame"}
+        out = {"name": name, "ra": ra, "dec": dec, "pmra": pmra, "pmdec": pmdec, "plx": plx,
+               "epoch": 2000.0 if has_pm else None,
+               "otype": (res.findtext("otype") or None), "source": "sesame"}
+        aliases = [a.text.strip() for a in res.iter("alias") if a.text and a.text.strip()]
+        if aliases:                                  # only with the I option (lookup_name)
+            out["aliases"] = aliases
+        return out
     raise NotFound(f"could not resolve '{q}'")
 
 
@@ -122,7 +126,46 @@ async def resolve(q: str) -> dict:
     return out
 
 
-async def _sesame(q: str) -> dict:
+_lookup_mem = cache.TTLCache(config.RESOLVE_TTL_S, maxsize=2048)
+_lookup_miss = cache.TTLCache(getattr(config, "SEARCH_MISS_TTL_S", 3600.0), maxsize=4096)
+_lookup_flight = cache.SingleFlight()
+
+
+async def lookup_name(q: str) -> dict:
+    """Like `resolve`, for the search box (object framework section 23): names only, with SIMBAD's aliases
+    (Sesame's I option) so the answer can be matched to a bundled record or a star key, and a "not found"
+    remembered for SEARCH_MISS_TTL_S, because the box asks while the name is still being typed."""
+    q = q.strip()
+    key = q.lower()
+    hit = _lookup_mem.get(key)
+    if hit is not None:
+        return hit
+    if _lookup_miss.get(key):
+        raise NotFound(f"could not resolve '{q}'")
+
+    async def ask():
+        try:
+            out = await _sesame(q, aliases=True, timeout=getattr(config, "SEARCH_REMOTE_TIMEOUT_S", None), attempts=1)
+        except NotFound:
+            _lookup_miss.put(key, True)
+            raise
+        _lookup_mem.put(key, out)
+        return out
+    return await _lookup_flight.run(key, ask)
+
+
+_SESAME_OPTS = re.compile(r"/-o([A-Za-z]*)/")
+
+
+def _with_aliases(base: str) -> str:
+    """A Sesame URL ('…/nph-sesame/-oxp/S') with the I option, which lists every identifier."""
+    m = _SESAME_OPTS.search(base)
+    if not m:
+        return base
+    return base if "I" in m.group(1) else base[:m.start()] + f"/-o{m.group(1)}I/" + base[m.end():]
+
+
+async def _sesame(q: str, *, aliases: bool = False, timeout: float | None = None, attempts: int | None = None) -> dict:
     """Ask Sesame at CDS, then at each mirror in `config.SESAME_URLS`, moving on only after an upstream failure
     (no answer, an HTTP error, or a body that is not Sesame XML). "Not found" from a working Sesame is an answer
     and is raised at once. The result names the host that answered in `mirror`."""
@@ -131,7 +174,8 @@ async def _sesame(q: str) -> dict:
     last: Exception | None = None
     for base in urls:
         try:
-            text = await get_text(f"{base}?{quote(q)}", what="Sesame")
+            url = _with_aliases(base) if aliases else base
+            text = await get_text(f"{url}?{quote(q)}", what="Sesame", timeout=timeout, attempts=attempts)
             out = parse_sesame(text, q)
         except NotFound:
             raise
@@ -291,5 +335,5 @@ async def close() -> None:
     _failed.clear()
 
 
-__all__ = ["resolve", "catalog", "parse_coordinates", "parse_sesame", "NotFound", "UpstreamError",
+__all__ = ["resolve", "lookup_name", "catalog", "parse_coordinates", "parse_sesame", "NotFound", "UpstreamError",
            "cached_catalog", "recently_failed", "catalog_task", "prior_catalog", "close"]

@@ -162,7 +162,7 @@ All input is ignored while a fly animation is running. Cursor is `grab`.
 
 ### Dock (right block)
 
-- A search box ("Find an object…"). Focusing it lists the preset places; typing filters them and offers "Look up “…”" for any other name, resolved as in the coordinates form.
+- A search box ("Find an object…"). Focusing it lists the preset places. Typing searches every object the app knows by name or designation (object framework §23): the bundled galaxies, nebulae, clusters, exoplanets and black holes, the named bright stars, and the Sun, Moon and planets, at once; after a pause, SIMBAD (Sesame) for the exact name and the minor-planet lists (SsODNet) for asteroids, comets and dwarf planets. Each row gives the name, the kind, the distance and the designation that matched. Picking a row (or Enter, for the first) opens the 3D view centred on the object with it selected; a small body is first placed at today's date by SkyBoT. Preset places that are not objects (the ecliptic poles) still answer their names. Before this query's rows are in, Enter resolves the name as in the coordinates form.
 - Search results, the place pills and the coordinates form also open the 3D view when used from the sphere. Inside a patch they keep opening frames.
 - Zoom out button, zoom in button, the accent-outlined "Fly into the centre" (the only accent control in the bar), and quiet "Coordinates" and "Turn back the sky" buttons that open their panels.
 

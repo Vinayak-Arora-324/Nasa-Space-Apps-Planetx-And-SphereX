@@ -29,6 +29,9 @@ const width = Number.isFinite(num('width')) && num('width') > 0 && num('width') 
 const band = Number.isInteger(num('band')) && num('band') >= 1 && num('band') <= 6 ? num('band') : null;
 const name = (q.get('name') || '').trim().slice(0, 80);
 const plx = name && num('plx') > 0 ? num('plx') : null;
+// a searched object (section 23.5): the ids to select, in order of preference; the objects request keeps them past its per-kind limit
+const selIds = q.getAll('sel').map((s) => s.trim()).filter((s) => s && s.length <= 120).slice(0, 8);
+const keep = selIds.length ? selIds.join(',') : undefined;
 // the field (degrees across the longer side) of the flat picture this page was opened from: the sphere or the frames
 const enter = num('enter') > 0 && num('enter') <= 60 ? num('enter') : null;
 const reduceMotion = () => !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
@@ -256,7 +259,7 @@ const MJD0 = 2400000.5;
 const requerier = new Requerier({
   cone: { ra, dec, radius },
   now: () => performance.now(),
-  fetchObjects: (params, signal) => getObjects(params, signal),
+  fetchObjects: (params, signal) => getObjects({ ...params, keep }, signal),
   onIngest: (payload) => {
     const r = scene.setObjects(payload, { requery: true });
     refreshCredits(payload.sources);
@@ -331,12 +334,13 @@ async function loadStars() {
   } finally {
     if (scene.introWaiting) scene.endIntro();   // no Gaia stars in the payload: nothing to reveal
     refreshStatus();
+    trySelect();
   }
 }
 async function loadObjects() {
   objectsState = 'loading';
   try {
-    const p = await getObjects({ ra, dec, radius, mjd });
+    const p = await getObjects({ ra, dec, radius, mjd, keep });
     const r = scene.setObjects(p);
     refreshCredits(p.sources);
     if (!r.ok) { objectsState = 'error'; setNote(r.error, 'objects'); }
@@ -353,7 +357,20 @@ async function loadObjects() {
     buildLayers();
     refreshWarn();
     refreshStatus();
+    trySelect();
   }
+}
+/**
+ * The searched object (section 23.5): selected as soon as a load brings it (the objects for a record id, the Gaia stars for a gdr3 key). When
+ * both loads are over and it never came, a note says so: the view is still centred on it.
+ */
+let selState = selIds.length ? 'pending' : 'none';
+function trySelect() {
+  if (selState !== 'pending' || !scene) return;
+  if (scene.selectTarget(selIds)) { selState = 'done'; return; }
+  if (gaiaState === 'loading' || objectsState === 'loading') return;
+  selState = 'missed';
+  setNote(`${name || 'The object you searched for'} is at the centre of the view, but it is not one of the objects drawn here.`, 'target');
 }
 /** Both requests run side by side and each is handled alone. A retry asks again only for what failed. */
 function loadScene() {

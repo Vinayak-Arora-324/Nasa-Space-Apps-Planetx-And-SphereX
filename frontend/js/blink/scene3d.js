@@ -640,7 +640,10 @@ export class Scene3D {
       if (rec && rec.name) m.name = rec.name;
     }
     this.namedIdx = named; this._pickSig = ''; this.models.clear(); this.dyn.clear();
-    if (this.sel && this.sel.kind === 'star') this.sel = null;         // star indices changed; an object selection keeps its id
+    if (this.sel && this.sel.kind === 'star') {                     // star indices changed: a star selection follows its key (an object selection keeps its id)
+      const i = keyIdx.get(this.sel.id);
+      this.sel = i === undefined ? null : this._starSel(i); this._cardSig = '';
+    }
     if (this.ap && this.ap.type === 'star') this.ap = null;
     this.counts.gaia = rows.length; this.counts.ctx = ctx.length; this.counts.obj = append.length;
     if (this.cam.frame === 'system') {                           // the host's index may have moved
@@ -2358,6 +2361,35 @@ export class Scene3D {
     if (t === sel || t.kind !== 'star') return sel;
     const idx = this._starIdx(t.id);
     return idx >= 0 ? this._starSel(idx) : sel;                  // the host is not in the star list: keep the group
+  }
+  /**
+   * The target of a search (section 23.5), by its ids in order of preference: a star key or alias ('gdr3:…', 'hip:…', an archive host's id)
+   * or a record id. The first id this view has is selected with its card pinned; the camera does not move (Go there is one click away).
+   * A solar-system body first switches to the Solar system scene, where it is drawn. A record not drawn in this frame (an exoplanet, a black
+   * hole in a binary) selects its host star, whose card lists it. Returns what was selected ('star' | 'object' | 'solar' | 'host'), or null
+   * when none of the ids is loaded yet.
+   */
+  selectTarget(ids) {
+    for (const id of ids || []) {
+      const key = this._alias.get(id) || (this._keyIdx.has(id) ? id : null);
+      if (key) { const i = this._starIdx(key); if (i >= 0) { this._select(this._starSel(i)); return 'star'; } }
+      const o = this.store.get(id);
+      if (!o) continue;
+      const sel = { kind: o.kind, id };
+      if (o.kind === 'sun') { this._select(this._starSel(0)); return 'star'; }
+      if (this._planFor(sel).type === 'solar-scene') {
+        this.setScene('solar');
+        if (this.scene !== 'solar') continue;
+        this._refreshVisible();
+        if (this._valid(sel)) { this._select(sel); return 'solar'; }
+        continue;
+      }
+      this._visSig = ''; this._refreshVisible();
+      if (this._valid(sel)) { this._select(sel); return 'object'; }
+      const hk = o.host ? this.store.resolveHost(o.host) : null, hi = hk ? this._starIdx(hk) : -1;
+      if (hi >= 0) { this._select(this._starSel(hi)); return 'host'; }
+    }
+    return null;
   }
   _select(sel) {
     this.sel = sel; this._cardSig = ''; this._cardT = 0;

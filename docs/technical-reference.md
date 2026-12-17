@@ -58,6 +58,10 @@ All URLs and tunables are in `backend/spherex_app/config.py`. Most of them can b
 | `SPHEREX_GAIA_TAP` | ESA Gaia TAP sync endpoint | Gaia DR3 catalogue queries |
 | `SPHEREX_RETRY_BACKOFF` | 0.5 s | first delay between IRSA retries (capped exponential backoff) |
 | `SPHEREX_RESOLVE_TTL` | 86400 s | in-memory lifetime of a name resolution |
+| `SPHEREX_SEARCH_MISS_TTL` | 3600 s | a name Sesame did not know is not asked again for this long (the search box asks as you type) |
+| `SPHEREX_SEARCH_REMOTE_TIMEOUT` | 12 s | read timeout of the search box's Sesame, SsODNet and SkyBoT resolver requests (one attempt each) |
+| `SPHEREX_SSODNET_SEARCH_URL` | IMCCE SsODNet quaero search | asteroid, comet and dwarf-planet names for `/api/search/remote` |
+| `SPHEREX_SKYBOT_RESOLVER_URL` | IMCCE SkyBoT resolver | where a picked small body is, for `/api/search/place` |
 | `SPHEREX_CATALOG_TTL` | 30 days | cache lifetime of catalogue overlays and priors |
 | `SPHEREX_CATALOG_READ_TIMEOUT` | 900 s | read timeout of a catalogue TAP query (uncached CatWISE queries can take more than 400 s) |
 | `SPHEREX_CATALOG_RETRY_ATTEMPTS` | 2 | attempts per catalogue TAP query |
@@ -143,6 +147,9 @@ All angles are ICRS degrees and times are MJD. Proper motions are in mas/yr with
 
 - `GET /api/health` returns `{"ok": true}`.
 - `GET /api/resolve?q=` resolves coordinates in any common format, or an object name via CDS Sesame/SIMBAD. Positions with a proper motion are at epoch 2000.0.
+- `GET /api/search?q=&mjd&limit=8` is the search box's instant half (object framework §23). It searches the names and designations of the bundled datasets, the named bright stars, and the Sun, Moon and planets, placed for `mjd` (default now). Each row has `id`, `kind`, `name`, `ra`, `dec`, `dist_pc`, `source`, `matched` (the designation that matched, when it is not the name) and `select`, the ids the 3D view tries in order to select it.
+- `GET /api/search/remote?q=&mjd` is the slower half: CDS Sesame for the exact name (with SIMBAD's aliases, so a bundled record or a Gaia/Hipparcos star key is recognised) and IMCCE SsODNet for asteroids, comets and dwarf planets. It is always 200; a service that failed is named in `errors`.
+- `GET /api/search/place?name=&mjd` places a small body from `/api/search/remote` with the SkyBoT resolver. Its id is the one `/api/objects` gives the same body; 404 when SkyBoT knows no such body.
 - `GET /api/frames?ra&dec` lists all SPHEREx frames covering the position (metadata only).
 - `GET /api/stream?ra&dec&fov=0.1&scale=6.15&detectors=1,…,6&mjd_min&mjd_max&max_frames=400&pmra&pmdec&epoch&per_visit&model=0` returns a binary stream of length-prefixed JSON records plus image payloads, one per frame, in completion order. `fov` is in degrees, from 0.01 to 3.5. Each image is IMAGE − ZODI in MJy/sr, resampled onto a north-up TAN grid (row 0 = north, column 0 = east), followed by its flag plane. Each frame also carries metadata, the wavelength at the field centre, and quick-look photometry of the (optionally moving) target.
   - `per_visit=N` keeps at most N frames for each (detector, visit) pair, spread evenly in time. A gap of more than 20 days starts a new visit. It is applied before `max_frames`.
@@ -167,7 +174,7 @@ Moving-object endpoints. They take the same parameters: `ra`, `dec`, `fov` (defa
 - `GET /api/objects?ra&dec&radius=3&mjd&kinds&limit=2000` returns everything else in the 3D view as schema-versioned records (`space-maps.objects/1`). Today that is the Sun, planets and Moon from the built-in ephemeris, dwarf planets, asteroids and comets from SkyBoT, and the prebuilt datasets below: exoplanets with their host stars (`exoplanet`, `star`), star clusters (`cluster`), nebulae (`nebula`), black holes with their companion stars (`black_hole`, `star`), galaxies (`galaxy`, including the Milky Way) and supermassive black holes (`black_hole`).
   - A dataset's sky tile (`manifest.sky_tiles`) is sent with every request, whatever the cone; its records carry a truthful `in_cone`. The galaxies' context set, the supermassive black holes and Sgr A\* use it.
   - Responses of 1 kB and more are gzip-compressed when the client accepts it.
-  - Each kind is capped at `limit` records, brightest first. `kinds[k].truncated` says when the cap cut records, and the 3D page then says so ("2,000 brightest small bodies (more in this cone)").
+  - Each kind is capped at `limit` records, brightest first. `kinds[k].truncated` says when the cap cut records, and the 3D page then says so ("2,000 brightest small bodies (more in this cone)"). `keep=id,…` (at most 8) names records the cap never cuts: the 3D page passes the object a search opened it on, so a faint comet in a crowded cone is still there to select.
   - Each source runs under its own deadline (`SPHEREX_OBJECTS_SOURCE_TIMEOUT`, 25 s). Failures are reported per kind in `kinds`, and the request itself does not fail.
   - Prebuilt static datasets are read from `SPHEREX_OBJECTS_DIR` (default `frontend/data/objects/`). Each dataset's `sources` row carries its manifest provenance; when it has a `credit` (and `licence_name`), the 3D view lists it in the credits line.
   - The schema, evidence rules, tile format and frontend registry are specified in `docs/object-framework.md`.

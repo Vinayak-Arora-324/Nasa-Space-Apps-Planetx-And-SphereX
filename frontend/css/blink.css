@@ -135,6 +135,14 @@ kbd { font: 500 11px/1 var(--mono); padding: 2px 5px; border: 1px solid var(--ct
 .q-list button { display: block; width: 100%; min-height: 38px; padding: 0 10px; text-align: left; border: 0; border-radius: 8px; background: transparent; color: var(--ctl-text); cursor: pointer; }
 .q-list button:hover, .q-list button:focus-visible { background: rgba(233, 230, 223, 0.1); outline: none; }
 .q-list button.q-go { color: var(--accent); }
+/* object search rows (section 23): the name, and under it what it is, how far, and the designation that matched */
+.q-list { max-height: min(62vh, 560px); overflow-y: auto; overscroll-behavior: contain; }
+.q-list:has(.q-res) { width: min(360px, calc(100vw - 2 * var(--pad))); }
+.q-list button.q-res { display: flex; flex-direction: column; justify-content: center; gap: 1px; padding: 6px 10px; }
+.q-list .q-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.q-list .q-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--text-2); }
+.q-list button.q-first { background: rgba(233, 230, 223, 0.06); }
+.q-list .q-note { padding: 6px 10px 4px; font-size: 12px; color: var(--text-2); }
 
 /* panels */
 .sheet { width: min(620px, 100%); max-height: 100%; overflow-y: auto; overscroll-behavior: contain; padding: 14px 18px 12px;

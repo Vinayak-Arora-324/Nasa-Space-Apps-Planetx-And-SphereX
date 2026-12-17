@@ -165,6 +165,13 @@ GAIA3D_TILE_CONCURRENCY = int(_env("SPHEREX_GAIA3D_TILE_CONCURRENCY", "2"))  # E
 # A tile (ESA path) that failed is skipped for this long instead of being queried again.
 GAIA3D_TILE_FAIL_TTL_S = float(_env("SPHEREX_GAIA3D_TILE_FAIL_TTL", "600"))
 RESOLVE_TTL_S = float(_env("SPHEREX_RESOLVE_TTL", "86400"))
+# Object search (object framework section 23). The box asks Sesame as you type, so a name Sesame does not
+# know ("Orion Neb", half typed) is remembered for SEARCH_MISS_TTL_S instead of being asked again.
+SEARCH_MISS_TTL_S = float(_env("SPHEREX_SEARCH_MISS_TTL", "3600"))
+SEARCH_REMOTE_TIMEOUT_S = float(_env("SPHEREX_SEARCH_REMOTE_TIMEOUT", "12"))
+# IMCCE SsODNet name search (asteroids, comets, dwarf planets) and the SkyBoT resolver (where one is at a date)
+SSODNET_SEARCH_URL = _env("SPHEREX_SSODNET_SEARCH_URL", "https://api.ssodnet.imcce.fr/quaero/1/sso/search")
+SKYBOT_RESOLVER_URL = _env("SPHEREX_SKYBOT_RESOLVER_URL", "https://ssp.imcce.fr/webservices/skybot/api/resolver.php")
 CUTOUT_SIZE_FACTOR = 1.45  # cutout size = fov * factor, to fill a north-up square at any roll
 CUTOUT_SIZE_QUANTUM_DEG = 0.01  # round cutout size up to this so cache keys repeat
 CUTOUT_HDUS_NEEDED = 5  # PRIMARY, IMAGE, FLAGS, VARIANCE, ZODI -> stop reading after HDU 4

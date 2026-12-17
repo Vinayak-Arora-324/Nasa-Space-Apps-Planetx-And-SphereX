@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 
 import numpy as np
 
-from . import archive, cache, catalogs, config, hips, objects, processing, scene3d, system3d
+from . import archive, cache, catalogs, config, hips, objects, processing, scene3d, search, system3d
 from .archive import Frame, UpstreamError
 from .geometry import Grid, mjd_to_jyear, npix_for, propagate, std_to_sky
 
@@ -33,7 +33,10 @@ if not log.handlers:  # uvicorn only configures its own loggers
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    # the search index (about 1.5 s to build) is built in the background, so the first keystroke does not wait for it
+    warm = asyncio.get_running_loop().run_in_executor(None, search.get_index)
     yield
+    warm.cancel()
     await catalogs.close()
     await archive.close()
     await hips.close()
@@ -143,6 +146,38 @@ async def health():
 @app.get("/api/resolve")
 async def resolve(q: str = Query(..., min_length=1, max_length=200)):
     return await catalogs.resolve(q)
+
+
+def _search_mjd(mjd: float | None) -> float:
+    if mjd is None:
+        return objects._now_mjd()
+    if not (math.isfinite(mjd) and objects.MJD_MIN <= mjd <= objects.MJD_MAX):
+        _bad("mjd must be between 15020 (1900) and 88069 (2100)")
+    return mjd
+
+
+@app.get("/api/search")
+async def search_local(q: str = Query(..., min_length=1, max_length=200), mjd: float | None = None,
+                       limit: int = 8):
+    """Names the bundled datasets, the named bright stars and the solar-system ephemeris know, best
+    first (object framework section 23). Local only: answers at once, never fails upstream."""
+    if not 1 <= limit <= 25:
+        _bad("limit must be between 1 and 25")
+    t = _search_mjd(mjd)
+    return {"q": q, "mjd": t, "results": await asyncio.to_thread(search.suggest, q, t, limit)}
+
+
+@app.get("/api/search/remote")
+async def search_remote(q: str = Query(..., min_length=2, max_length=200), mjd: float | None = None):
+    """Sesame (the exact name, any object SIMBAD knows) and SsODNet (asteroids and comets by name).
+    Always 200: a failing service is named in `errors` and the other's rows still come back."""
+    return await search.lookup(q, _search_mjd(mjd))
+
+
+@app.get("/api/search/place")
+async def search_place(name: str = Query(..., min_length=1, max_length=120), mjd: float | None = None):
+    """Where a small body is at `mjd` (default now), from the SkyBoT resolver; 404 when it knows no such body."""
+    return await search.place(name, _search_mjd(mjd))
 
 
 @app.get("/api/frames")
@@ -619,9 +654,10 @@ async def get_scene3d(ra: float, dec: float, radius: float = 3.0, limit: int = 2
 
 @app.get("/api/objects")
 async def get_objects(ra: float, dec: float, radius: float = 3.0, mjd: float | None = None,
-                      kinds: str | None = None, limit: int = 2000):
+                      kinds: str | None = None, limit: int = 2000, keep: str | None = None):
     """Records for the 3D view (planets, Moon, small bodies, static datasets), schema
-    space-maps.objects/1. Always 200 for valid parameters: a failing source is reported per kind."""
+    space-maps.objects/1. Always 200 for valid parameters: a failing source is reported per kind.
+    `keep`: comma-separated record ids that survive the per-kind `limit` (the target of a search)."""
     if not (math.isfinite(ra) and 0 <= ra < 360):
         _bad("ra must be in [0, 360)")
     if not (math.isfinite(dec) and -90 <= dec <= 90):
@@ -636,7 +672,10 @@ async def get_objects(ra: float, dec: float, radius: float = 3.0, mjd: float | N
     unknown = [k for k in wanted or () if k not in objects.KINDS]
     if unknown:
         _bad(f"unknown kind(s): {', '.join(unknown)}; valid kinds: {', '.join(objects.KINDS)}")
-    return _clean(await objects.build_objects(ra, dec, radius, mjd, wanted, limit))
+    kept = [k.strip() for k in (keep or "").split(",") if k.strip()]
+    if len(kept) > 8 or any(len(k) > 120 for k in kept):
+        _bad("keep takes at most 8 ids of at most 120 characters")
+    return _clean(await objects.build_objects(ra, dec, radius, mjd, wanted, limit, keep=kept))
 
 
 @app.get("/api/hips/{survey}/Norder{norder}/Dir{d}/Npix{npix}.{ext}")

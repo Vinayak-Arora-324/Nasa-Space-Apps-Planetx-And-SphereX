@@ -5,7 +5,8 @@ import { FlyController, reduceMotion } from './fly.js';
 import { SearchJob, loadCoverage, dirName } from './movers.js';
 import { Rewind, RewindPanel } from './rewind.js';
 import { TimeSlider, fmtTaken, fmtAgo, fmtSpan, fmtVisit } from './timeslider.js';
-import { resolve } from '../api.js';
+import { resolve, searchLocal, searchRemote, searchPlace } from '../api.js';
+import { SearchController, resultSub, selectParams } from './search-box.js';
 import { BANDS } from '../data.js';
 import { propagate } from '../wcs.js';
 import {
@@ -282,11 +283,12 @@ function fillCoords(ra, dec, name) {
 }
 
 /** The 3D page for a spot. width, band and the named target ride along so its "Watch this patch change" opens the same frames. */
-function scene3dUrl(ra, dec, named) {
+function scene3dUrl(ra, dec, named, sel = []) {
   const p = new URLSearchParams({ ra: fmtDeg(ra), dec: fmtDeg(dec) });
   if (S.width !== DEFAULTS.width) p.set('width', String(S.width));
   if (S.band !== DEFAULTS.band) p.set('band', String(S.band));
   if (named && named.name) { p.set('name', named.name); if (named.plx) p.set('plx', String(named.plx)); }
+  for (const id of sel) p.append('sel', id);   // a searched object: the 3D page selects the first of these it has (section 23.5)
   return `scene3d.html?${p}`;
 }
 /**
@@ -321,7 +323,7 @@ function enter3D(url, fov, snap = false) {
  * From the sphere, a chosen spot opens the 3D view first: the camera flies there without loading any frames, then the
  * page changes. Frames load only when asked for ("Watch this patch change" on the 3D page).
  */
-async function flyTo3D(ra, dec, name, named = null) {
+async function flyTo3D(ra, dec, name, named = null, sel = []) {
   if (S.to3d) return;
   if (rewind.active) rewind.exitNow();
   setFull(false); closeSuggest();
@@ -331,7 +333,7 @@ async function flyTo3D(ra, dec, name, named = null) {
   S.to3d = true; root.classList.add('flying');
   const done = await fly.fly({ ...sphere.readCamera(), inPatch: false }, to);
   // the picture handed over is the sky at the spot, so it waits (briefly) for the view's tiles; a blank one is not sent
-  if (done) { const shown = await skyShown(SKY_WAIT_MS); enter3D(scene3dUrl(to.ra, to.dec, named), to.width, shown); return; }
+  if (done) { const shown = await skyShown(SKY_WAIT_MS); enter3D(scene3dUrl(to.ra, to.dec, named, sel), to.width, shown); return; }
   S.to3d = false; root.classList.remove('flying');
 }
 // Coming back with the browser's Back button can restore this page as it was left, mid-hand-off and under the veil.
@@ -523,23 +525,72 @@ function syncPlay() {
   $('play-icon').setAttribute('d', patch.playing ? 'M7 5h4v14H7zM13 5h4v14h-4z' : 'M8 5v14l11-7z');
 }
 
-// ---- search box in the bar: places to try, then any name the resolver knows ----
+// ---- search box in the bar (object framework section 23): places to try while empty; while typing, the bundled
+// catalogues and the planets at once, then SIMBAD (Sesame) and the minor-planet lists (SsODNet) after a pause.
+// A picked object opens in 3D, selected.
 const qIn = $('q'), qList = $('q-list');
+const search = new SearchController({ fetchLocal: searchLocal, fetchRemote: searchRemote, onChange: () => { if (document.activeElement === qIn || qList.contains(document.activeElement)) renderSuggest(); } });
 function closeSuggest() { qList.hidden = true; qIn.setAttribute('aria-expanded', 'false'); }
+function resultRow(r, i) {
+  return el('li', {}, el('button', { type: 'button', class: `q-res${i === 0 ? ' q-first' : ''}`, onclick: () => pickResult(r) },
+    el('span', { class: 'q-name', text: r.name }), el('span', { class: 'q-sub', text: resultSub(r) })));
+}
 function renderSuggest() {
-  const raw = qIn.value.trim(), n = norm(raw);
-  const hits = PRESETS.filter((p) => !n || norm(p.label).includes(n));
+  const raw = qIn.value.trim(), n = norm(raw), st = search.state;
   const kids = [];
-  if (hits.length) kids.push(el('li', { class: 'q-head', text: n ? 'Places' : 'Places to try' }));
-  for (const p of hits) kids.push(el('li', {}, el('button', { type: 'button', text: p.label, onclick: () => goPreset(p) })));
-  if (raw && !presetByName(raw)) kids.push(el('li', {}, el('button', { type: 'button', class: 'q-go', text: `Look up “${raw}”`, onclick: () => searchBar(raw) })));
+  if (!raw) {
+    kids.push(el('li', { class: 'q-head', text: 'Places to try' }));
+    for (const p of PRESETS) kids.push(el('li', {}, el('button', { type: 'button', text: p.label, onclick: () => goPreset(p) })));
+  } else {
+    const rows = st.q === raw ? st.rows : [];
+    // the preset places that are not objects in the index (the ecliptic poles, WISE 0855) still answer their names
+    const taken = new Set(rows.map((r) => norm(r.name)));
+    const places = PRESETS.filter((p) => norm(p.label).includes(n) && !taken.has(norm(p.label)));
+    if (rows.length) kids.push(el('li', { class: 'q-head', text: 'Objects' }));
+    rows.forEach((r, i) => kids.push(resultRow(r, i)));
+    if (places.length) kids.push(el('li', { class: 'q-head', text: 'Places' }));
+    for (const p of places) kids.push(el('li', {}, el('button', { type: 'button', text: p.label, onclick: () => goPreset(p) })));
+    const waiting = st.q !== raw || st.localBusy || st.remote === 'waiting' || st.remote === 'loading';
+    const note = waiting ? (st.remote === 'loading' ? 'Searching SIMBAD and the minor-planet lists…' : 'Searching…')
+      : st.remote === 'error' ? `Online search failed: ${st.error}.`
+      : !rows.length && !places.length ? `Nothing found for “${raw}”. Try another spelling, or type coordinates.`
+      : st.error ? `Some results may be missing: ${st.error}.` : '';
+    if (note) kids.push(el('li', { class: 'q-note', text: note, 'aria-live': 'polite' }));
+  }
   qList.replaceChildren(...kids);
   qList.hidden = !kids.length; qIn.setAttribute('aria-expanded', String(!qList.hidden));
 }
-function goPreset(p) { qIn.value = ''; closeSuggest(); $('bar-msg').textContent = ''; S.drifting = false; go(p.ra, p.dec, p.label, p.plx ? { name: p.label, plx: p.plx } : null); }
-function searchBar(q) { closeSuggest(); if (!q) return; S.drifting = false; goName(q, $('bar-msg')).then(() => { if (!$('bar-msg').textContent) qIn.value = ''; }); }
+function goPreset(p) { qIn.value = ''; search.clear(); closeSuggest(); $('bar-msg').textContent = ''; S.drifting = false; go(p.ra, p.dec, p.label, p.plx ? { name: p.label, plx: p.plx } : null); }
+/** A picked row: a small body is placed first (SkyBoT, at the 3D view's date, now); then the 3D view opens on it, selected. */
+let placing = null;
+async function pickResult(r) {
+  const msg = $('bar-msg');
+  closeSuggest(); S.drifting = false; msg.textContent = '';
+  let t = r;
+  if (!(Number.isFinite(t.ra) && Number.isFinite(t.dec))) {
+    if (!r.resolve) { msg.textContent = `Couldn’t tell where ${r.name} is.`; return; }
+    if (placing) placing.abort();
+    const ac = placing = new AbortController();
+    msg.textContent = `Finding where ${r.name} is now…`;
+    try { t = { ...r, ...(await searchPlace(r.resolve, ac.signal)), name: r.name }; }
+    catch (e) { if (ac.signal.aborted) return; msg.textContent = `Couldn’t find where ${r.name} is now (${e.status === 404 ? 'not in the minor-planet lists' : e.message}).`; return; }
+    finally { if (placing === ac) placing = null; }
+    msg.textContent = '';
+  }
+  qIn.value = ''; search.clear();
+  const p = atRefEpoch(t.ra, t.dec, t.pmra, t.pmdec, t.epoch || 2000);
+  flyTo3D(p.ra, p.dec, t.name, t.plx > 0 ? { name: t.name, plx: t.plx } : null, selectParams(t));
+}
+function searchBar(q) {
+  if (!q) return;
+  const st = search.state;
+  // Enter takes the first row once this query's rows are in; before that, a preset by name or the plain resolver
+  if (st.q === q && st.rows.length) { pickResult(st.rows[0]); return; }
+  closeSuggest(); S.drifting = false;
+  goName(q, $('bar-msg')).then(() => { if (!$('bar-msg').textContent) { qIn.value = ''; search.clear(); } });
+}
 qIn.addEventListener('focus', renderSuggest);
-qIn.addEventListener('input', () => { $('bar-msg').textContent = ''; renderSuggest(); });
+qIn.addEventListener('input', () => { $('bar-msg').textContent = ''; search.setQuery(qIn.value); renderSuggest(); });
 $('q-form').addEventListener('submit', (e) => { e.preventDefault(); searchBar(qIn.value.trim()); });
 $('q-form').addEventListener('focusout', (e) => { if (!$('q-form').contains(e.relatedTarget)) closeSuggest(); });
 $('q-form').addEventListener('keydown', (e) => {

@@ -18,6 +18,10 @@ async function getJSON(path, params, signal) {
 }
 
 export const resolve = (q, signal) => getJSON('/api/resolve', { q }, signal);
+// object search (object framework section 23): the local index at once, Sesame and SsODNet after a pause, a small body's place when picked
+export const searchLocal = (q, signal) => getJSON('/api/search', { q, limit: 8 }, signal);
+export const searchRemote = (q, signal) => getJSON('/api/search/remote', { q }, signal);
+export const searchPlace = (name, signal) => getJSON('/api/search/place', { name }, signal);
 export const getFrames = (ra, dec, signal) => getJSON('/api/frames', { ra, dec }, signal);
 export const getCatalog = (cat, ra, dec, radius, signal) => getJSON('/api/catalog', { cat, ra, dec, radius }, signal);
 export const getSpectrum = (params, signal) => getJSON('/api/spectrum', params, signal);

@@ -113,3 +113,27 @@ def test_openngc_pinned_files_hash(role):
         f"raw.githubusercontent.com {url} (OpenNGC commit {neb.OPENNGC_SHA}) hashes to {got}, pinned "
         f"{spec['sha256']}: the commit-pinned file should be immutable, so the repository was rewritten or the "
         "host is serving altered bytes.")
+
+
+# --- object search (object framework section 23) ------------------------------------------------
+
+def test_sesame_lists_aliases_with_the_i_option():
+    url = catalogs._with_aliases(config.SESAME_URL)
+    out = catalogs.parse_sesame(_get(f"{url}?{quote('Vega')}").text, "Vega")
+    assert "NAME Vega" in out.get("aliases", []) and "HIP 91262" in out["aliases"], (
+        f"{url}: Sesame's I option no longer lists SIMBAD identifiers; search rows lose their star keys and names")
+
+
+def test_ssodnet_search_finds_ceres_with_its_number():
+    from spherex_app import search
+    rows = [search.sso_result(d) for d in _get(config.SSODNET_SEARCH_URL, {"q": "ceres*", "limit": "5"}).json().get("data", [])]
+    assert any(x and x["id"] == "mp:1" and x["kind"] == "dwarf_planet" for x in rows), (
+        f"{config.SSODNET_SEARCH_URL}: no (1) Ceres for 'ceres*'; the search box loses asteroid and comet names")
+
+
+def test_skybot_resolver_places_halley():
+    from spherex_app import search
+    r = _get(config.SKYBOT_RESOLVER_URL, {"-ep": "2461387.5", "-name": "1P", "-mime": "json", "-observer": "500"})
+    (o,) = search.parse_resolver(r.text)
+    assert o["name"].startswith("1P/") and -90 <= o["dec"] <= 90, (
+        f"{config.SKYBOT_RESOLVER_URL}: the resolver did not place 1P/Halley; picked small bodies cannot be placed")

@@ -700,13 +700,15 @@ async def _run_source(src: Source, q: Query, timeout: float) -> dict:
 
 
 async def build_objects(ra: float, dec: float, radius: float, mjd: float | None = None,
-                        kinds: list[str] | tuple[str, ...] | None = None, limit: int = 2000) -> dict:
+                        kinds: list[str] | tuple[str, ...] | None = None, limit: int = 2000,
+                        keep: list[str] | tuple[str, ...] = ()) -> dict:
     """The /api/objects payload (docs/object-framework.md section 4.1).
 
     Every source that serves a requested kind runs concurrently. Records are validated (invalid ones
     are dropped and counted), de-duplicated by source precedence, cone-filtered for cone sources, cut
     to `limit` per kind by apparent magnitude, and given `in_cone`. Output order is kind, then
-    `render.mag` (unknown last), then id. Per-kind status is `ok`, `error` (the source failed) or
+    `render.mag` (unknown last), then id. Ids in `keep` (a search's target, section 23) are never the ones
+    the limit cuts. Per-kind status is `ok`, `error` (the source failed) or
     `unavailable` (no registered source serves the kind). Raises ValueError for an unknown kind."""
     mjd = _now_mjd() if mjd is None else float(mjd)
     if kinds is None:
@@ -753,7 +755,12 @@ async def build_objects(ra: float, dec: float, radius: float, mjd: float | None 
     for k in want:
         items = sorted(by_kind[k], key=lambda it: (_mag_key(it[0]), it[0]["id"]))
         truncated = len(items) > limit
-        items = items[:limit]
+        if truncated and keep:
+            kept = [it for it in items if it[0]["id"] in keep]
+            rest = [it for it in items if it[0]["id"] not in keep][:max(0, limit - len(kept))]
+            items = sorted(kept + rest, key=lambda it: (_mag_key(it[0]), it[0]["id"]))
+        else:
+            items = items[:limit]
         for rec, sid in items:
             kept_by_source[sid] += 1
             out = dict(rec)

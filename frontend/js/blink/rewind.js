@@ -1,4 +1,6 @@
 // Whole-sky rewind ("turn back the sky"): animates the SPHEREx all-sky map to any place & era (15,000 BCE–15,000 CE).
+// "Find in the sky" (rewind-find.js): a chosen constellation, star, body or deep-sky object is outlined in gold, and the view turns to it (lookAt),
+// or, when the panel asks for a new date or place, the rewind lands facing it (setTarget with aim, then start).
 import * as T from './skytime.js';
 import { makeStar, starAt } from './starmotion.js';
 import * as E from './ephem.js';
@@ -6,8 +8,9 @@ import * as S from './rewind-sky.js';
 import { clamp, smooth, lerp, lerpLog, wrap360, dirName, pad2, el, D2R, R2D } from './util.js';
 import { reduceMotion } from './fly.js';
 import { SkyClock } from './skyclock.js';
+import * as F from './rewind-find.js';
 
-const TAU = 2 * Math.PI, ENTER_S = 2, LAND_S = 1.6, LEAVE_S = 1.4, SIDEREAL = 1.00273781191135448;
+const TAU = 2 * Math.PI, ENTER_S = 2, LAND_S = 1.6, LEAVE_S = 1.4, AIM_S = 1.2, SIDEREAL = 1.00273781191135448;
 const TRAIL_V = 3.6, LABEL_V = 1.6, MOVER_MIN_DEG = 0.25, MOVER_MAX = 140, ALWAYS_LABEL = new Set([11767, 68756, 72607, 87937]);
 export const MAP_EPOCH = 2025.5, YEAR_MIN = -14999, YEAR_MAX = 15000;
 
@@ -66,6 +69,7 @@ export class Rewind {
       place: null, when: null, jd: null, M: null, epj: MAP_EPOCH, groundA: 0, overlayA: 0, trailA: 0, speed: 0, cursor: null,
       trail: document.createElement('canvas'), circle: null, _todayPole: null, _precArcEpj: NaN, _precArc: null,
       _hudText: '', _labelWidths: new Map(), layers: S.loadLayers(), sky: null, b0: null, b1: null, _pos: { epj: NaN, map: new Map() },
+      target: null, targetT: 0, aimPending: false, aim: null, _index: null,   // "Find in the sky"
     });
     this.tctx = this.trail.getContext('2d'); this._bindInput();
   }
@@ -94,7 +98,7 @@ export class Rewind {
     this.asterisms = ASTERISMS.map((g) => g.map((l) => l.map((h) => byHip.get(h)).filter(Boolean))); this.asterismLines = this.asterisms.flat();
     if (sky) {
       const figures = new Map(Object.entries(sky.figures).map(([id, ls]) => [id, ls.map((l) => l.map((h) => byHip.get(h)).filter(Boolean))])), figs = [...figures.values()];
-      this.sky = { figures: figs, figLines: figs.flat(), cons: sky.constellations.map((c) => ({ ...c, v: T.vecFromRaDec(c.ra, c.dec), stars: [...new Set((figures.get(c.abbr) || []).flat())], ref: null })), borders: sky.boundaries.map((b) => Array.from({ length: b.length >> 1 }, (_, i) => T.vecFromRaDec(b[2 * i], b[2 * i + 1]))) };
+      this.sky = { figures: figs, figById: figures, figLines: figs.flat(), cons: sky.constellations.map((c) => ({ ...c, v: T.vecFromRaDec(c.ra, c.dec), stars: [...new Set((figures.get(c.abbr) || []).flat())], ref: null })), borders: sky.boundaries.map((b) => Array.from({ length: b.length >> 1 }, (_, i) => T.vecFromRaDec(b[2 * i], b[2 * i + 1]))) };
     }
     if (dsoData) {
       const { objs, skipped } = S.buildDso(dsoData, byHip); this.dso = { objs, credit: dsoData.credit || {}, skipped };
@@ -115,6 +119,90 @@ export class Rewind {
     return o.cur;
   }
   _drift(o) { return o.entry ? S.driftOf(o, this.epj, (s) => this._at(s)) : this._driftCon(o); }
+
+  // ------------------------------------------------------------------ find in the sky (rewind-find.js)
+  /** The searchable names, once the stars, constellations and deep-sky objects have loaded (whichever of them did). */
+  findIndex() {
+    if (!this._index && this.stars) this._index = F.buildIndex({ cons: this.sky ? this.sky.cons : [], stars: this.named || [], dso: this.dso ? this.dso.objs : [] });
+    return this._index || [];
+  }
+  /** A constellation's label point at any epoch: the shown one from the cache, another computed without touching it. */
+  _conAt(c, epj) {
+    if (epj === this.epj || !c.stars.length) return this._driftCon(c);
+    this._driftCon(c);   // makes c.ref
+    const m = [0, 0, 0];
+    for (const s of c.stars) { const v = starAt(s.st, epj).v; for (let i = 0; i < 3; i++) m[i] += v[i] / c.stars.length; }
+    const u = [c.v[0] + m[0] - c.ref[0], c.v[1] + m[1] - c.ref[1], c.v[2] + m[2] - c.ref[2]], n = Math.hypot(...u);
+    return [u[0] / n, u[1] / n, u[2] / n];
+  }
+  /** ICRS unit vector of a find entry for sky state s (skyState), horizon matrix M; ss: solarSystem(s.jdTt) when already computed. */
+  _vecAt(e, s, M, ss = null) {
+    const epj = s.epj;
+    if (e.kind === 'con') return this._conAt(e.ref, epj);
+    if (e.kind === 'star') return epj === this.epj ? this._at(e.ref) : starAt(e.ref.st, epj).v;
+    if (e.kind === 'dso') return epj === this.epj ? this._drift(e.ref) : S.driftOf({ ...e.ref, at: undefined }, epj, (st) => starAt(st.st, epj).v);
+    ss = ss || E.solarSystem(s.jdTt);
+    if (e.ref === 'sun') return ss.sun.v;
+    if (e.ref === 'moon') return E.moonTopocentric(ss.moon.p, ss.sun.p, T.mtxv(M, [0, 0, 1])).v;
+    const p = ss.planets.find((x) => x.id === e.ref);
+    return p ? p.v : null;
+  }
+  /** The sky a find entry needs to be seen in (rewind-find.js plan). */
+  static needOf(e) {
+    if (e.kind === 'body') return e.ref === 'sun' || e.ref === 'moon' ? 'day' : 'twilight';
+    if (e.kind === 'star') return e.ref.v < 1.5 ? 'twilight' : 'dark';
+    return 'dark';
+  }
+  /** Where a find entry is from a place at a local solar time: { alt, az, sunAlt } (the sample function of rewind-find.js plan). */
+  sampleFind(e) {
+    return (when, place) => {
+      const s = T.skyState(jdFromLocal(when, place.lon), place.lon), M = T.horizonMatrix(s.prec, s.theta, place.lat), ss = E.solarSystem(s.jdTt);
+      const v = this._vecAt(e, s, M, ss), h = v ? T.altAzFromVec(T.mxv(M, v)) : { alt: -90, az: 0 };
+      return { alt: h.alt, az: h.az, sunAlt: T.altAzFromVec(T.mxv(M, ss.sun.v)).alt };
+    };
+  }
+  /** Is the entry up at the form's place and time, and if not, when that night, from where, or in which month it is (rewind-find.js plan). */
+  planFind(e, place, when) {
+    return F.plan({ when, place, places: PLACES.filter((p) => p.id !== 'custom'), sample: this.sampleFind(e), need: Rewind.needOf(e), sun: e.kind === 'body' && e.ref === 'sun' });
+  }
+  /**
+   * The look direction that shows a find entry for sky state s at a place (lat): centred on it, zoomed to fit a constellation's figure,
+   * the horizon kept in the lower part of the screen; facing its direction with the horizon low when it is down.
+   */
+  _camFor(e, s, lat, W, H) {
+    const M = T.horizonMatrix(s.prec, s.theta, lat), v = this._vecAt(e, s, M);
+    const def = this._defaultCam(lat, W, H);
+    if (!v) return { ...this.cam };
+    const h = T.altAzFromVec(T.mxv(M, v)), aspect = Math.max(1, W / Math.max(1, H));
+    let fov = clamp(this.cam.fov, 45, 100);
+    if (e.kind === 'con' && this.sky) {
+      let r = 6;
+      for (const line of this.sky.figById.get(e.ref.abbr) || []) for (const st of line) {
+        const d = T.angleBetween(v, starAt(st.st, s.epj).v);
+        if (d < 45) r = Math.max(r, d);   // Serpens' two halves share one figure: the other half does not widen the view
+      }
+      fov = clamp(2.8 * r * aspect, 30, 130);
+    }
+    if (h.alt <= 0) return { az: h.az, alt: def.alt, fov: Math.max(fov, def.fov * 0.8) };
+    const low = 0.4 * (fov / 2) * Math.min(1, H / Math.max(1, W));   // keeps the horizon in the lower part of the screen
+    return { az: h.az, alt: clamp(Math.max(h.alt, low), 0, 80), fov };
+  }
+  /** Chooses what is outlined (null for nothing). aim: the next start() lands facing it. */
+  setTarget(e, { aim = false } = {}) {
+    if (!e || !this.target || e.key !== this.target.key) this.targetT = 0;
+    this.target = e || null; this.aimPending = !!e && aim;
+    if (!e) this.aim = null;
+  }
+  /** Outlines a find entry and turns the landed view to it (at once when motion is reduced). */
+  lookAt(e) {
+    this.setTarget(e);
+    if (!this.landed || !this.s1) return;
+    const W = this.input.clientWidth || window.innerWidth, H = this.input.clientHeight || window.innerHeight;
+    const to = this._camFor(e, this.s1, this.place.lat, W, H);
+    if (reduceMotion()) { this.cam = to; this.aim = null; } else this.aim = { from: { ...this.cam }, to, t: 0 };
+  }
+  /** Says something to screen readers through the rewind's live region. */
+  announce(text) { if (this.hud && this.hud.live) this.hud.live.textContent = text; }
 
   _bodies(s) {
     const M = T.horizonMatrix(s.prec, s.theta, this.place.lat), zen = T.mtxv(M, [0, 0, 1]), ss = E.solarSystem(s.jdTt), altAz = (v) => T.altAzFromVec(T.mxv(M, v));
@@ -152,7 +240,8 @@ export class Rewind {
     const spCam = this.sphere.readCamera(), fromView = chain ? null : { c: T.vecFromRaDec(spCam.ra, spCam.dec), rot: this.sphere.rot || 0, fov: spCam.fov };
     if (!chain) { this.cam = this._defaultCam(place.lat, this.input.clientWidth || window.innerWidth, this.input.clientHeight || window.innerHeight); this._clearTrails(); }
     Object.assign(this, { place: { ...place }, when: { ...when }, opts, jd0, jd1, s0: T.skyState(jd0, place.lon), s1: T.skyState(jd1, place.lon), fromView, lastView: null, starsErr });
-    this.closeCard(); this.jd0Tt = this.s0.jdTt; this.jd1Tt = this.s1.jdTt; this.clock.setJd(this.jd0Tt);
+    if (this.target && this.aimPending && this.stars) { this.cam = this._camFor(this.target, this.s1, place.lat, this.input.clientWidth || window.innerWidth, this.input.clientHeight || window.innerHeight); this.aimPending = false; }
+    this.aim = null; this.closeCard(); this.jd0Tt = this.s0.jdTt; this.jd1Tt = this.s1.jdTt; this.clock.setJd(this.jd0Tt);
     this.b0 = this._bodies(this.s0); this.b1 = this._bodies(this.s1);
     const days = jd1 - jd0, raw = this.s1.theta - this.s0.theta, K = Math.abs(days) < 3 ? 0 : clamp(Math.round(2 + Math.log10(Math.abs(days)) / 2), 2, 5);
     this.dTheta = raw + TAU * Math.round(((Math.abs(days) < 3 ? TAU * SIDEREAL * days : Math.sign(days) * TAU * K) - raw) / TAU);
@@ -187,15 +276,15 @@ export class Rewind {
   _bindInput() {
     const n = this.input, rel = (e) => { const r = n.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
     let drag = null, down = null; n.tabIndex = 0; const end = () => { drag = null; n.classList.remove('dragging'); };
-    n.addEventListener('pointerdown', (e) => { if (this.mode !== 'landed') { down = null; return; } down = rel(e); drag = { x: e.clientX, y: e.clientY, az: this.cam.az, alt: this.cam.alt }; try { n.setPointerCapture(e.pointerId); } catch (_) { /* synthetic */ } n.classList.add('dragging'); });
+    n.addEventListener('pointerdown', (e) => { if (this.mode !== 'landed') { down = null; return; } down = rel(e); this.aim = null; drag = { x: e.clientX, y: e.clientY, az: this.cam.az, alt: this.cam.alt }; try { n.setPointerCapture(e.pointerId); } catch (_) { /* synthetic */ } n.classList.add('dragging'); });
     n.addEventListener('pointermove', (e) => { this.cursor = rel(e); if (!drag) return; const k = this.cam.fov / Math.max(1, n.clientWidth); this.cam.az = wrap360(drag.az - (e.clientX - drag.x) * k); this.cam.alt = clamp(drag.alt + (e.clientY - drag.y) * k, 0, 80); });
     n.addEventListener('pointerup', (e) => { const up = rel(e), d = down; down = null; end(); if (this.mode === 'landed' && S.isClick(d, up)) this._pick(up.x, up.y); });
     n.addEventListener('pointercancel', () => { down = null; end(); }); n.addEventListener('pointerleave', () => { if (!drag) this.cursor = null; });
-    n.addEventListener('wheel', (e) => { e.preventDefault(); if (this.mode === 'landed') this.cam.fov = clamp(this.cam.fov * Math.exp(e.deltaY * 0.0012), 25, 150); }, { passive: false });
+    n.addEventListener('wheel', (e) => { e.preventDefault(); if (this.mode === 'landed') { this.aim = null; this.cam.fov = clamp(this.cam.fov * Math.exp(e.deltaY * 0.0012), 25, 150); } }, { passive: false });
     n.addEventListener('keydown', (e) => {
       if (this.mode !== 'landed') return;
       const st = this.cam.fov / 20, act = { ArrowLeft: () => (this.cam.az = wrap360(this.cam.az - st)), ArrowRight: () => (this.cam.az = wrap360(this.cam.az + st)), ArrowUp: () => (this.cam.alt = clamp(this.cam.alt + st, 0, 80)), ArrowDown: () => (this.cam.alt = clamp(this.cam.alt - st, 0, 80)), '+': () => (this.cam.fov = clamp(this.cam.fov / 1.15, 25, 150)), '=': () => (this.cam.fov = clamp(this.cam.fov / 1.15, 25, 150)), '-': () => (this.cam.fov = clamp(this.cam.fov * 1.15, 25, 150)) }[e.key];
-      if (act) { act(); e.preventDefault(); }
+      if (act) { act(); this.aim = null; e.preventDefault(); }
     });
     if (this.cardEl) window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && this.cardOpen) { e.preventDefault(); e.stopImmediatePropagation(); this.closeCard(); } }, true);
   }
@@ -237,7 +326,7 @@ export class Rewind {
 
   frame(dt, ctx, W, H, dpr) {
     if (!this.active) return;
-    this.t += dt; this._wall += dt * 1000;
+    this.t += dt; this._wall += dt * 1000; this.targetT += dt;
     let st = this.s1, view = null, jd = this.jd1;
     if (this.mode === 'enter') {
       const p = clamp(this.t / ENTER_S, 0, 1), e = smooth(p); st = this.s0; jd = this.jd0;
@@ -256,7 +345,14 @@ export class Rewind {
       const p = clamp(this.t / LAND_S, 0, 1), sp = smooth(p);
       this.overlayA = Math.max(this.overlayA, sp); this.trailA = 1 - sp; this.speed = 0; this.bodies = this.b1; this.bodyA = sp; this.washL = this.b1.light; this.washA = 1;
       if (p >= 1) { this.mode = 'landed'; this.trailA = 0; this._clearTrails(); }
-    } else if (this.mode === 'landed') { this.bodies = this.b1; this.bodyA = this.washA = 1; this.washL = this.b1.light; }
+    } else if (this.mode === 'landed') {
+      if (this.aim) {   // turning to a found target: the shorter way round in azimuth, zoom on a log scale
+        const a = this.aim, e = ease3(clamp((a.t += dt) / AIM_S, 0, 1));
+        this.cam = { az: wrap360(a.from.az + wrap180(a.to.az - a.from.az) * e), alt: lerp(a.from.alt, a.to.alt, e), fov: lerpLog(a.from.fov, a.to.fov, e) };
+        if (a.t >= AIM_S) this.aim = null;
+      }
+      this.bodies = this.b1; this.bodyA = this.washA = 1; this.washL = this.b1.light;
+    }
     else if (this.mode === 'leave') {
       const p = clamp(this.t / LEAVE_S, 0, 1), e = smooth(p), fr = this.leaveFrom;
       this.bodies = this.b1; this.bodyA = Math.min(this.bodyA, 1 - e); this.washL = this.b1.light; this.washA = this.groundA = 1 - e; this.overlayA = Math.min(this.overlayA, 1 - e);
@@ -296,6 +392,7 @@ export class Rewind {
     if (this.trailA > 0.003 && this.trailStars) this._trails(ctx, m2, W, H, dpr);
     if (this.sky && lay.borders) { ctx.lineWidth = 1; ctx.setLineDash([3, 4]); ctx.strokeStyle = `rgba(150,176,230,${(0.1 + 0.16 * oa) * night})`; this._polylines(ctx, this.sky.borders, (v) => v, -2); ctx.setLineDash([]); }
     if (lay.lines && (this.sky || this.asterismLines)) { ctx.lineWidth = 1; ctx.strokeStyle = `rgba(150,184,240,${(0.13 + 0.27 * oa) * night})`; this._polylines(ctx, this.sky ? this.sky.figLines : this.asterismLines, (s) => this._at(s), -3); }
+    if (this.target && oa > 0.02) this._targetDraw(ctx, M, oa, lab);   // what "Find in the sky" chose, outlined in gold
     this._precession(ctx, m2, this.epj, oa, night);
     if (this.dso && lay.deepsky && oa > 0.02) this._deepSky(ctx, fov, oa * dsoA);
     const ma = this.mode === 'spin' ? 0.9 : Math.max(oa, this.mode === 'enter' ? 0 : 0.9);
@@ -312,18 +409,63 @@ export class Rewind {
     }
     if (lay.bodies && this.bodies && this.bodyA > 0.003) this._bodiesDraw(ctx, this.bodies, this.bodyA, mlim, lab);
     if (lay.snames && this.named && oa > 0.02) {
-      const vmax = fov > 95 ? LABEL_V : fov > 60 ? 2.6 : 3.6, s1 = Math.sin(D2R);
-      for (const s of this.named) if (!this._moverSet.has(s) && (s.v < vmax || ALWAYS_LABEL.has(s.hip))) {
+      const vmax = fov > 95 ? LABEL_V : fov > 60 ? 2.6 : 3.6, s1 = Math.sin(D2R), ts = this.target?.kind === 'star' ? this.target.ref : null;
+      for (const s of this.named) if (!this._moverSet.has(s) && s !== ts && (s.v < vmax || ALWAYS_LABEL.has(s.hip))) {
         const vis = seen(s.v), q = vis >= 0.02 ? this._pvSin(this._at(s), s1) : null;
         if (q) lab.add({ text: s.name, x: q.x, y: q.y - 1, prio: 3 + s.v / 10, font: `500 12px ${FONT_SANS}`, size: 12, color: 'rgba(233,230,223,$a)', alpha: 0.82 * oa * vis });
       }
     }
     if (this.sky && lay.cnames && oa > 0.02) {
-      const rmax = fov > 120 ? 1 : fov > 85 ? 2 : 3, s4 = Math.sin(4 * D2R);
-      for (const c of this.sky.cons) if (c.rank <= rmax) { const q = this._pvSin(this._driftCon(c), s4); if (q) lab.add({ text: c.name.toUpperCase(), x: q.x, y: q.y, prio: 5 + c.rank, mode: 'centre', font: `600 10px ${FONT_SANS}`, size: 10, spacing: 1.6, color: 'rgba(150,184,240,$a)', alpha: 0.75 * oa * night }); }
+      const rmax = fov > 120 ? 1 : fov > 85 ? 2 : 3, s4 = Math.sin(4 * D2R), tc = this.target?.kind === 'con' ? this.target.ref : null;
+      for (const c of this.sky.cons) if (c.rank <= rmax && c !== tc) { const q = this._pvSin(this._driftCon(c), s4); if (q) lab.add({ text: c.name.toUpperCase(), x: q.x, y: q.y, prio: 5 + c.rank, mode: 'centre', font: `600 10px ${FONT_SANS}`, size: 10, spacing: 1.6, color: 'rgba(150,184,240,$a)', alpha: 0.75 * oa * night }); }
     }
     lab.flush(); if (this.groundA > 0.003) this._ground(ctx, M, W, H, wa * clamp((L.h + 8) / 14, 0, 1));
     ctx.restore();
+  }
+
+  /** The found target in gold: a constellation's figure and name, a ring round a star, object or body, or, below the horizon, a mark on it. */
+  _targetDraw(ctx, M, oa, lab) {
+    const e = this.target, gold = (a) => `rgba(242,184,75,${a.toFixed(3)})`;
+    const a = oa * (0.55 + 0.45 * smooth(this.targetT / 0.6)) * (1 + 0.35 * Math.exp(-this.targetT / 1.2) * Math.sin(this.targetT * 6));
+    let v = null, ring = 9, label = e.name;
+    if (e.kind === 'con') {
+      if (!this.sky) return;
+      v = this._driftCon(e.ref);
+      ctx.save(); ctx.lineWidth = 1.8; ctx.strokeStyle = gold(0.85 * a);
+      this._polylines(ctx, this.sky.figById.get(e.ref.abbr) || [], (s) => this._at(s), -3);
+      ctx.restore();
+      label = e.name.toUpperCase(); ring = 0;
+    } else if (e.kind === 'star') {
+      v = this._at(e.ref);
+      if (this._moverSet.has(e.ref)) label = '';   // already named in gold beside its mark
+    } else if (e.kind === 'dso') {
+      v = this._drift(e.ref); ring = 12;
+    } else if (this.bodies && this.layers.bodies) {
+      const b = this.bodies, p = e.ref === 'sun' ? b.sun : e.ref === 'moon' ? b.moon : b.planets.find((x) => x.id === e.ref);
+      if (!p) return;
+      v = p.v; label = '';   // the bodies carry their own names
+      ring = e.ref === 'sun' ? Math.max(9, b.sun.radius * this.pxDeg) + 7 : e.ref === 'moon' ? Math.max(7, b.moon.radius * this.pxDeg) + 7 : 10;
+    } else return;
+    if (T.mxv(M, v)[2] < 0) {   // below the horizon: a mark on the horizon under it, pointing down
+      const q = this._pvSin(T.mtxv(M, T.vecFromAltAz(T.altAzFromVec(T.mxv(M, v)).az, 0)), Math.sin(-D2R));
+      if (!q) return;
+      ctx.save(); ctx.strokeStyle = gold(0.9 * a); ctx.lineWidth = 1.6; ctx.beginPath();
+      ctx.moveTo(q.x - 6, q.y - 12); ctx.lineTo(q.x, q.y - 5); ctx.lineTo(q.x + 6, q.y - 12); ctx.stroke(); ctx.restore();
+      lab.block(q.x, q.y - 8, 14, 12);
+      lab.add({ text: `${e.name} · below the horizon`, x: q.x, y: q.y - 22, prio: 0.2, mode: 'centre', font: `600 12px ${FONT_SANS}`, size: 12, color: 'rgba(242,184,75,$a)', alpha: a });
+      return;
+    }
+    const q = this._pvSin(v, Math.sin((e.kind === 'con' ? 4 : -1) * D2R));
+    if (!q) return;
+    if (ring) {
+      ctx.save(); ctx.strokeStyle = gold(0.9 * a); ctx.lineWidth = 1.6; ctx.beginPath(); ctx.arc(q.x, q.y, ring, 0, TAU); ctx.stroke(); ctx.restore();
+      lab.block(q.x, q.y, 2 * ring + 4, 2 * ring + 4);
+    }
+    if (label) {
+      lab.add(e.kind === 'con'
+        ? { text: label, x: q.x, y: q.y, prio: 0.2, mode: 'centre', font: `700 11px ${FONT_SANS}`, size: 11, spacing: 1.6, color: 'rgba(242,184,75,$a)', alpha: a }
+        : { text: label, x: q.x, y: q.y, gap: ring + 5, prio: 0.2, font: `600 12px ${FONT_SANS}`, size: 12, color: 'rgba(242,184,75,$a)', alpha: a });
+    }
   }
 
   _deepSky(ctx, fov, a) {
@@ -472,7 +614,8 @@ export class Rewind {
 export class RewindPanel {
   constructor(rewind, { onBeforeStart, onOpen } = {}) {
     this.r = rewind; this.onBeforeStart = onBeforeStart || (() => {}); this.onOpen = onOpen || (() => {});
-    const $ = (id) => document.getElementById(id), f = this.f = Object.fromEntries(['place', 'lat', 'lon', 'custom', 'locate', 'year', 'era', 'month', 'day', 'time', 'go', 'today', 'exit', 'error', 'presets', 'layers'].map((k) => [k, $(`rw-${k}`)]));
+    const $ = (id) => document.getElementById(id), f = this.f = Object.fromEntries(['place', 'lat', 'lon', 'custom', 'locate', 'year', 'era', 'month', 'day', 'time', 'go', 'today', 'exit', 'error', 'presets', 'layers', 'find', 'find-wrap', 'find-list', 'find-clear', 'find-out', 'find-text', 'find-offers'].map((k) => [k.replace(/-(\w)/g, (_, c) => c.toUpperCase()), $(`rw-${k}`)]));
+    this.chosen = null;   // the entry chosen in "Find in the sky"
     const now = new Date(), y = now.getUTCFullYear(), groups = new Map();
     for (const p of PLACES) {
       const opt = el('option', { value: p.id, text: p.label });
@@ -488,7 +631,107 @@ export class RewindPanel {
     f.today.addEventListener('click', () => { f.error.textContent = ''; this.r.returnToday(); });
     f.exit.addEventListener('click', () => this.r.leave()); f.locate.addEventListener('click', () => this._locate());
     (this.form = $('rw-form')).addEventListener('submit', (e) => { e.preventDefault(); this.go(); });
+    if (f.find) this._initFind();
     this._syncPlace(); this._syncLabel();
+  }
+
+  // ------------------------------------------------------------------ find in the sky
+  _initFind() {
+    const f = this.f;
+    // the list opens when focus comes from outside (not when Esc or a choice hands focus back from the list)
+    f.find.addEventListener('focus', (e) => { if (!f.findWrap.contains(e.relatedTarget)) this._suggest(); });
+    f.find.addEventListener('input', () => { f.findClear.hidden = !f.find.value; this._suggest(); });
+    f.findClear.addEventListener('click', () => { this.clearFind(); f.find.focus(); });
+    f.findWrap.addEventListener('focusout', (e) => { if (!f.findWrap.contains(e.relatedTarget)) this._closeList(); });
+    f.findWrap.addEventListener('keydown', (e) => {
+      const items = [...f.findList.querySelectorAll('button')], i = items.indexOf(document.activeElement);
+      if (e.key === 'Enter' && e.target === f.find) {   // not the form's submit: the first match
+        e.preventDefault();
+        if (items.length && !f.findList.hidden) items[0].click(); else this._suggest();
+      } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        if (f.findList.hidden) { e.preventDefault(); this._suggest(); return; }
+        if (!items.length) return;
+        e.preventDefault();
+        const next = i < 0 ? (e.key === 'ArrowDown' ? 0 : items.length - 1) : i + (e.key === 'ArrowDown' ? 1 : -1);
+        if (next < 0 || next >= items.length) f.find.focus(); else items[next].focus();
+      }
+    });
+    // Esc closes the list before it closes the panel (the page's handler, registered after this one, closes the panel)
+    window.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape' || f.findList.hidden || !f.findWrap.contains(document.activeElement)) return;
+      e.preventDefault(); e.stopImmediatePropagation(); this._closeList(); f.find.focus();
+    }, true);
+  }
+  _closeList() { this.f.findList.hidden = true; this.f.find.setAttribute('aria-expanded', 'false'); }
+  _showList(kids) {
+    const f = this.f;
+    f.findList.replaceChildren(...kids); f.findList.hidden = !kids.length; f.find.setAttribute('aria-expanded', String(!!kids.length));
+  }
+  /** The matches for what is typed (the names load with the stars, on first use). */
+  async _suggest() {
+    const f = this.f, q = f.find.value;
+    if (this.chosen && q === this.chosen.name) { this._closeList(); return; }
+    if (!this.r.stars) {
+      this._showList([el('li', { class: 'rw-find-none', text: 'Loading the names…' })]);
+      try { await this.r.loadStars(); } catch (_) {
+        this._showList([el('li', { class: 'rw-find-none', text: 'The star list could not be loaded, so the sky cannot be searched.' })]);
+        return;
+      }
+      if (f.find.value !== q || !f.findWrap.contains(document.activeElement)) { this._closeList(); return; }
+    }
+    const hits = F.search(this.r.findIndex(), q);
+    const kids = hits.map((e) => el('li', {}, el('button', { type: 'button', onclick: () => this.pick(e) },
+      el('span', { text: e.name }), el('span', { class: 'rw-find-sub', text: e.sub }))));
+    if (!kids.length) kids.push(el('li', { class: 'rw-find-none', text: `Nothing called “${q.trim()}” is drawn in this sky. Try a constellation, a bright star or a planet.` }));
+    this._showList(kids);
+  }
+  /** Chooses a find entry: outlines it and turns to it in the shown sky, or says when and where it can be seen. */
+  pick(e) {
+    const f = this.f;
+    this.chosen = e; f.find.value = e.name; f.findClear.hidden = false; this._closeList();
+    f.find.focus({ preventScroll: true });
+    this.findOut(true);
+  }
+  clearFind() {
+    const f = this.f;
+    this.chosen = null; f.find.value = ''; f.findClear.hidden = true; this._closeList();
+    f.findOut.hidden = true; f.findOffers.replaceChildren(); this.r.setTarget(null);
+  }
+  /** True when the sky on screen is (or is turning to) the form's place, date and time. */
+  _formIsShown() {
+    const r = this.r, p = this.readPlace(), w = this.readWhen();
+    return !!(r.active && r.mode !== 'leave' && r.place && r.when && p && p.lat === r.place.lat && p.lon === r.place.lon
+      && ['year', 'month', 'day', 'hour', 'minute'].every((k) => w[k] === r.when[k]));
+  }
+  /**
+   * Where the chosen entry is for the form's place and time, and the offers when it is down, low or in too bright a sky: the hour that night
+   * it is highest, the listed place it is highest from at the same hour, or the month. turn: also turn the shown sky to it.
+   */
+  findOut(turn = false) {
+    const f = this.f, e = this.chosen;
+    if (!e) return;
+    const place = this.readPlace(), w = this.readWhen(), bad = place ? checkWhen(w) : 'Latitude should be −89.9 to 89.9 and longitude −180 to 180 (east positive).';
+    f.findOut.hidden = false; f.findOffers.replaceChildren();
+    if (bad) { f.findText.textContent = `${bad} Then ${e.name} can be found.`; return; }
+    const p = this.r.planFind(e, place, w), shown = this._formIsShown();
+    if (turn) { if (shown && this.r.landed) this.r.lookAt(e); else this.r.setTarget(e, { aim: !shown }); }
+    const offers = [['time', p.time], ['place', p.place], ['month', p.month]].filter(([, o]) => o);
+    let text = F.nowText(e, p, place.label, w);
+    if (!shown && p.now.alt > 0) text += ' Turn back the sky to land facing it.';
+    if (!p.now.good && offers.length) text += ' To see it better:';
+    else if (p.now.alt <= 0 && !offers.length) text += ' No hour of this night and none of the listed places shows it.';
+    f.findText.textContent = text;
+    for (const [kind, o] of offers) {
+      f.findOffers.append(el('button', { type: 'button', class: 'pill', text: F.offerText(kind, o, w), onclick: () => this._takeOffer(kind, o) }));
+    }
+    if (turn && shown && this.r.landed) {
+      this.r.announce(text);
+      if (p.now.good) this.onBeforeStart();   // up and well placed: the panel steps aside so it can be seen
+    }
+  }
+  _takeOffer(kind, o) {
+    if (kind === 'place') { this.f.place.value = o.place.id; this._syncPlace(); } else this.setWhen(o.when);
+    this.go();
   }
   setOpen(open, focus = false) { this.onOpen(open); if (open && focus) this.f.year.focus({ preventScroll: true }); }
   setWhen(w) { const f = this.f; f.year.value = String(w.year > 0 ? w.year : 1 - w.year); f.era.value = w.year > 0 ? 'CE' : 'BCE'; f.month.value = String(w.month); f.day.value = String(w.day); if (w.hour !== undefined) f.time.value = `${pad2(w.hour)}:${pad2(w.minute)}`; this._syncLabel(); }
@@ -516,6 +759,7 @@ export class RewindPanel {
     const place = this.readPlace(); if (!place) { f.error.textContent = 'Latitude should be −89.9 to 89.9 and longitude −180 to 180 (east positive).'; f.lat.focus(); return; }
     const w = this.readWhen(), bad = checkWhen(w); if (bad) { f.error.textContent = bad; return; }
     if (!this.r.sphere.ok) { f.error.textContent = 'The sky map has not loaded yet. Try again in a moment.'; return; }
-    this.onBeforeStart(); try { await this.r.start(place, w); } catch (e) { f.error.textContent = e.message || String(e); if (!this.r.active) this.r.input.hidden = true; }
+    if (this.chosen) this.r.setTarget(this.chosen, { aim: true });
+    this.onBeforeStart(); try { await this.r.start(place, w); if (this.chosen) this.findOut(false); } catch (e) { f.error.textContent = e.message || String(e); if (!this.r.active) this.r.input.hidden = true; }
   }
 }

@@ -83,6 +83,18 @@
             <div class="presets" id="rw-presets" role="group" aria-label="Moments to try"></div>
             <div class="row rw-actions"><button type="submit" class="btn accent" id="rw-go">Turn back the sky</button></div>
             <p id="rw-error" class="error" role="alert"></p>
+            <h3 class="label rw-show-label" id="rw-find-label">Find in the sky</h3>
+            <div class="rw-find" id="rw-find-wrap">
+              <div class="rw-find-box">
+                <input id="rw-find" type="text" inputmode="search" placeholder="A constellation, star or planet…" aria-labelledby="rw-find-label" aria-controls="rw-find-list" aria-expanded="false" spellcheck="false" autocomplete="off">
+                <button type="button" class="x rw-find-clear" id="rw-find-clear" aria-label="Clear the search" hidden>×</button>
+              </div>
+              <ul id="rw-find-list" class="rw-find-list" role="list" aria-label="Matches" hidden></ul>
+              <div id="rw-find-out" class="rw-find-out" role="status" aria-live="polite" hidden>
+                <p id="rw-find-text" class="rw-find-text"></p>
+                <div id="rw-find-offers" class="rw-find-offers" role="group" aria-label="Ways to see it"></div>
+              </div>
+            </div>
             <h3 class="label rw-show-label" id="rw-layers-label">Show on the sky</h3>
             <div class="chips layers" id="rw-layers" role="group" aria-labelledby="rw-layers-label"></div>
             <details class="advanced rw-accuracy">

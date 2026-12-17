@@ -277,6 +277,25 @@ button.tl-visit[aria-pressed=true] { border-color: var(--accent); color: var(--a
 .rw-actions { margin-top: 12px; }
 .rw-show-label { margin-top: 14px; }
 .rw-accuracy { margin-top: 10px; }
+/* "Find in the sky": matches in the panel's flow (the sheet scrolls, so a list floating out of it would be cut off) */
+.rw-find-box { position: relative; }
+.rw-find-box input { padding-right: 40px; }
+.rw-find-clear { position: absolute; right: 6px; top: 6px; }
+.rw-find-clear[hidden] { display: none; }
+.rw-find-list { margin: 6px 0 0; padding: 4px; list-style: none; display: flex; flex-direction: column; gap: 2px;
+  border: 1px solid rgba(233, 230, 223, 0.12); border-radius: 10px; background: rgba(8, 10, 15, 0.5); }
+.rw-find-list[hidden] { display: none; }
+.rw-find-list button { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; width: 100%; min-height: 40px; padding: 0 10px;
+  text-align: left; border: 0; border-radius: 8px; background: transparent; color: var(--ctl-text); cursor: pointer; }
+.rw-find-list button:hover, .rw-find-list button:focus-visible { background: rgba(233, 230, 223, 0.1); outline: none; }
+.rw-find-list .rw-find-sub { font-size: 12px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rw-find-list .rw-find-none { padding: 8px 10px; font-size: 13px; color: var(--text-2); }
+.rw-find-out { margin-top: 8px; }
+.rw-find-out[hidden] { display: none; }
+.rw-find-text { margin: 0 0 8px; font-size: 13px; color: var(--text); }
+.rw-find-offers { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.rw-find-offers .pill { height: auto; min-height: 38px; padding: 6px 14px; white-space: normal; text-align: left; border-color: rgba(242, 184, 75, 0.55); color: var(--accent); }
+.rw-find-offers .pill:hover { background: rgba(242, 184, 75, 0.12); border-color: var(--accent); }
 .rw-accuracy .note { max-width: 540px; }
 .btn[disabled] { opacity: 0.45; cursor: default; }
 /* While the sky turns the year is large and centred; once it lands it moves to the top left, off the pole. */

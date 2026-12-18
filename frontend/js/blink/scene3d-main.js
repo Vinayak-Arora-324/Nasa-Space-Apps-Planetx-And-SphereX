@@ -144,6 +144,7 @@ const refreshWarn = () => { const parts = [...(pageScene === 'stars' ? gaiaWarn 
 async function loadContext() {
   try { const r = await fetch('data/rewind-stars.json'); if (!r.ok) throw new Error(`HTTP ${r.status}`); scene.setContext(contextStars(await r.json())); }
   catch (e) { setNote(`The bright stars around the patch did not load (${e.message}).`); }
+  finally { trySelect(); }
 }
 async function loadStars() {
   gaiaState = 'loading';
@@ -169,13 +170,14 @@ async function loadObjects() {
   finally { $('btn-solar').disabled = !scene.hasSolar; buildLayers(); refreshWarn(); refreshStatus(); trySelect(); }
 }
 /**
- * The searched object (section 24.5): selected as soon as a load brings it (the objects for a record id, the Gaia stars for a gdr3 key). When
- * both loads are over and it never came, a note says so: the view is still centred on it.
+ * The searched object (section 24.5): selected and flown to as soon as a load brings it (bright stars, objects, or Gaia stars), unless the user
+ * already took control. When both loads are over and it never came, a note says so: the view is still centred on it.
  */
 let selState = selIds.length ? 'pending' : 'none';
 function trySelect() {
   if (selState !== 'pending' || !scene) return;
-  if (scene.selectTarget(selIds)) { selState = 'done'; return; }
+  if (scene.userMoved) { selState = 'done'; return; }
+  if (scene.selectTarget(selIds, { go: true, waitSolar: objectsState === 'loading' })) { selState = 'done'; return; }
   if (gaiaState === 'loading' || objectsState === 'loading') return;
   selState = 'missed';
   setNote(`${name || 'The object you searched for'} is at the centre of the view, but it is not one of the objects drawn here.`, 'target');
@@ -248,7 +250,7 @@ if (scene) {
   if (enter && entering) {
     scene.intro(enter); if (snapEl.isConnected) scene.showSnap(snapEl, enter);
     setTimeout(() => { if (scene.introWaiting) scene.endIntro(); }, INTRO_WAIT_MS);
-    const helpLater = () => { if (scene.introActive) setTimeout(helpLater, 250); else if (!seen) help.hidden = false; };
+    const helpLater = () => { if (scene.introActive || scene.ap) setTimeout(helpLater, 250); else if (!seen) help.hidden = false; };
     setTimeout(helpLater, INTRO_WAIT_MS);
   }
   scene.start(); buildLayers(); loadContext(); loadScene();

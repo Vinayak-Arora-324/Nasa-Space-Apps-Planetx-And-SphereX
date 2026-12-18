@@ -143,7 +143,7 @@ export class Scene3D {
       counts: { gaia: 0, ctx: 0, obj: 0 }, keys: new Set(), touch: new Map(), pinch: null, hover: null, sel: null, locked: false, sys: new Map(), models: new Map(),
       _keyIdx: new Map(), _alias: new Map(), _starSig: null, _visSig: '', _bufHost: null, ap: null, dyn: new Map(), dpr: 1, cssW: 1, cssH: 1, vp: new Float32Array(16), R: M.lookRotation([1, 0, 0]),
       expo: 1, expoTarget: 1, vScan: 0, hdrBad: false, lost: false, running: false, _last: 0, _hudT: 0, _cardT: 0, _cardSig: '', _raf: 0, _pickSig: '', _pickSel: null, _frameNo: 0, _t: 0,
-      autoSpeed: true, throttle: THROTTLE.def, _near: null, _nearNo: -1, _xh: null, _xhT: -1e9, speedPc: 0, _spd: new SpeedTracker(), _home: [], _mwFade: 0, _intro: null, _outro: null, _arrival: null, _snap: null, mwImg: null,
+      autoSpeed: true, throttle: THROTTLE.def, _near: null, _nearNo: -1, _xh: null, _xhT: -1e9, speedPc: 0, _spd: new SpeedTracker(), _home: [], _mwFade: 0, _intro: null, _outro: null, _arrival: null, _snap: null, _userMoved: false, mwImg: null,
     });
     this.images = createImageManager({
       fetch: this.imagesOff ? null : (u) => fetch(u), now: () => performance.now(),
@@ -236,7 +236,7 @@ export class Scene3D {
     if (!Array.isArray(payload?.rows)) return;
     const f = payload.fields || [], I = Object.fromEntries(['id', 'x', 'y', 'z', 'abs_g', 'bp_rp', 'd_lo', 'd_hi', 'pmra', 'pmdec', 'rv'].map((k) => [k, f.indexOf(k)])), cos2 = Math.cos(2 / 60 * D2R);
     if (Number.isFinite(payload.epoch)) this.gaiaEpoch = payload.epoch;
-    this.gaia = { rows: payload.rows, I, match: (c) => payload.rows.some((r) => { const d = Math.hypot(r[I.x], r[I.y], r[I.z]) || 1, cu = M.radecToXyz(c.ra, c.dec, 1); return (r[I.x] * cu[0] + r[I.y] * cu[1] + r[I.z] * cu[2]) / d >= cos2 && Math.abs(M.apparentMag(r[I.abs_g], d) - c.vmag) < 1.5; }) };
+    this.gaia = { rows: payload.rows, I, match: (c) => { const cu = M.radecToXyz(c.ra, c.dec, 1), r = payload.rows.find((row) => { const d = Math.hypot(row[I.x], row[I.y], row[I.z]) || 1; return (row[I.x] * cu[0] + row[I.y] * cu[1] + row[I.z] * cu[2]) / d >= cos2 && Math.abs(M.apparentMag(row[I.abs_g], d) - c.vmag) < 1.5; }); return r ? 'gdr3:' + r[I.id] : null; } };
     this._rebuildStars();
   }
   setObjects(payload, { requery = false } = {}) {
@@ -294,6 +294,7 @@ export class Scene3D {
   get hasSolar() { return this.store.hasSolar; }
   get scene() { return this._inSun() ? 'solar' : 'stars'; }
   get fovDeg() { return this.fov; }
+  get userMoved() { return this._userMoved; }
   setLayer(id, on) {
     if (!(id in this.layers)) return;
     this.layers[id] = !!on; saveLayers(this.layers); this._dirty(true);
@@ -302,7 +303,8 @@ export class Scene3D {
   }
 
   _rebuildStars() {
-    const g = this.gaia, { ra, dec, radius } = this.target, ctx = g ? this.ctx.filter((c) => M.separationDeg(c.ra, c.dec, ra, dec) >= radius || !g.match(c)) : this.ctx;
+    const g = this.gaia, { ra, dec, radius } = this.target, ctxAlias = new Map();
+    const ctx = g ? this.ctx.filter((c) => { if (M.separationDeg(c.ra, c.dec, ra, dec) >= radius) return true; const mk = g.match(c); if (mk) { ctxAlias.set('hip:' + c.hip, mk); return false; } return true; }) : this.ctx;
     const rows = g ? g.rows : [], cap = 1 + rows.length + ctx.length + this.store.stars.size;
     const pos = new Float64Array(3 * cap), vel = new Float64Array(3 * cap), gal = new Float32Array(SF * cap), meta = [], named = [0], keyIdx = new Map();
     const put = (key, m, p0, v0, abs, bp) => { pos.set(p0, 3 * k); if (v0) vel.set(v0, 3 * k); gal[SF * k + 3] = abs; gal.set(M.bpRpToRgb(bp), SF * k + 4); meta.push(m); keyIdx.set(key, k++); };
@@ -319,6 +321,7 @@ export class Scene3D {
       put('hip:' + c.hip, { kind: 'ctx', key: 'hip:' + c.hip, hip: c.hip, name: c.name, d: c.d, vmag: c.vmag, bp: c.bpRp, abs: c.absMag, epoch: c.epoch, pm: mo.pm ? { pmra: c.pmra, pmdec: c.pmdec, rv: Number.isFinite(c.rv) ? c.rv : null } : null }, mo.pos, mo.vel, c.absMag, c.bpRp);
     }
     const { append, alias, prefer } = resolveStarAliases(this.store.stars, (key) => keyIdx.has(key));
+    for (const [k0, v0] of ctxAlias) if (!alias.has(k0)) alias.set(k0, v0);
     for (const rec of append) {
       const sp = objectStarParams(rec), pm = rec.position?.pm, p0 = M.radecToXyz(sp.ra, sp.dec, sp.d);
       const mo = pm && Number.isFinite(pm.pmra) && Number.isFinite(pm.pmdec) ? gaiaMotion(p0, pm.pmra, pm.pmdec, pm.rv, Number.isFinite(rec.position.epoch) ? rec.position.epoch : REF_EPOCH) : null;
@@ -338,11 +341,15 @@ export class Scene3D {
     this.store.setHostResolver({ key: (id) => this._alias.get(id) || (this._keyIdx.has(id) ? id : null), pc: (key) => { const i = this._keyIdx.get(key); return i === undefined ? null : this._starPc(i); } });
     for (const [key, i] of keyIdx) { const m = meta[i], rec = m.kind === 'gaia' && !m.name ? this.store.starRecord(key) : null; if (rec?.name) m.name = rec.name; }
     this.namedIdx = named; this.models.clear(); this.dyn.clear();
-    // star indices changed: a star selection follows its key (an object selection keeps its id)
-    if (this.sel?.kind === 'star') { const i = keyIdx.get(this.sel.id); this.sel = i === undefined ? null : this._starSel(i); this._cardSig = ''; }
-    if (this.ap?.type === 'star') this.ap = null;
+    // star indices changed: a star selection and star autopilot follow their key (an object selection keeps its id)
+    if (this.sel?.kind === 'star') { const sk = alias.get(this.sel.id) || this.sel.id, i = keyIdx.get(sk); this.sel = i === undefined ? null : this._starSel(i); this._cardSig = ''; }
+    if (this.ap?.type === 'star') {
+      const ak = alias.get(this.ap.sel.id) || this.ap.sel.id, ai = keyIdx.get(ak);
+      if (ai === undefined) this.ap = null;
+      else { this.ap.sel = this._starSel(ai); this.ap.obj.retarget(this._starPc(ai)); }
+    }
     this.counts = { gaia: rows.length, ctx: ctx.length, obj: append.length };
-    if (this.cam.frame === 'system') { const i = keyIdx.get(this.cam.host.key); this.cam.host = i === undefined ? { ...this.cam.host } : { ...this.cam.host, idx: i, pc: this._starPc(i) }; }
+    if (this.cam.frame === 'system') { const hk = alias.get(this.cam.host.key) || this.cam.host.key, i = keyIdx.get(hk); this.cam.host = i === undefined ? { ...this.cam.host } : { ...this.cam.host, key: hk, idx: i, pc: this._starPc(i) }; }
     this._disarmIdx = null; this._starVer++; this._syncStarFrame(); this._dirty(true);
   }
   _syncStarFrame() {
@@ -401,11 +408,12 @@ export class Scene3D {
     }
     return F.makeCam({ pos: [0, 0, 0], yaw, pitch: clamp(p0, -1.5, 1.5), speed: F.rangeOf('galaxy').speed, disarm: SUN_HOST.key });
   }
-  setScene(name) {
+  _setScene(name) {
     if ((name === 'solar' && !this.store.hasSolar) || this._outro) return;
     this._takeOver(); this.ap = this.sel = this.hover = null; this.card.hidden = true; this._cardT = 0;
     this.cam = this._startCam(name); this._applyTime(true); this._syncStarFrame(); this._dirty(true); this.hooks.onScene(this.scene);
   }
+  setScene(name) { this._userMoved = true; this._setScene(name); }
   toggleScene() { this.setScene(this.scene === 'stars' ? 'solar' : 'stars'); }
   resetView() { this.setScene(this.scene); }
   setEvidence(on) { this.evidence = !!on; this._cardSig = ''; this._xhT = -1e9; this.store.setEvidence(this.evidence); this._dirty(true); this.hooks.onEvidence(this.evidence); }
@@ -418,18 +426,18 @@ export class Scene3D {
     if (e.metaKey || e.ctrlKey || e.altKey || this._outro) return;
     this._takeOver();
     if ((code === 'Space' || code === 'Enter') && e.target?.closest?.('[data-own-keys]')) return;
-    if (MOVE_KEYS.has(code)) { this.keys.add(code); this.ap = null; e.preventDefault(); return; }
+    if (MOVE_KEYS.has(code)) { this._userMoved = true; this.keys.add(code); this.ap = null; e.preventDefault(); return; }
     if (e.repeat) { if (code === 'Tab') e.preventDefault(); return; }
     if (code === 'Tab') { e.preventDefault(); this.toggleScene(); } else if (code === 'KeyH') this.resetView(); else if (code === 'KeyE') this.toggleEvidence();
-    else if (code === 'KeyG') this._goFromCrosshair(); else if (code === 'KeyT') this.toggleAutoSpeed();
-    else if (code === 'Escape') { if (this.ap) this.ap = null; else if (!this.locked && this.sel) { this.sel = null; this._cardSig = ''; } }
+    else if (code === 'KeyG') { this._userMoved = true; this._goFromCrosshair(); } else if (code === 'KeyT') this.toggleAutoSpeed();
+    else if (code === 'Escape') { this._userMoved = true; if (this.ap) this.ap = null; else if (!this.locked && this.sel) { this.sel = null; this._cardSig = ''; } }
     else if (code === 'BracketLeft' || code === 'BracketRight') this.limit = clamp(this.limit + (code === 'BracketRight' ? 0.5 : -0.5), LIMIT_MIN, LIMIT_MAX);
   }
   _rel(e) { const r = this.canvas.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; }
   _lock() { try { this.canvas.requestPointerLock?.()?.catch?.(() => {}); } catch {} }
   _lockChange() { this.locked = document.pointerLockElement === this.canvas; this.canvas.classList.toggle('locked', this.locked); this.hover = null; }
   _pdown(e) {
-    if (this._outro) return; this._takeOver();
+    if (this._outro) return; this._takeOver(); this._userMoved = true;
     if (e.pointerType === 'touch') { const p = this._rel(e); this.touch.set(e.pointerId, { x: p.x, y: p.y, moved: 0 }); this.pinch = null; try { this.canvas.setPointerCapture(e.pointerId); } catch {} return; }
     if (e.button !== 0 || this.locked) return;
     const p = this._rel(e), hit = this._pickAt(p.x, p.y, PICK_PX); if (hit) this._select(hit); else this._lock();
@@ -514,12 +522,12 @@ export class Scene3D {
     return planGo(target, { camFrame: cam.frame, camHostKey: cam.host?.key ?? null, resolveHost: (h) => this.store.resolveHost(h), placement: (id) => this.store.placement(id), get: (id) => this.store.get(id) });
   }
   _hostMissing(plan) { return plan.type === 'via-host' && this._starIdx(plan.hostId) < 0; }
-  _startAp(type, from, to, stopAt, extra) { const cam = this.cam, obj = new Autopilot().start({ from, fromDir: M.dirFromYawPitch(cam.yaw, cam.pitch), to, stopAt }); this.ap = { obj, type, then: null, unitsPerPc: 1, ...extra }; cam.vel = [0, 0, 0]; }
+  _startAp(type, from, to, stopAt, extra) { this._takeOver(); const cam = this.cam, obj = new Autopilot().start({ from, fromDir: M.dirFromYawPitch(cam.yaw, cam.pitch), to, stopAt }); this.ap = { obj, type, then: null, unitsPerPc: 1, ...extra }; cam.vel = [0, 0, 0]; }
   _go(sel) {
     if (!sel) return; const plan = this._planFor(sel);
     if (plan.type === 'star') this._goStar(sel, null); else if (plan.type === 'look') this._lookAt(plan.dir, sel); else if (plan.type === 'fly') this._flyTo(sel);
     else if (plan.type === 'solar-scene') {
-      this.setScene('solar'); if (this.scene !== 'solar' || sel.kind === 'group') return;
+      this._setScene('solar'); if (this.scene !== 'solar' || sel.kind === 'group') return;
       if (sel.kind === 'sun') { this.sel = this._starSel(0); this._cardSig = ''; this._goStar(this.sel, null); return; }
       this.sel = sel; this._cardSig = ''; this._cardT = 0; this._refreshVisible(); this._refreshGroups(); this._flyTo(sel);
     } else if (plan.type === 'via-host') { const idx = this._starIdx(plan.hostId); if (idx >= 0) this._goStar(this._starSel(idx), sel); }
@@ -529,6 +537,7 @@ export class Scene3D {
   _goStar(sel, then) { const t = this._resolve(sel); if (t?.type === 'star') this._startAp('star', F.worldPc(this.cam), t.pc, arrivalDistance(t.rAu) / AU_PER_PC, { sel, then }); }
   _flyTo(sel) { const t = this._resolve(sel); if (t?.type === 'object' && this._inHost(t.host)) this._startAp('object', this.cam.pos.slice(), t.pos, arrivalDistance(t.rAu), { sel, host: t.host, unitsPerPc: AU_PER_PC }); }
   _lookAt(dir, sel) {
+    this._takeOver();
     const cam = this.cam, to = M.yawPitchFromDir(dir), instant = !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     let dy = to.yaw - cam.yaw; dy -= Math.round(dy / (2 * Math.PI)) * 2 * Math.PI;
     this.ap = { type: 'look', sel, yaw0: cam.yaw, dYaw: dy, pitch0: cam.pitch, pitch1: clamp(to.pitch, -1.5, 1.5), s: instant ? 1 : 0, dur: LOOK_TURN_S };
@@ -1104,30 +1113,38 @@ export class Scene3D {
   _pickTarget(sel) { const t = groupTarget(sel); if (t === sel || t.kind !== 'star') return sel; const idx = this._starIdx(t.id); return idx >= 0 ? this._starSel(idx) : sel; }
   /**
    * The target of a search (section 24.5), by its ids in order of preference: a star key or alias ('gdr3:…', 'hip:…', an archive host's id)
-   * or a record id. The first id this view has is selected with its card pinned; the camera does not move (Go there is one click away).
-   * A solar-system body first switches to the Solar system scene, where it is drawn. A record not drawn in this frame (an exoplanet, a black
-   * hole in a binary) selects its host star, whose card lists it. Returns what was selected ('star' | 'object' | 'solar' | 'host'), or null
-   * when none of the ids is loaded yet.
+   * or a record id. The first id this view has is selected with its card pinned, and autopilot flies straight to it (unless go is false or the
+   * user already took control). A solar-system body (including the Sun when the Solar system is loaded) first switches to the Solar system scene,
+   * where it is drawn. A record not drawn in this frame (an exoplanet, a black hole in a binary) selects its host star, whose card lists it.
+   * Returns what was selected ('star' | 'object' | 'solar' | 'host'), or null when none of the ids is loaded yet.
    */
-  selectTarget(ids) {
+  selectTarget(ids, { go = true, waitSolar = false } = {}) {
+    const fly = (sel) => { if (go && !this._userMoved) this._go(sel); };
     for (const id of ids || []) {
       const key = this._alias.get(id) || (this._keyIdx.has(id) ? id : null);
-      if (key) { const i = this._starIdx(key); if (i >= 0) { this._select(this._starSel(i)); return 'star'; } }
+      if (key === SUN_HOST.key || this.store.get(id)?.kind === 'sun') {
+        if (this.hasSolar) {
+          this._setScene('solar');
+          if (this.scene === 'solar') { this._select(this._starSel(0)); fly(this.sel); return 'solar'; }
+        }
+        if (waitSolar) return null;
+        this._select(this._starSel(0)); return 'star';
+      }
+      if (key) { const i = this._starIdx(key); if (i >= 0) { this._select(this._starSel(i)); fly(this.sel); return 'star'; } }
       const o = this.store.get(id);
       if (!o) continue;
       const sel = { kind: o.kind, id };
-      if (o.kind === 'sun') { this._select(this._starSel(0)); return 'star'; }
       if (this._planFor(sel).type === 'solar-scene') {
-        this.setScene('solar');
+        this._setScene('solar');
         if (this.scene !== 'solar') continue;
         this._refreshVisible();
-        if (this._valid(sel)) { this._select(sel); return 'solar'; }
+        if (this._valid(sel)) { this._select(sel); fly(sel); return 'solar'; }
         continue;
       }
       this._visSig = ''; this._refreshVisible();
-      if (this._valid(sel)) { this._select(sel); return 'object'; }
+      if (this._valid(sel)) { this._select(sel); fly(sel); return 'object'; }
       const hk = o.host ? this.store.resolveHost(o.host) : null, hi = hk ? this._starIdx(hk) : -1;
-      if (hi >= 0) { this._select(this._starSel(hi)); return 'host'; }
+      if (hi >= 0) { this._select(this._starSel(hi)); fly(this.sel); return 'host'; }
     }
     return null;
   }

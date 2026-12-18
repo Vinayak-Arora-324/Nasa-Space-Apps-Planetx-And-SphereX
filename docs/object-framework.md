@@ -6742,15 +6742,18 @@ The sky page opens `scene3d.html?ra&dec&name&sel=<id>&sel=<id>…`. The 3D page:
 
 - passes `keep=<ids>` to `/api/objects` (and to its time re-queries), so the per-kind brightness cap (2,000) never
   drops the target: 1P/Halley at V 28 in a crowded ecliptic cone is still there;
-- calls `Scene3D.selectTarget(ids)` after each load (objects, Gaia stars). The first id it has is selected with its
-  card pinned. A star key (or an archive alias of one) selects the star. A body whose Go there plan is
-  `solar-scene` (planets, Moon, small bodies) first switches to the Solar system scene. A record not drawn in the
-  frame selects its host star, whose card lists it. The camera does not move: Go there (or G) is one click away;
+- calls `Scene3D.selectTarget(ids)` after each load (bright stars, objects, Gaia stars). The first id it has is
+  selected with its card pinned, and autopilot flies straight to it (unless the user already took control). A star key
+  (or an archive alias of one) selects and flies to the star. A body whose Go there plan is `solar-scene` (planets,
+  Moon, small bodies — and the Sun once the Solar system loads) first switches to the Solar system scene and flies
+  there. A hosted record (an exoplanet, a black hole in a binary) flies via its host star into the system frame and
+  then to the body (or selects and flies to its host star when not drawn in the galaxy frame);
 - when both loads are over and none of the ids came, notes that the object is at the centre of the view but is not
   one of the objects drawn there.
 
-A star selection used to be dropped whenever the star list was rebuilt, because star indices change. It now follows
-its key, so a star selected from the objects payload survives the Gaia stars arriving later.
+A star selection and an active star autopilot both follow their key (including `hip:` → `gdr3:` deduplication) whenever
+the star list is rebuilt, so a target selected or flown to from the objects or bright-star list survives the Gaia stars
+arriving later.
 
 ### 24.6 Checks (2026-12-13, headless Chrome, warm cache)
 

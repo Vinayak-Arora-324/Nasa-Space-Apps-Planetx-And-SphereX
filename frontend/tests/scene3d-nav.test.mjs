@@ -51,6 +51,13 @@ test('retarget follows a moving target and cancel stops', () => {
   assert.ok(r.done); assert.ok(Math.abs(dist(r.pos, to) - 0.1) < 1e-6);
   const b = new Autopilot().start({ from: [0, 0, 0], fromDir: [1, 0, 0], to: [5, 0, 0], stopAt: 1 });
   b.cancel(); assert.ok(b.step(1).done);
+  // retarget during the turn phase updates distance without a jump when travel begins
+  const c = new Autopilot().start({ from: [0, 0, 0], fromDir: [1, 0, 0], to: [10, 0, 0], stopAt: 1 });
+  c.step(0.2); c.retarget([50, 0, 0]);
+  const firstMove = c.step(0.65);
+  assert.ok(dist(firstMove.pos, [0, 0, 0]) < 1, `unexpected jump on retarget during turn: ${firstMove.pos}`);
+  const end = run(c, 1 / 60, 30);
+  assert.ok(end.r.done && Math.abs(dist(end.r.pos, [50, 0, 0]) - 1) < 1e-6);
 });
 
 test('helpers', () => {

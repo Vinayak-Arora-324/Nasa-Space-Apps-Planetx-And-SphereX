@@ -53,7 +53,7 @@ export class Autopilot {
   retarget(to) {
     this.to = to.slice();
     const rest = 1 - easeInOut(this.s);
-    if (this.active && this.t > TURN_SECONDS && rest > 1e-9) this.L = Math.log(Math.max(len(sub(this.to, this.pos)) / this.stopAt, 1)) / rest;
+    if (this.active && rest > 1e-9) this.L = Math.log(Math.max(len(sub(this.to, this.pos)) / this.stopAt, 1)) / rest;
   }
   step(dt) {
     if (!this.active) return { pos: this.pos || [0, 0, 0], dir: this.dir || [0, 0, -1], done: true };

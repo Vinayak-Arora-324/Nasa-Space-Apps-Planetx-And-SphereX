@@ -2,7 +2,10 @@
 // The DOM class is exercised in the browser; nothing here needs a DOM.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { COMPACT_PX, layoutFor, readoutText, dateFields, jdFromFields, keyAction, limitMessage, starsNotice, statusSegments, LEGEND } from '../js/blink/timebar.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { COMPACT_PX, layoutFor, readoutText, dateFields, jdFromFields, keyAction, limitMessage, starsNotice, statusSegments, LEGEND, TimeBar } from '../js/blink/timebar.js';
 import { SkyClock, clockText } from '../js/blink/skyclock.js';
 import { VIEW_JD_RANGE } from '../js/blink/scene3d-motion.js';
 import { jdFromCalendar, deltaT } from '../js/blink/skytime.js';
@@ -83,4 +86,57 @@ test('statusSegments: the moving summary, the stars notice, the limit message an
 test('LEGEND: the three line styles, solid for measured, dashed for derived, dotted for illustrative', () => {
   assert.deepEqual(LEGEND.map((l) => [l.style, l.label]), [['solid', 'measured'], ['dashed', 'derived'], ['dotted', 'illustrative']]);
   for (const l of LEGEND) assert.ok(l.title.length > 10);
+});
+
+function fakeDom() {
+  const mkEl = (tag) => {
+    const e = {
+      tagName: tag.toUpperCase(), children: [], attrs: {}, dataset: {}, className: '', textContent: '', hidden: false,
+      classList: { _s: new Set(), add(...a) { a.forEach((x) => this._s.add(x)); }, toggle(k, v) { if (v) this._s.add(k); else this._s.delete(k); }, contains(k) { return this._s.has(k); } },
+      setAttribute(k, v) { this.attrs[k] = String(v); },
+      getAttribute(k) { return this.attrs[k]; },
+      append(...nodes) { this.children.push(...nodes); },
+      addEventListener() {}, removeEventListener() {},
+    };
+    return e;
+  };
+  const doc = { createElement: (t) => mkEl(t), createTextNode: (s) => ({ nodeType: 3, textContent: s }) };
+  return { doc, mkEl };
+}
+
+test('TimeBar: mounts status and legend into external hosts (Show credits panel) and notifies onStatusChange', () => {
+  const { doc, mkEl } = fakeDom();
+  const prevWin = globalThis.window;
+  globalThis.window = { innerWidth: 1280, addEventListener() {}, removeEventListener() {} };
+  try {
+    const root = mkEl('div'), statusHost = mkEl('div'), legendHost = mkEl('div');
+    root.ownerDocument = doc;
+    const seen = [];
+    const tb = new TimeBar({ root, clock: clockAt(jdFromCalendar(2026, 12, 29)), doc, statusHost, legendHost, onStatusChange: (t) => seen.push(t) });
+    assert.ok(!root.children.includes(tb.statusEl), 'statusEl not mounted inside timebar root');
+    assert.ok(!root.children.includes(tb.legendEl), 'legendEl not mounted inside timebar root');
+    assert.ok(statusHost.children.includes(tb.statusEl), 'statusEl mounted into statusHost');
+    assert.ok(legendHost.children.includes(tb.legendEl), 'legendEl mounted into legendHost');
+    assert.equal(tb.legendEl.children.length, LEGEND.length, 'external legend omits inline prefix text');
+    tb.setStatus(['Stars moved by their measured motions (radial velocities for 2878 of 3097)']);
+    assert.equal(tb.statusEl.hidden, false);
+    assert.deepEqual(seen, ['Stars moved by their measured motions (radial velocities for 2878 of 3097)']);
+    tb.setStatus([]);
+    assert.equal(tb.statusEl.hidden, true);
+    assert.deepEqual(seen, ['Stars moved by their measured motions (radial velocities for 2878 of 3097)', '']);
+    tb.dispose();
+  } finally {
+    globalThis.window = prevWin;
+  }
+});
+
+test('scene3d.html: Instrument Rail layout keeps credits, motion, legend, and first-load note inside collapsible panels', () => {
+  const html = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'scene3d.html'), 'utf8');
+  for (const id of ['rail', 'btn-back', 'btn-stars', 'btn-solar', 'btn-layers', 'btn-evidence', 'btn-reset', 'btn-watch', 'btn-help', 'watch-panel', 'btn-frames', 'frames-note', 'corner-actions', 'btn-credits', 'btn-cinema', 'credits-panel', 'credits-status-host', 'credits-legend-host', 'credits']) {
+    assert.ok(html.includes(`id="${id}"`), `missing #${id}`);
+  }
+  assert.ok(html.includes('Show credits'), 'Show credits toggle label present');
+  const dock = html.slice(html.indexOf('id="bottom-dock"'), html.indexOf('id="corner-actions"'));
+  assert.ok(!dock.includes('id="credits"'), 'credits moved out of bottom-dock');
+  assert.ok(!dock.includes('id="frames-note"'), 'frames-note moved out of bottom-dock');
 });

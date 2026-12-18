@@ -15,12 +15,12 @@
 <script>if (/[?&]enter=/.test(location.search) && !(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches)) document.documentElement.classList.add('entering');</script>
 </head>
 <body>
-<main class="scene3d">
+<main id="scene3d" class="scene3d">
   <canvas id="gl" class="layer gl" role="img" aria-label="3D view of the sky around the patch. Click a star to select it or empty sky to fly, then use W A S D to move."></canvas>
   <canvas id="labels" class="layer labels" aria-hidden="true"></canvas>
   <img id="enter-snap" class="layer enter-snap" alt="" aria-hidden="true" hidden>
   <div id="card" class="card" hidden></div>
-  <details id="hud" class="hud" data-own-keys>
+  <details id="hud" class="hud cinema-fade" data-own-keys>
     <summary class="hud-head" title="Show or hide the read-outs (I)">
       <h1 class="title">Inside the patch</h1><span class="hud-chev" aria-hidden="true"></span>
       <p id="coords" class="coords mono"></p>
@@ -61,27 +61,91 @@
       <button type="button" id="help-start" class="btn accent">Start</button>
     </div>
   </div>
+  <nav id="rail" class="rail cinema-fade" data-own-keys aria-label="Scene and view controls">
+    <a class="rail-btn" id="btn-back" href="./" aria-label="Back to the whole sky">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5"/><path d="m12 19-7-7 7-7"/></svg>
+      <span class="rail-tip">Back to the whole sky</span>
+    </a>
+    <div class="rail-sep" aria-hidden="true"></div>
+    <button type="button" class="rail-btn scene-btn" id="btn-stars" data-scene="stars" aria-pressed="true" aria-label="Stars scene">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.9 5.8L20 12l-6.1 3.2L12 21l-1.9-5.8L4 12l6.1-3.2Z"/></svg>
+      <span class="rail-tip">Stars</span>
+    </button>
+    <button type="button" class="rail-btn scene-btn" id="btn-solar" data-scene="solar" aria-pressed="false" aria-label="Solar system" disabled>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><ellipse cx="12" cy="12" rx="9" ry="4.5" transform="rotate(-22 12 12)"/><circle cx="19.5" cy="9" r="1.3" fill="currentColor" stroke="none"/></svg>
+      <span class="rail-tip">Solar system<kbd>Tab</kbd></span>
+    </button>
+    <div class="rail-sep" aria-hidden="true"></div>
+    <button type="button" class="rail-btn" id="btn-layers" aria-expanded="false" aria-controls="layers" aria-label="Layers">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 3 8l9 5 9-5-9-5Z"/><path d="m3 13 9 5 9-5"/><path d="m3 18 9 5 9-5"/></svg>
+      <span class="rail-tip">Layers<kbd>L</kbd></span>
+    </button>
+    <button type="button" class="rail-btn" id="btn-evidence" aria-pressed="false" aria-label="Evidence view">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="2.5"/></svg>
+      <span class="rail-tip">Evidence view<kbd>E</kbd></span>
+    </button>
+    <button type="button" class="rail-btn" id="btn-reset" aria-label="Reset view">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+      <span class="rail-tip">Reset view<kbd>H</kbd></span>
+    </button>
+    <div class="rail-sep" aria-hidden="true"></div>
+    <button type="button" class="rail-btn accent-btn" id="btn-watch" aria-expanded="false" aria-controls="watch-panel" aria-label="Watch this patch change">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+      <span id="watch-dot" class="rail-dot" aria-hidden="true" hidden></span>
+      <span id="watch-tip" class="rail-tip">Watch this patch change</span>
+    </button>
+    <button type="button" class="rail-btn" id="btn-help" aria-expanded="false" aria-controls="help" aria-label="Controls and shortcuts">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.8.4-1 1-1 1.7"/><circle cx="12" cy="17" r=".8" fill="currentColor" stroke="none"/></svg>
+      <span class="rail-tip">Controls &amp; shortcuts<kbd>?</kbd></span>
+    </button>
+  </nav>
   <section id="layers" class="layers-panel" data-own-keys aria-label="Layers" hidden>
     <div class="layers-head"><h2 class="layers-title">Layers</h2><button type="button" id="layers-close" class="btn quiet" aria-label="Close layers">Close</button></div>
     <div id="layers-body"></div>
   </section>
+  <section id="watch-panel" class="rail-popover" data-own-keys aria-label="Watch this patch change" hidden>
+    <div class="pop-head">
+      <h2 class="pop-title accent">Watch this patch change</h2>
+      <button type="button" id="watch-close" class="pop-close" aria-label="Close">×</button>
+    </div>
+    <p id="frames-note" class="frames-note"></p>
+    <div class="pop-actions">
+      <a class="btn accent" id="btn-frames" href="./" aria-describedby="frames-note">Open patch time-lapse</a>
+      <button type="button" id="watch-cancel" class="btn quiet">Cancel</button>
+    </div>
+  </section>
   <div id="touch-nav" class="touch-nav" data-own-keys hidden></div>
-  <div id="bottom-dock" class="bottom-dock">
+  <div id="bottom-dock" class="bottom-dock cinema-fade">
     <p id="hint" class="hint" aria-live="polite">Click the sky to fly</p>
-    <div id="timebar" class="timebar"></div>
-    <p id="credits" class="credits" aria-label="Data credits" hidden></p>
-    <nav class="bottom" aria-label="Scene and view controls">
-      <div class="pills" role="group" aria-label="Scene">
-        <button type="button" class="pill scene-btn" id="btn-stars" data-scene="stars" aria-pressed="true">Stars</button>
-        <button type="button" class="pill scene-btn" id="btn-solar" data-scene="solar" aria-pressed="false" disabled>Solar system</button>
-      </div>
-      <button type="button" class="btn quiet" id="btn-layers" aria-expanded="false" aria-controls="layers" title="Choose what is drawn (L)">Layers</button>
-      <button type="button" class="btn quiet" id="btn-evidence" aria-pressed="false" title="Hide everything illustrative (E)">Evidence view</button>
-      <button type="button" class="btn quiet" id="btn-reset">Reset view</button>
-      <span class="frames-go"><a class="btn accent" id="btn-frames" href="./" aria-describedby="frames-note">Watch this patch change</a><span id="frames-note" class="frames-note mono dim"></span></span>
-      <a class="btn quiet" id="btn-back" href="./">Back to the whole sky</a>
-    </nav>
+    <div id="timebar" class="timebar" data-own-keys></div>
   </div>
+  <div id="corner-actions" class="corner-actions" data-own-keys>
+    <button type="button" class="corner-pill" id="btn-credits" aria-expanded="false" aria-controls="credits-panel">
+      <span id="btn-credits-label">Show credits</span>
+      <span class="corner-chev" aria-hidden="true"></span>
+    </button>
+    <button type="button" class="corner-pill" id="btn-cinema" aria-pressed="false" title="Fade controls while flying">
+      <span id="btn-cinema-label">Cinema</span>
+    </button>
+  </div>
+  <section id="credits-panel" class="credits-panel" data-own-keys aria-label="Data credits and sky notes" hidden>
+    <div class="pop-head">
+      <h2 class="pop-title">Credits &amp; Sky Notes</h2>
+      <button type="button" id="credits-close" class="pop-close" aria-label="Hide credits">×</button>
+    </div>
+    <div id="credits-motion-block" class="cp-block" hidden>
+      <p class="cp-label">Star Motion &amp; Sky Time</p>
+      <div id="credits-status-host"></div>
+    </div>
+    <div id="credits-legend-block" class="cp-block">
+      <p class="cp-label">Orbit Lines</p>
+      <div id="credits-legend-host"></div>
+    </div>
+    <div id="credits-data-block" class="cp-block" hidden>
+      <p class="cp-label">Data Credits</p>
+      <p id="credits" class="credits" aria-label="Data credits" hidden></p>
+    </div>
+  </section>
   <div id="veil" class="veil" aria-hidden="true"></div>
 </main>
 <noscript><p class="noscript">The 3D view needs JavaScript.</p></noscript>

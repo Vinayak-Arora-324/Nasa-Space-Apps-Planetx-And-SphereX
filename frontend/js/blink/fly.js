@@ -18,12 +18,13 @@ export class FlyController {
     });
   }
   fly(from, to, onProgress) {
-    const sep = separation(from.ra, from.dec, to.ra, to.dec), fromPatch = !!from.inPatch, dra = dRA(from.ra, to.ra);
+    const sep = separation(from.ra, from.dec, to.ra, to.dec), fromPatch = !!from.inPatch, dra = dRA(from.ra, to.ra), rot0 = from.rot || 0;
     const dur = 2.4 + Math.min(2.2, sep / 50) + (fromPatch ? 0.8 : 0), fovMid = Math.max(from.fov, Math.min(70, sep * 0.8), fromPatch ? 8 : 0);
     return this._run(dur, (p) => {
       const fov = p < 0.3 ? lerpLog(from.fov, fovMid, S(p / 0.3)) : p < 0.7 ? fovMid : lerpLog(fovMid, to.width, S((p - 0.7) / 0.3));
       const c = p < 0.3 ? 0 : p < 0.7 ? S((p - 0.3) / 0.4) : 1;
-      this.apply({ ra: wrap360(from.ra + dra * c), dec: lerp(from.dec, to.dec, c), fov, oldMix: fromPatch ? 1 - S(p / 0.3) : 0, newMix: S((p - 0.82) / 0.18), p, kind: 'fly' });
+      const rot = rot0 ? (p < 0.45 ? rot0 * (1 - S(p / 0.45)) : 0) : 0;
+      this.apply({ ra: wrap360(from.ra + dra * c), dec: lerp(from.dec, to.dec, c), fov, rot, oldMix: fromPatch ? 1 - S(p / 0.3) : 0, newMix: S((p - 0.82) / 0.18), p, kind: 'fly' });
       onProgress && onProgress(p);
     });
   }

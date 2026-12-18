@@ -55,7 +55,7 @@ export function bodyCardModel({ kind, name, b, jdTt, validity, where, caveat = '
   return { title: name, subtitle: [kind === 'sun' ? 'Star' : kind === 'moon' ? 'Moon' : 'Planet'], evidence: null, rows, notes };
 }
 
-export function renderCard(host, model, { onClose } = {}) {
+export function renderCard(host, model, { onClose, onFly3D } = {}) {
   const doc = host.ownerDocument, mk = (tag, props = {}, ...kids) => el(tag, { _doc: doc, ...props }, ...kids);
   while (host.firstChild) host.removeChild(host.firstChild);
   host.append(mk('div', { class: 'rwc-head' }, mk('h3', { class: 'rwc-title', text: model.title }), mk('button', { type: 'button', class: 'rwc-close', 'aria-label': 'Close the card', text: '×', ...(onClose ? { onclick: onClose } : {}) })));
@@ -74,6 +74,7 @@ export function renderCard(host, model, { onClose } = {}) {
     host.append(leg);
   }
   for (const n of model.notes || []) host.append(mk('p', { class: 'rwc-note', text: n }));
+  if (onFly3D) host.append(mk('div', { class: 'rwc-actions' }, mk('button', { type: 'button', class: 'btn accent rwc-fly', text: `Fly to ${model.title} in 3D →`, onclick: onFly3D })));
   host.scrollTop = 0; return host;
 }
 

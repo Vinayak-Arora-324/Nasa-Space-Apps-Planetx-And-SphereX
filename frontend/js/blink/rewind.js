@@ -10,8 +10,22 @@ import { reduceMotion } from './fly.js';
 import { SkyClock } from './skyclock.js';
 import * as F from './rewind-find.js';
 
-const TAU = 2 * Math.PI, ENTER_S = 2, LAND_S = 1.6, LEAVE_S = 1.4, AIM_S = 1.2, SIDEREAL = 1.00273781191135448;
+const TAU = 2 * Math.PI, ENTER_S = 2, HOME_ENTER_S = 1.45, LAND_S = 1.6, LEAVE_S = 1.4, AIM_S = 1.2, SIDEREAL = 1.00273781191135448;
 const TRAIL_V = 3.6, LABEL_V = 1.6, MOVER_MIN_DEG = 0.25, MOVER_MAX = 140, ALWAYS_LABEL = new Set([11767, 68756, 72607, 87937]);
+const HOME_PLACE_KEY = 'spacemaps.home.place';
+const TZ_PLACES = {
+  'Asia/Kolkata': 'delhi', 'Asia/Calcutta': 'delhi', 'Asia/Karachi': 'lahore', 'Asia/Dhaka': 'dhaka',
+  'Asia/Shanghai': 'shanghai', 'Asia/Chongqing': 'xian', 'Asia/Tokyo': 'shanghai', 'Asia/Ulaanbaatar': 'ulaanbaatar',
+  'Asia/Jerusalem': 'jerusalem', 'Asia/Tel_Aviv': 'jerusalem', 'Asia/Gaza': 'gaza', 'Asia/Beirut': 'beirut',
+  'Asia/Damascus': 'damascus', 'Asia/Amman': 'petra', 'Asia/Riyadh': 'mecca', 'Asia/Baghdad': 'baghdad',
+  'Asia/Tehran': 'tehran', 'Asia/Tashkent': 'samarkand', 'Asia/Samarkand': 'samarkand',
+  'Europe/Istanbul': 'istanbul', 'Europe/Athens': 'athens', 'Europe/Rome': 'rome', 'Europe/Madrid': 'barcelona',
+  'Europe/London': 'london', 'Europe/Kyiv': 'kyiv', 'Europe/Kiev': 'kyiv', 'Europe/Moscow': 'moscow',
+  'Europe/Tirane': 'tirana', 'Africa/Cairo': 'giza', 'Africa/Tunis': 'carthage', 'Africa/Addis_Ababa': 'aksum',
+  'America/New_York': 'newyork', 'America/Anchorage': 'alaska', 'America/Havana': 'havana', 'America/Cancun': 'cancun',
+  'America/Mexico_City': 'teotihuacan', 'America/Lima': 'cusco', 'America/Sao_Paulo': 'rio',
+  'Pacific/Honolulu': 'maunakea', 'Pacific/Easter': 'easterisland', 'Australia/Sydney': 'sydney', 'Antarctica/McMurdo': 'mcmurdo',
+};
 export const MAP_EPOCH = 2025.5, YEAR_MIN = -14999, YEAR_MAX = 15000;
 
 const RAW_PLACES = [
@@ -27,6 +41,40 @@ const RAW_PLACES = [
   ['Antarctica', [['mcmurdo', 'McMurdo Station, Antarctica', -77.8463, 166.6682]]],
 ];
 export const PLACES = [...RAW_PLACES.flatMap(([region, list]) => list.map(([id, label, lat, lon]) => ({ id, region, label, lat, lon }))), { id: 'custom', label: 'Somewhere else…' }];
+export function saveHomePlace(place) {
+  if (!place || !Number.isFinite(place.lat) || !Number.isFinite(place.lon)) return;
+  try { localStorage.setItem(HOME_PLACE_KEY, JSON.stringify({ id: place.id, label: place.label, lat: place.lat, lon: place.lon })); } catch (_) { /* blocked */ }
+}
+export function defaultEarthPlace() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(HOME_PLACE_KEY) || 'null');
+    if (saved && Number.isFinite(saved.lat) && Number.isFinite(saved.lon) && saved.label) return saved;
+  } catch (_) { /* ignore */ }
+  const tz = typeof Intl !== 'undefined' ? Intl.DateTimeFormat().resolvedOptions().timeZone : '';
+  if (tz && TZ_PLACES[tz]) { const hit = PLACES.find((p) => p.id === TZ_PLACES[tz]); if (hit) return hit; }
+  const approxLon = -new Date().getTimezoneOffset() / 4;
+  let best = null, bd = Infinity;
+  for (const p of PLACES) {
+    if (p.id === 'custom' || p.region === 'Antarctica') continue;
+    const dl = Math.abs((((p.lon - approxLon) % 360) + 540) % 360 - 180);
+    if (dl < bd) { bd = dl; best = p; }
+  }
+  return best || PLACES.find((p) => p.id === 'maunakea') || PLACES[0];
+}
+export function nowWhen(place, date = new Date()) {
+  const ms = date.getTime() + (place?.lon || 0) / 15 * 3600000, d = new Date(ms);
+  return { year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, day: d.getUTCDate(), hour: d.getUTCHours(), minute: d.getUTCMinutes(), liveNow: true };
+}
+export function tonightWhen(place, date = new Date()) {
+  const n = nowWhen(place, date);
+  return n.hour < 4 ? { ...n, hour: n.hour, minute: n.minute, liveNow: false } : { year: n.year, month: n.month, day: n.day, hour: 22, minute: 0, liveNow: false };
+}
+export function defaultEarthWhen(place, date = new Date()) {
+  const n = nowWhen(place, date), jd = jdFromLocal(n, place.lon), s = T.skyState(jd, place.lon);
+  const M = T.horizonMatrix(s.prec, s.theta, place.lat), ss = E.solarSystem(s.jdTt);
+  const sunAlt = T.altAzFromVec(T.mxv(M, ss.sun.v)).alt;
+  return sunAlt < -10 ? n : tonightWhen(place, date);
+}
 const ASTERISMS = [[[67301, 65378, 62956, 59774, 58001, 53910, 54061, 59774]], [[11767, 85822, 82080, 77055, 72607, 75097, 79822, 77055]], [[27989, 25336, 25930, 26311, 26727, 27989], [26727, 27366], [25930, 24436]], [[746, 3179, 4427, 6686, 8886]], [[60718, 61084], [62434, 59747]]];
 const CARDINALS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'], SEASONS = ['March equinox', 'June solstice', 'September equinox', 'December solstice'];
 const BV_STOPS = [[-0.4, [155, 176, 255]], [0, [202, 215, 255]], [0.4, [248, 247, 255]], [0.8, [255, 244, 234]], [1.2, [255, 214, 166]], [2.0, [255, 176, 118]]];
@@ -60,9 +108,10 @@ export function checkWhen(w) {
 }
 
 export class Rewind {
-  constructor({ sphere, input, hud, onChange, card = null, credit = null }) {
+  constructor({ sphere, input, hud, onChange, card = null, credit = null, onFly3D = null, onSkyDblClick = null }) {
     Object.assign(this, {
       sphere, input, hud, onChange: onChange || (() => {}), cardEl: card, creditEl: credit, cardMod: null, cardOpen: null,
+      onFly3D, onSkyDblClick,
       clock: new SkyClock({ jd: S.CLOCK_MIN_JD, minJd: S.CLOCK_MIN_JD, maxJd: S.CLOCK_MAX_JD, rate: 0 }), _wall: 0,
       dso: null, dsoErr: null, _hits: [], _drawn: new Set(), _creditSig: null, _creditT: -1e9, _creditSaved: null,
       mode: 'off', t: 0, conv: null, stars: null, loading: null, movers: [], _moverSet: new Set(), cam: { az: 0, alt: 20, fov: 110 },
@@ -70,6 +119,7 @@ export class Rewind {
       trail: document.createElement('canvas'), circle: null, _todayPole: null, _precArcEpj: NaN, _precArc: null,
       _hudText: '', _labelWidths: new Map(), layers: S.loadLayers(), sky: null, b0: null, b1: null, _pos: { epj: NaN, map: new Map() },
       target: null, targetT: 0, aimPending: false, aim: null, _index: null,   // "Find in the sky"
+      home: false, skipSpin: false, liveNow: false, fromGroundA: 0,
     });
     this.tctx = this.trail.getContext('2d'); this._bindInput();
   }
@@ -77,6 +127,7 @@ export class Rewind {
   get active() { return this.mode !== 'off'; }
   get landed() { return this.mode === 'landed'; }
   get busy() { return this.mode === 'enter' || this.mode === 'spin' || this.mode === 'leave'; }
+  get isHome() { return this.active && this.home; }
 
   loadStars() {
     if (!this.loading) {
@@ -229,10 +280,80 @@ export class Rewind {
   _horizonView(M, cam) { const c = T.mtxv(M, T.vecFromAltAz(cam.az, cam.alt)), { s, h, n0 } = this.conv || { s: 1, h: 1, n0: 0 }; return { c, rot: wrap180(s * (h * T.positionAngle(c, T.mtxv(M, [0, 0, 1])) - n0)), fov: cam.fov }; }
   _apply(view) { const { ra, dec } = T.raDecFromVec(view.c); this.sphere.setCamera(ra, dec, view.fov); this.sphere.setRotation(view.rot); }
   _defaultCam(lat, W, H) { const fov = W > H * 1.2 ? 112 : 100; return { az: lat >= 0 ? 0 : 180, alt: clamp(Math.asin(clamp(0.72 * Math.sin(fov / 2 * D2R) * H / Math.max(1, W), 0, 0.99)) * R2D, 6, 40), fov }; }
+  _homeCam(s, lat, b, W, H) {
+    const fov = W > H * 1.2 ? 104 : 94, M = T.horizonMatrix(s.prec, s.theta, lat);
+    // Pick a sweeping azimuth where the Milky Way, Orion, or bright planets/Moon rise well above the horizon
+    const anchors = [
+      [266.4, -29.0, 2.4], [290, -10, 1.4], [306, 40, 1.8], [83.8, -5.4, 2.1], [65, 22, 1.2],
+      [165, -58, 1.6], [190, -61, 1.5], [10, 41.3, 1.1], [350, 58, 1.1], [105, -22, 1.1],
+    ].map(([ra, dec, w]) => ({ v: T.vecFromRaDec(ra, dec), w }));
+    if (b) {
+      if (b.moon.alt > 10 && b.moon.k > 0.12) anchors.push({ v: b.moon.v, w: 1.6 });
+      for (const p of b.planets) if (p.alt > 10 && p.mag < 1.5) anchors.push({ v: p.v, w: 1.3 });
+    }
+    const pts = anchors.map((a) => ({ ...T.altAzFromVec(T.mxv(M, a.v)), w: a.w })).filter((p) => p.alt > 10 && p.alt < 68);
+    let bestAz = lat >= 0 ? 180 : 0, bestScore = -1;
+    for (let az = 0; az < 360; az += 15) {
+      let sc = 0;
+      for (const p of pts) {
+        const d = Math.abs(wrap180(p.az - az));
+        if (d < 46) sc += p.w * Math.cos(d * D2R * 1.6) * (1 - Math.abs(p.alt - 32) / 52);
+      }
+      if (sc > bestScore) { bestScore = sc; bestAz = az; }
+    }
+    const alt = clamp(Math.asin(clamp(0.42 * Math.sin(fov / 2 * D2R) * H / Math.max(1, W), 0, 0.99)) * R2D, 12, 18);
+    return { az: bestAz, alt, fov };
+  }
+  async enterHome(place, when, { instant = false, keepCam = false } = {}) {
+    if (!this.sphere.ok) throw new Error('The sky map has not loaded yet. Try again in a moment.');
+    let starsErr = null; this._loadCardMod(); await this.loadStars().catch((e) => { starsErr = e; });
+    const wasActive = this.active && this.mode !== 'leave';
+    if (!this.conv && !this._calibrate()) this.conv = null;
+    const spCam = this.sphere.readCamera();
+    const fromView = wasActive && this.lastView ? this.lastView : { c: T.vecFromRaDec(spCam.ra, spCam.dec), rot: this.sphere.rot || 0, fov: spCam.fov };
+    const cleanWhen = { year: when.year, month: when.month, day: when.day, hour: when.hour, minute: when.minute };
+    const jd1 = jdFromLocal(cleanWhen, place.lon), s1 = T.skyState(jd1, place.lon);
+    const W = this.input.clientWidth || window.innerWidth, H = this.input.clientHeight || window.innerHeight;
+    Object.assign(this, {
+      home: true, liveNow: !!when.liveNow, skipSpin: false, place: { ...place }, when: cleanWhen, opts: { home: true },
+      jd0: jd1, jd1, s0: s1, s1, fromView, starsErr, aim: null,
+    });
+    this.b0 = this.b1 = this._bodies(s1);
+    if (!keepCam) this.cam = this._homeCam(s1, place.lat, this.b1, W, H);
+    if (this.target && this.aimPending && this.stars) { this.cam = this._camFor(this.target, s1, place.lat, W, H); this.aimPending = false; }
+    this.closeCard(); this.jd0Tt = this.jd1Tt = s1.jdTt; this.clock.setJd(this.jd1Tt);
+    this.movers = []; this._moverSet = new Set(); this._clearTrails();
+    this.input.hidden = false; this.hud.box.hidden = true; this.hud.box.classList.remove('on', 'landed');
+    if (instant || reduceMotion()) {
+      this.groundA = this.overlayA = this.bodyA = this.washA = 1; this.trailA = this.speed = 0;
+      this.epj = s1.epj; this.jd = this.jdShown = jd1; this.bodies = this.b1; this.washL = this.b1.light;
+      this.M = T.horizonMatrix(s1.prec, s1.theta, place.lat);
+      const view = this._horizonView(this.M, this.cam);
+      this._apply(view); this.lastView = view; this.viewC = view.c;
+      this.skyLine = skyLines(this.b1); this.mode = 'landed'; this.t = 0;
+      this.onChange();
+    } else {
+      this.skipSpin = true; this.fromGroundA = wasActive ? this.groundA : 0;
+      this.overlayA = wasActive ? this.overlayA : 0; this.bodyA = wasActive ? this.bodyA : 0; this.washA = wasActive ? this.washA : 0;
+      this.mode = 'enter'; this.t = 0; this.onChange();
+    }
+  }
+  zoomBy(factor) {
+    if (this.mode !== 'landed') return;
+    const toFov = clamp(this.cam.fov * factor, 25, 140);
+    if (reduceMotion()) { this.cam.fov = toFov; this.aim = null; }
+    else this.aim = { from: { ...this.cam }, to: { az: this.cam.az, alt: this.cam.alt, fov: toFov }, t: 0 };
+  }
+  centreRaDec() {
+    if (!this.active || !this.lastView) return null;
+    const { ra, dec } = T.raDecFromVec(this.lastView.c);
+    return { ra, dec, fov: this.lastView.fov, rot: this.lastView.rot || 0 };
+  }
 
   async start(place, when, opts = {}) {
     if (!this.sphere.ok) throw new Error('The sky map has not loaded yet. Try again in a moment.');
     let starsErr = null; this._loadCardMod(); await this.loadStars().catch((e) => { starsErr = e; });
+    this.home = false; this.skipSpin = false; this.liveNow = false;
     const chain = this.active && this.place && this.place.lat === place.lat && this.place.lon === place.lon && (this.mode === 'landed' || this.mode === 'land');
     const nowYear = new Date().getUTCFullYear(), jd1 = jdFromLocal(when, place.lon);
     const jd0 = chain ? this.jd1 : jdFromLocal({ ...when, year: nowYear, day: Math.min(when.day, T.daysInMonth(nowYear, when.month)) }, place.lon);
@@ -255,7 +376,7 @@ export class Rewind {
   leave() { if (!this.active || this.mode === 'leave') return; if (reduceMotion() || !this.lastView) return this.exitNow(); this.leaveFrom = this.lastView; this._phase('leave'); this.onChange(); }
   exitNow() {
     if (!this.active) return;
-    this.mode = 'off'; this.sphere.setRotation(0); this.closeCard(); this._restoreCredit();
+    this.mode = 'off'; this.home = false; this.skipSpin = false; this.sphere.setRotation(0); this.closeCard(); this._restoreCredit();
     this.input.hidden = this.hud.box.hidden = true; this.hud.box.classList.remove('on', 'landed');
     this.groundA = this.overlayA = 0; this._clearTrails(); this.cursor = null; this.onChange();
   }
@@ -279,6 +400,13 @@ export class Rewind {
     n.addEventListener('pointerdown', (e) => { if (this.mode !== 'landed') { down = null; return; } down = rel(e); this.aim = null; drag = { x: e.clientX, y: e.clientY, az: this.cam.az, alt: this.cam.alt }; try { n.setPointerCapture(e.pointerId); } catch (_) { /* synthetic */ } n.classList.add('dragging'); });
     n.addEventListener('pointermove', (e) => { this.cursor = rel(e); if (!drag) return; const k = this.cam.fov / Math.max(1, n.clientWidth); this.cam.az = wrap360(drag.az - (e.clientX - drag.x) * k); this.cam.alt = clamp(drag.alt + (e.clientY - drag.y) * k, 0, 80); });
     n.addEventListener('pointerup', (e) => { const up = rel(e), d = down; down = null; end(); if (this.mode === 'landed' && S.isClick(d, up)) this._pick(up.x, up.y); });
+    n.addEventListener('dblclick', (e) => {
+      if (this.mode !== 'landed' || !this.onSkyDblClick || !this.M) return;
+      const p = rel(e), w = this.sphere.screen2world(p.x, p.y);
+      if (!w) return;
+      if (T.mxv(this.M, T.vecFromRaDec(w.ra, w.dec))[2] <= 0.01) return;   // ignore clicks below the horizon
+      this.onSkyDblClick(w.ra, w.dec);
+    });
     n.addEventListener('pointercancel', () => { down = null; end(); }); n.addEventListener('pointerleave', () => { if (!drag) this.cursor = null; });
     n.addEventListener('wheel', (e) => { e.preventDefault(); if (this.mode === 'landed') { this.aim = null; this.cam.fov = clamp(this.cam.fov * Math.exp(e.deltaY * 0.0012), 25, 150); } }, { passive: false });
     n.addEventListener('keydown', (e) => {
@@ -305,10 +433,27 @@ export class Rewind {
     const p = b.planets.find((x) => x.name === hit.id);
     return p ? m.bodyCardModel({ ...base, kind: 'planet', name: p.name, b: p, validity: E.ephemValidity(b.jdTt, p.id), where: this._where(p.v) }) : null;
   }
+  _flyTargetFor(hit) {
+    if (hit.kind === 'dso') {
+      const o = this.dso?.objs.find((x) => x.id === hit.id); if (!o) return null;
+      const { ra, dec } = T.raDecFromVec(this._drift(o));
+      return { ra, dec, name: o.name, sel: o.rec?.id ? [o.rec.id] : [] };
+    }
+    const b = this.bodies; if (!b) return null;
+    if (hit.kind === 'sun' || hit.kind === 'moon') {
+      const { ra, dec } = T.raDecFromVec(b[hit.kind].v);
+      return { ra, dec, name: hit.kind === 'sun' ? 'Sun' : 'Moon', sel: [`ss:${hit.kind}`] };
+    }
+    const p = b.planets.find((x) => x.name === hit.id); if (!p) return null;
+    const { ra, dec } = T.raDecFromVec(p.v);
+    return { ra, dec, name: p.name, sel: [`ss:${p.name.toLowerCase()}`] };
+  }
   async _openCard(hit) {
     if (!this.cardEl) return; if (!this.cardMod) await this._loadCardMod(); if (this.mode !== 'landed') return;
     const model = this.cardModelFor(hit); if (!model) return;
-    this.cardMod.renderCard(this.cardEl, model, { onClose: () => this.closeCard() }); this.cardEl.hidden = false; this.cardOpen = { kind: hit.kind, id: hit.id };
+    const ft = this.onFly3D ? this._flyTargetFor(hit) : null;
+    this.cardMod.renderCard(this.cardEl, model, { onClose: () => this.closeCard(), ...(ft ? { onFly3D: () => { this.closeCard(); this.onFly3D(ft); } } : {}) });
+    this.cardEl.hidden = false; this.cardOpen = { kind: hit.kind, id: hit.id };
   }
   _credits() {
     const box = this.creditEl, m = this.cardMod; if (!box || !m) return;
@@ -329,11 +474,13 @@ export class Rewind {
     this.t += dt; this._wall += dt * 1000; this.targetT += dt;
     let st = this.s1, view = null, jd = this.jd1;
     if (this.mode === 'enter') {
-      const p = clamp(this.t / ENTER_S, 0, 1), e = smooth(p); st = this.s0; jd = this.jd0;
+      const dur = this.skipSpin ? HOME_ENTER_S : ENTER_S, p = clamp(this.t / dur, 0, 1), e = smooth(p); st = this.s0; jd = this.jd0;
       const to = this._horizonView(T.horizonMatrix(st.prec, st.theta, this.place.lat), this.cam), fr = this.fromView;
       view = { c: slerp(fr.c, to.c, e), rot: fr.rot + wrap180(to.rot - fr.rot) * e, fov: lerpLog(fr.fov, to.fov, e) };
-      this.groundA = this.bodyA = this.washA = e; this.speed = 0; this.bodies = this.b0; this.washL = this.b0.light;
-      if (p >= 1) this._phase('spin');
+      this.groundA = this.skipSpin ? lerp(this.fromGroundA, 1, e) : e;
+      this.bodyA = this.washA = e; if (this.skipSpin) this.overlayA = e;
+      this.speed = 0; this.bodies = this.b0; this.washL = this.b0.light;
+      if (p >= 1) { if (this.skipSpin) { this.skipSpin = false; this._land(true); } else this._phase('spin'); }
     } else if (this.mode === 'spin') {
       const p = clamp(this.t / this.spinDur, 0, 1), e = ease3(p), jdTt = this.clock.tick(this._wall).jd, pe = S.tweenProgress(jdTt, this.jd0Tt, this.jd1Tt, e);
       jd = p >= 1 ? this.jd1 : S.utFromTt(jdTt); const s = T.skyState(jd, this.place.lon);
@@ -393,7 +540,7 @@ export class Rewind {
     if (this.sky && lay.borders) { ctx.lineWidth = 1; ctx.setLineDash([3, 4]); ctx.strokeStyle = `rgba(150,176,230,${(0.1 + 0.16 * oa) * night})`; this._polylines(ctx, this.sky.borders, (v) => v, -2); ctx.setLineDash([]); }
     if (lay.lines && (this.sky || this.asterismLines)) { ctx.lineWidth = 1; ctx.strokeStyle = `rgba(150,184,240,${(0.13 + 0.27 * oa) * night})`; this._polylines(ctx, this.sky ? this.sky.figLines : this.asterismLines, (s) => this._at(s), -3); }
     if (this.target && oa > 0.02) this._targetDraw(ctx, M, oa, lab);   // what "Find in the sky" chose, outlined in gold
-    this._precession(ctx, m2, this.epj, oa, night);
+    if (!this.home) this._precession(ctx, m2, this.epj, oa, night);
     if (this.dso && lay.deepsky && oa > 0.02) this._deepSky(ctx, fov, oa * dsoA);
     const ma = this.mode === 'spin' ? 0.9 : Math.max(oa, this.mode === 'enter' ? 0 : 0.9);
     for (const m of this.movers) {
@@ -572,13 +719,29 @@ export class Rewind {
     const pts = []; for (let k = -89; k <= 89; k += 1.5) { const q = this._proj(T.mtxv(M, T.vecFromAltAz(this.cam.az + k, 0))); if (q) pts.push(q); }
     if (pts.length < 2) return;
     const big = 4 * (W + H), f = pts[0], l = pts.at(-1), topY = pts.reduce((m, p) => Math.min(m, p.y), Infinity);
-    ctx.save(); ctx.globalAlpha = this.groundA; ctx.beginPath(); ctx.moveTo(f.x - big, f.y); for (const p of pts) ctx.lineTo(p.x, p.y);
+    ctx.save(); ctx.globalAlpha = this.groundA;
+    if (this.home) {
+      // Subtle night-sky atmospheric airglow feather just above the curved Earth horizon
+      ctx.save(); ctx.beginPath(); pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+      ctx.strokeStyle = dayK > 0.2 ? 'rgba(170,198,232,0.16)' : 'rgba(92,126,184,0.11)'; ctx.lineWidth = 44; ctx.stroke();
+      ctx.strokeStyle = dayK > 0.2 ? 'rgba(210,224,242,0.22)' : 'rgba(148,176,220,0.14)'; ctx.lineWidth = 16; ctx.stroke();
+      ctx.restore();
+    }
+    ctx.beginPath(); ctx.moveTo(f.x - big, f.y); for (const p of pts) ctx.lineTo(p.x, p.y);
     ctx.lineTo(l.x + big, l.y); ctx.lineTo(l.x + big, H + big); ctx.lineTo(f.x - big, H + big); ctx.closePath();
     const g = ctx.createLinearGradient(0, Math.max(0, topY), 0, H);
-    g.addColorStop(0, `rgba(${[lerp(22, 74, dayK), lerp(17, 70, dayK), lerp(12, 56, dayK)].map(Math.round)},0.97)`);
+    g.addColorStop(0, `rgba(${[lerp(this.home ? 16 : 22, 74, dayK), lerp(this.home ? 17 : 17, 70, dayK), lerp(this.home ? 24 : 12, 56, dayK)].map(Math.round)},0.97)`);
     g.addColorStop(1, `rgba(${[lerp(5, 34, dayK), lerp(7, 32, dayK), lerp(11, 26, dayK)].map(Math.round)},1)`);
     ctx.fillStyle = g; ctx.fill(); ctx.beginPath(); pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
     ctx.strokeStyle = 'rgba(242,184,75,0.10)'; ctx.lineWidth = 7; ctx.stroke(); ctx.strokeStyle = 'rgba(233,230,223,0.34)'; ctx.lineWidth = 1; ctx.stroke();
+    if (this.home) {
+      ctx.fillStyle = 'rgba(233,230,223,0.22)';
+      for (let deg = 0; deg < 360; deg += 15) {
+        if (deg % 45 === 0) continue;
+        const q = this._proj(T.mtxv(M, T.vecFromAltAz(deg, 0)));
+        if (q && q.x > -10 && q.x < W + 10 && q.y <= H) ctx.fillRect(q.x - 0.5, q.y - 2, 1, 5);
+      }
+    }
     ctx.font = `600 11px ${FONT_SANS}`; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
     for (let i = 0; i < 8; i++) {
       const q = this._proj(T.mtxv(M, T.vecFromAltAz(i * 45, 0))); if (!q || q.x < -20 || q.x > W + 20 || q.y > H) continue;
@@ -587,7 +750,9 @@ export class Rewind {
     ctx.restore();
   }
   _hud(jd) {
-    const h = this.hud, cal = T.calendarFromJd(jd), landed = this.mode === 'landed' || this.mode === 'land' || this.mode === 'leave';
+    const h = this.hud;
+    if (this.home) { h.box.hidden = true; h.box.classList.remove('on'); return; }
+    const cal = T.calendarFromJd(jd), landed = this.mode === 'landed' || this.mode === 'land' || this.mode === 'leave';
     let year, sub, legend = '', skyText = '';
     if (landed) {
       const w = this.when, notes = []; year = T.fmtYear(w.year);
@@ -622,14 +787,19 @@ export class RewindPanel {
       if (!p.region) f.place.append(opt); else { if (!groups.has(p.region)) { const g = el('optgroup', { label: p.region }); groups.set(p.region, g); f.place.append(g); } groups.get(p.region).append(opt); }
     }
     T.MONTHS.forEach((m, i) => f.month.append(el('option', { value: String(i + 1), text: m }))); f.place.value = 'giza';
-    this.setWhen({ year: y - 2000, month: now.getMonth() + 1, day: now.getDate(), hour: 22, minute: 0 });
+    this.setWhen({ year: y, month: now.getMonth() + 1, day: now.getDate(), hour: 22, minute: 0 });
+    f.presets.append(
+      el('button', { type: 'button', class: 'pill', text: 'Right now', onclick: () => { const pl = this.readPlace() || defaultEarthPlace(); this.setWhen(nowWhen(pl)); this.go({ liveNow: true }); } }),
+      el('button', { type: 'button', class: 'pill', text: 'Tonight · 22:00', onclick: () => { const pl = this.readPlace() || defaultEarthPlace(); this.setWhen(tonightWhen(pl)); this.go({ liveNow: false }); } }),
+    );
     for (const [label, p] of [['2,000 years ago', { year: y - 2000 }], ['Great Pyramid · 2560 BCE', { year: -2559, place: 'giza' }], ['Vega near the pole · 13,600 CE', { year: 13600 }]])
       f.presets.append(el('button', { type: 'button', class: 'pill', text: label, onclick: () => { if (p.place) { f.place.value = p.place; this._syncPlace(); } this.setWhen({ ...this.readWhen(true), year: p.year }); this.go(); } }));
     if (f.layers) for (const l of S.LAYERS) f.layers.append(el('button', { type: 'button', class: 'pill', text: l.label, 'aria-pressed': String(!!this.r.layers[l.id]), onclick: (e) => { const on = !this.r.layers[l.id]; this.r.setLayer(l.id, on); e.currentTarget.setAttribute('aria-pressed', String(on)); } }));
     f.place.addEventListener('change', () => this._syncPlace());
     for (const n of [f.year, f.era]) n.addEventListener('input', () => this._syncLabel());
-    f.today.addEventListener('click', () => { f.error.textContent = ''; this.r.returnToday(); });
-    f.exit.addEventListener('click', () => this.r.leave()); f.locate.addEventListener('click', () => this._locate());
+    if (f.today) f.today.addEventListener('click', () => { f.error.textContent = ''; this.goTonight(); });
+    if (f.exit) f.exit.addEventListener('click', () => this.r.leave());
+    f.locate.addEventListener('click', () => this._locate());
     (this.form = $('rw-form')).addEventListener('submit', (e) => { e.preventDefault(); this.go(); });
     if (f.find) this._initFind();
     this._syncPlace(); this._syncLabel();
@@ -746,20 +916,52 @@ export class RewindPanel {
     const lat = parseFloat(f.lat.value.replace('−', '-')), lon = parseFloat(f.lon.value.replace('−', '-'));
     return lat >= -89.9 && lat <= 89.9 && lon >= -180 && lon <= 180 ? { id: 'custom', label: `${Math.abs(lat).toFixed(2)}° ${lat >= 0 ? 'N' : 'S'}, ${Math.abs(lon).toFixed(2)}° ${lon >= 0 ? 'E' : 'W'}`, lat, lon } : null;
   }
+  setPlace(place) {
+    if (!place) return;
+    const f = this.f;
+    if (place.id && place.id !== 'custom' && PLACES.some((p) => p.id === place.id)) { f.place.value = place.id; }
+    else { f.place.value = 'custom'; f.lat.value = Number(place.lat).toFixed(4); f.lon.value = Number(place.lon).toFixed(4); }
+    this._syncPlace();
+  }
+  syncFromSky(place, when) { if (place) this.setPlace(place); if (when) this.setWhen(when); }
   _syncPlace() { this.f.custom.hidden = this.f.place.value !== 'custom'; }
-  _syncLabel() { const w = this.readWhen(true), ref = this.r.landed ? this.r.when.year : new Date().getUTCFullYear(); this.f.go.textContent = Number.isFinite(w.year) && w.year > ref ? 'Turn the sky forward' : 'Turn back the sky'; }
-  sync() { const r = this.r; this.f.today.hidden = !r.active || !r.when || r.when.year === new Date().getUTCFullYear(); this.f.exit.hidden = !r.active; this.f.go.disabled = this.f.today.disabled = r.busy; this._syncLabel(); }
+  _syncLabel() {
+    const w = this.readWhen(true), nowY = new Date().getUTCFullYear(), ref = this.r.landed ? this.r.when.year : nowY;
+    this.f.go.textContent = !Number.isFinite(w.year) || Math.abs(w.year - nowY) <= 1 ? 'Show this sky' : w.year > ref ? 'Turn the sky forward' : 'Turn back the sky';
+  }
+  sync() {
+    const r = this.r, isEra = r.active && !r.home && r.when && r.when.year !== new Date().getUTCFullYear();
+    if (this.f.today) { this.f.today.hidden = !isEra; this.f.today.disabled = r.busy; }
+    if (this.f.exit) this.f.exit.hidden = !r.active;
+    this.f.go.disabled = r.busy; this._syncLabel();
+  }
   _locate() {
     const f = this.f; if (!navigator.geolocation) { f.error.textContent = 'This browser cannot share its location. Type a latitude and longitude instead.'; return; }
     f.error.textContent = 'Finding your location…';
-    navigator.geolocation.getCurrentPosition((p) => { f.lat.value = p.coords.latitude.toFixed(4); f.lon.value = p.coords.longitude.toFixed(4); f.error.textContent = ''; }, () => { f.error.textContent = 'Your location is not available. Type a latitude and longitude instead.'; }, { timeout: 10000 });
+    navigator.geolocation.getCurrentPosition((p) => { f.place.value = 'custom'; this._syncPlace(); f.lat.value = p.coords.latitude.toFixed(4); f.lon.value = p.coords.longitude.toFixed(4); f.error.textContent = ''; }, () => { f.error.textContent = 'Your location is not available. Type a latitude and longitude instead.'; }, { timeout: 10000 });
   }
-  async go() {
+  async goTonight() {
+    const place = this.r.place || this.readPlace() || defaultEarthPlace(), w = defaultEarthWhen(place);
+    this.syncFromSky(place, w);
+    this.onBeforeStart();
+    try { await this.r.enterHome(place, w, { instant: false }); } catch (e) { this.f.error.textContent = e.message || String(e); }
+  }
+  async go({ liveNow = false } = {}) {
     const f = this.f; f.error.textContent = '';
     const place = this.readPlace(); if (!place) { f.error.textContent = 'Latitude should be −89.9 to 89.9 and longitude −180 to 180 (east positive).'; f.lat.focus(); return; }
     const w = this.readWhen(), bad = checkWhen(w); if (bad) { f.error.textContent = bad; return; }
     if (!this.r.sphere.ok) { f.error.textContent = 'The sky map has not loaded yet. Try again in a moment.'; return; }
     if (this.chosen) this.r.setTarget(this.chosen, { aim: true });
-    this.onBeforeStart(); try { await this.r.start(place, w); if (this.chosen) this.findOut(false); } catch (e) { f.error.textContent = e.message || String(e); if (!this.r.active) this.r.input.hidden = true; }
+    const nowY = new Date().getUTCFullYear(), isCurrentEra = Math.abs(w.year - nowY) <= 1;
+    if (isCurrentEra) saveHomePlace(place);
+    this.onBeforeStart();
+    try {
+      if (isCurrentEra && !this.r.active || (isCurrentEra && this.r.home)) {
+        await this.r.enterHome(place, { ...w, liveNow }, { instant: false });
+      } else {
+        await this.r.start(place, w);
+      }
+      if (this.chosen) this.findOut(false);
+    } catch (e) { f.error.textContent = e.message || String(e); if (!this.r.active) this.r.input.hidden = true; }
   }
 }

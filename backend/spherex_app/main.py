@@ -339,6 +339,30 @@ async def get_objects(ra: float, dec: float, radius: float = 3.0, mjd: float | N
     if len(kept) > 8 or any(len(k) > 120 for k in kept): _bad("keep takes at most 8 ids of at most 120 characters")
     return _clean(await objects.build_objects(ra, dec, radius, mjd, wanted, limit, keep=kept))
 
+@app.get("/api/hips/{survey}/properties")
+async def hips_properties(survey: str):
+    try: hips.validate_survey(survey)
+    except hips.BadTile as e: raise HTTPException(status_code=e.status, detail=e.detail)
+    if (tile := await hips.fetch_properties(survey)) is None:
+        return Response(status_code=503, headers={"X-Upstream": "unavailable", "Cache-Control": "no-store"})
+    return Response(tile.body, media_type=tile.content_type, headers={**hips.META_HEADERS, "X-Hips-Host": tile.host, "X-Hips-Fetched": tile.fetched})
+
+@app.get("/api/hips/{survey}/Moc.fits")
+async def hips_moc(survey: str):
+    try: hips.validate_survey(survey)
+    except hips.BadTile as e: raise HTTPException(status_code=e.status, detail=e.detail)
+    if (tile := await hips.fetch_moc(survey)) is None:
+        return Response(status_code=404, headers={"X-Upstream": "unavailable", "Cache-Control": "no-store"})
+    return Response(tile.body, media_type=tile.content_type, headers={**hips.META_HEADERS, "X-Hips-Host": tile.host, "X-Hips-Fetched": tile.fetched})
+
+@app.get("/api/hips/{survey}/Norder{norder}/Allsky.{ext}")
+async def hips_allsky(survey: str, norder: str, ext: str):
+    try: _spec, k = hips.validate_allsky(survey, norder, ext)
+    except hips.BadTile as e: raise HTTPException(status_code=e.status, detail=e.detail)
+    if (tile := await hips.fetch_allsky(survey, k)) is None:
+        return Response(status_code=204, headers={"X-Upstream": "unavailable", "Cache-Control": "no-store"})
+    return Response(tile.body, media_type=tile.content_type, headers={**hips.HEADERS, "X-Hips-Host": tile.host, "X-Hips-Fetched": tile.fetched})
+
 @app.get("/api/hips/{survey}/Norder{norder}/Dir{d}/Npix{npix}.{ext}")
 async def hips_tile(survey: str, norder: str, d: str, npix: str, ext: str):
     try: _spec, k, n = hips.validate(survey, norder, d, npix, ext)

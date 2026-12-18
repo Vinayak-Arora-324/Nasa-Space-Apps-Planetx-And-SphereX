@@ -1,9 +1,10 @@
-// Sphere view: full-window Aladin Lite with SPHEREx HiPS cube (falls back to 2MASS or dark ground).
-import { loadAladin } from '../context.js';
+// Sphere view: full-window Aladin Lite with SPHEREx HiPS cube (falls back to proxied 2MASS, DSS2, or dark ground).
+import { loadAladin, hipsUrl } from '../context.js';
 import { wrap360 } from './util.js';
 
 export const SPHEREX_HIPS = 'https://irsa.ipac.caltech.edu/data/hips/SPHEREx/spherex_allsky_cube';
-export const FALLBACK_HIPS = 'https://irsa.ipac.caltech.edu/data/hips/CDS/2MASS/Color';
+export const FALLBACK_HIPS = '/api/hips/2mass-color';
+export const SECONDARY_FALLBACK_HIPS = '/api/hips/dss2-color';
 const CUBE = { depth: 102, emMin: 7.43e-7, emMax: 5.009e-6 }, C_LIGHT = 299792458, CUT_MIN = 30, SKY_PIXEL_DEG = 0.0035786, LOADED_VAR = 2;
 const HIDE_UI = Object.fromEntries(['Reticle', 'ZoomControl', 'FullscreenControl', 'LayersControl', 'GotoControl', 'Frame', 'CooGridControl', 'ProjectionControl', 'SettingsControl', 'ShareControl', 'StatusBar', 'SimbadPointerControl', 'ContextMenu', 'CatalogControl', 'Fov', 'FullscreenControl2'].map((k) => ['show' + k, false]));
 
@@ -20,15 +21,31 @@ export class Sphere {
     } catch (e) { this.al = null; this.source = 'none'; this.error = e; this.onSource('none'); return false; }
   }
   _loadSurvey() {
-    const { A, al } = this; let settled = false;
-    const useFallback = () => { if (settled) return; settled = true; try { al.setBaseImageLayer(FALLBACK_HIPS); this.source = '2mass'; } catch (_) { this.source = 'none'; } this.onSource(this.source); };
-    try {
-      al.setBaseImageLayer(A.imageHiPS(SPHEREX_HIPS, {
-        successCallback: (hips) => { if (settled) return; settled = true; this.cube = hips; try { hips.setCuts(CUT_MIN, 255); } catch (_) { /* default */ } this.source = 'spherex'; this.setBand(this.band); this.onSource('spherex'); },
-        errorCallback: useFallback,
-      }));
-      setTimeout(useFallback, 12000);
-    } catch (_) { useFallback(); }
+    const { A, al } = this;
+    const chain = [
+      { url: SPHEREX_HIPS, name: 'spherex', timeout: 12000, isCube: true },
+      { url: hipsUrl(FALLBACK_HIPS), name: '2mass', timeout: 8000, isCube: false },
+      { url: hipsUrl(SECONDARY_FALLBACK_HIPS), name: 'dss2', timeout: 8000, isCube: false },
+    ];
+    const tryStep = (i) => {
+      if (i >= chain.length) { this.source = 'none'; this.onSource('none'); return; }
+      const { url, name, timeout, isCube } = chain[i];
+      let settled = false, timer = null;
+      const fail = () => { if (settled) return; settled = true; clearTimeout(timer); tryStep(i + 1); };
+      try {
+        al.setBaseImageLayer(A.imageHiPS(url, {
+          successCallback: (hips) => {
+            if (settled) return;
+            settled = true; clearTimeout(timer);
+            if (isCube) { this.cube = hips; try { hips.setCuts(CUT_MIN, 255); } catch (_) { /* default */ } this.setBand(this.band); }
+            this.source = name; this.onSource(name);
+          },
+          errorCallback: fail,
+        }));
+        if (!settled) timer = setTimeout(fail, timeout);
+      } catch (_) { fail(); }
+    };
+    tryStep(0);
   }
   setBand(d) {
     this.band = d; if (!this.cube) return;

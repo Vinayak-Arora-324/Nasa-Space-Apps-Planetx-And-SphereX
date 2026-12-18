@@ -16,19 +16,42 @@ IRSA_BASE = _env("SPHEREX_IRSA_BASE", "https://irsa.ipac.caltech.edu")
 IRSA_TAP_SYNC = IRSA_BASE + "/TAP/sync"
 S3_BASE = _env("SPHEREX_S3_BASE", "https://nasa-irsa-spherex.s3.amazonaws.com/")
 URI_S3_STRIP_PREFIX = "ibe/data/spherex/"
-SESAME_URL = _env("SPHEREX_SESAME_URL", "https://cds.unistra.fr/cgi-bin/nph-sesame/-oxp/S")
+SESAME_URL = _env("SPHEREX_SESAME_URL", "https://cds.unistra.fr/cgi-bin/nph-sesame/-oxp/SNV")
 SESAME_MIRRORS = tuple(u.strip() for u in _env(
     "SPHEREX_SESAME_MIRRORS",
-    "https://vizier.cfa.harvard.edu/viz-bin/nph-sesame/-oxp/S,"
-    "https://vizier.idia.ac.za/viz-bin/nph-sesame/-oxp/S").split(",") if u.strip())
+    "https://vizier.cfa.harvard.edu/viz-bin/nph-sesame/-oxp/SNV,"
+    "https://vizier.idia.ac.za/viz-bin/nph-sesame/-oxp/SNV").split(",") if u.strip())
 SESAME_URLS = (SESAME_URL, *SESAME_MIRRORS)
 
-HIPS_SURVEYS = {"dss2-color": dict(
-    max_order=9, fmt="jpg", content_type="image/jpeg", release="2019-05-07", whole_sky=True,
-    hosts=("https://irsa.ipac.caltech.edu/data/hips/CDS/DSS2/color", "https://skies.esac.esa.int/DSSColor",
-           "https://stpubdata.s3.us-east-1.amazonaws.com/mast/skybackgrounds/DSSColor",
-           "https://casda.csiro.au/hips/DSS2/color", "https://alasky.cds.unistra.fr/DSS/DSSColor",
-           "https://alaskybis.cds.unistra.fr/DSS/DSSColor"))}
+VIZIER_HOSTS = tuple(h.strip() for h in _env(
+    "SPHEREX_VIZIER_HOSTS",
+    "vizier.cfa.harvard.edu,vizier.idia.ac.za,vizier.cds.unistra.fr").split(",") if h.strip())
+
+HIPS_SURVEYS = {
+    "dss2-color": dict(
+        max_order=9, fmt="jpg", content_type="image/jpeg", release="2019-05-07", whole_sky=True,
+        hosts=("https://irsa.ipac.caltech.edu/data/hips/CDS/DSS2/color", "https://skies.esac.esa.int/DSSColor",
+               "https://stpubdata.s3.us-east-1.amazonaws.com/mast/skybackgrounds/DSSColor",
+               "https://casda.csiro.au/hips/DSS2/color", "https://alasky.cds.unistra.fr/DSS/DSSColor",
+               "https://alaskybis.cds.unistra.fr/DSS/DSSColor")),
+    "2mass-color": dict(
+        max_order=9, fmt="jpg", content_type="image/jpeg", release="2024-10-09", whole_sky=True,
+        hosts=("https://alasky.cds.unistra.fr/2MASS/Color", "https://skies.esac.esa.int/2MASSColor",
+               "https://casda.csiro.au/hips/2MASS/Color",
+               "https://irsa.ipac.caltech.edu/data/hips/CDS/2MASS/Color",
+               "https://alaskybis.cds.unistra.fr/2MASS/Color")),
+    "allwise": dict(
+        max_order=8, fmt="jpg", content_type="image/jpeg", release="2019-05-20", whole_sky=True,
+        hosts=("https://irsa.ipac.caltech.edu/data/hips/CDS/AllWISE/RGB-W4-W2-W1",
+               "https://alasky.cds.unistra.fr/AllWISE/RGB-W4-W2-W1",
+               "https://skies.esac.esa.int/AllWISEColor",
+               "https://healpix.ias.u-psud.fr/CDS_P_allWISE_color",
+               "https://alaskybis.cds.unistra.fr/AllWISE/RGB-W4-W2-W1")),
+    "panstarrs-dr1": dict(
+        max_order=11, fmt="jpg", content_type="image/jpeg", release="2019-05-20", whole_sky=False,
+        hosts=("https://alasky.cds.unistra.fr/Pan-STARRS/DR1/color-z-zg-g",
+               "https://alaskybis.cds.unistra.fr/Pan-STARRS/DR1/color-z-zg-g")),
+}
 HIPS_TIMEOUT_S, HIPS_HOST_SKIP_S, HIPS_PER_HOST_CONCURRENCY, HIPS_PRUNE_INTERVAL_S = 8.0, 300.0, 6, 60.0
 HIPS_CACHE_MB = _flt("SPHEREX_HIPS_CACHE_MB", 256)
 
@@ -47,6 +70,9 @@ FRAMES_ADQL = (
     "WHERE 1 = CONTAINS(POINT('ICRS', {ra:.7f}, {dec:.7f}), p.poly) ORDER BY p.time_bounds_lower")
 GAIA_ADQL = (
     "SELECT TOP 2000 source_id, ra, dec, pmra, pmdec, parallax, phot_g_mean_mag FROM gaiadr3.gaia_source "
+    "WHERE 1=CONTAINS(POINT('ICRS',ra,dec),CIRCLE('ICRS',{ra:.7f},{dec:.7f},{r:.6f})) ORDER BY phot_g_mean_mag")
+GAIA_GAVO_ADQL = (
+    "SELECT TOP 2000 source_id, ra, dec, pmra, pmdec, parallax, phot_g_mean_mag FROM gaia.dr3lite "
     "WHERE 1=CONTAINS(POINT('ICRS',ra,dec),CIRCLE('ICRS',{ra:.7f},{dec:.7f},{r:.6f})) ORDER BY phot_g_mean_mag")
 _GAIA3D_JOIN = (
     "SELECT TOP {{n}} g.source_id, g.ra, g.dec, g.phot_g_mean_mag, g.bp_rp, g.pmra, g.pmdec, "

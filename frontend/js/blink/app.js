@@ -373,7 +373,7 @@ function updateReadouts(force) {
   setText('ro-centre', cam ? `${fmtRA(cam.ra)}  ${fmtDec(cam.dec)}  ·  ${cam.fov >= 10 ? cam.fov.toFixed(0) : cam.fov.toFixed(1)}°` : t ? `${fmtRA(t.ra)}  ${fmtDec(t.dec)}  ·  ${t.width}°` : '');
   setText('ro-cursor', S.view === 'patch' && S.cursor ? `${fmtRA(S.cursor.ra)}  ${fmtDec(S.cursor.dec)}` : S.view === 'patch' ? 'Click the sky to re-centre' : 'Drag to look around');
   const raw = S.view === 'patch' && S.layer === 'model' && patch.session ? patch.rawFrames() : [];
-  setText('ro-layer', raw.length ? rawNote(raw, patch.session.frames.length) : S.view === 'patch' ? LAYER_RO[S.layer] : S.hips === 'spherex' ? 'SPHEREx all-sky map' : S.hips === '2mass' ? 'Backdrop: 2MASS all-sky survey' : '');
+  setText('ro-layer', raw.length ? rawNote(raw, patch.session.frames.length) : S.view === 'patch' ? LAYER_RO[S.layer] : S.hips === 'spherex' ? 'SPHEREx all-sky map' : S.hips === '2mass' ? 'Backdrop: 2MASS all-sky survey' : S.hips === 'dss2' ? 'Backdrop: DSS2 optical all-sky survey' : '');
   const label = S.view === 'patch' && t ? `Patch of the sky centred on right ascension ${fmtRA(t.ra)}, declination ${fmtDec(t.dec)}, ${t.width} degrees wide, SPHEREx band D${S.band}` : cam ? `The whole sky, centred on right ascension ${fmtRA(cam.ra)}, declination ${fmtDec(cam.dec)}, ${cam.fov.toFixed(0)} degrees across` : 'Sky view';
   if (label !== lastAria) { lastAria = label; patchCanvas.setAttribute('aria-label', label); aladinEl.setAttribute('aria-label', label); }
   if (force) updateTimeLabels();

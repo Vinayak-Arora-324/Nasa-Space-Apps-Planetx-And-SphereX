@@ -26,8 +26,8 @@ export const LEGEND = [
 ];
 
 export class TimeBar {
-  constructor({ root, clock, doc = root.ownerDocument, onKeysHandled = () => {} }) {
-    Object.assign(this, { root, clock, doc, layout: layoutFor(0), _raf: 0, _lastPaint: -1e9, _editing: false });
+  constructor({ root, clock, doc = root.ownerDocument, onKeysHandled = () => {}, statusHost = null, legendHost = null, onStatusChange = null }) {
+    Object.assign(this, { root, clock, doc, layout: layoutFor(0), _raf: 0, _lastPaint: -1e9, _editing: false, _onStatusChange: onStatusChange });
     root.classList.add('timebar'); root.setAttribute('role', 'group'); root.setAttribute('aria-label', 'Sky time');
     const mk = (tag, props = {}, ...kids) => el(tag, { _doc: doc, ...props }, ...kids);
     const btn = (cls, label, text, key, extra = {}) => mk('button', { type: 'button', class: `btn tb-btn ${cls}`, 'aria-label': label, title: key ? `${label} (${key})` : label, text, ...extra });
@@ -40,8 +40,11 @@ export class TimeBar {
     this.moreBtn = btn('tb-more-btn', 'More time controls', '⋯', null, { 'aria-expanded': 'false', onclick: () => this._setMenu(this.menu.hidden) });
     this.row = mk('div', { class: 'tb-row' }); this.menu = mk('div', { class: 'tb-menu', hidden: true });
     this.edit = this._buildEdit(mk); this.statusEl = mk('p', { class: 'tb-status', hidden: true });
-    this.legendEl = mk('p', { class: 'tb-legend' }, 'Orbit lines: ', ...LEGEND.map((l) => mk('span', { class: 'tb-key', title: l.title }, mk('i', { class: `tb-swatch ${l.style}` }), l.label)));
-    root.append(this.row, this.menu, this.edit.form, this.statusEl, this.legendEl); this._place();
+    this.legendEl = mk('p', { class: 'tb-legend' }, ...(legendHost ? [] : ['Orbit lines: ']), ...LEGEND.map((l) => mk('span', { class: 'tb-key', title: l.title }, mk('i', { class: `tb-swatch ${l.style}` }), l.label)));
+    root.append(this.row, this.menu, this.edit.form);
+    (statusHost || root).append(this.statusEl);
+    (legendHost || root).append(this.legendEl);
+    this._place();
     this._off = [clock.on('change', () => this._schedule()), clock.on('rate', () => this.refresh()), clock.on('limit', () => this.refresh())];
     const acts = { toggle: () => clock.toggle(), slower: () => clock.slower(), faster: () => clock.faster(), now: () => clock.jumpToNow(), reverse: () => clock.reverse() };
     this._onKey = (e) => { const a = keyAction(e); if (a) { acts[a](); this.refresh(); onKeysHandled(a); } };
@@ -74,7 +77,15 @@ export class TimeBar {
     const next = layoutFor((this.root.parentElement ? this.root.parentElement.clientWidth : this.root.clientWidth) || (typeof window !== 'undefined' ? window.innerWidth : 0));
     if (next.compact !== this.layout.compact) { this.layout = next; this._place(); this.refresh(); }
   }
-  setStatus(lines) { const text = (lines || []).filter(Boolean).join(' · '); if (text !== this._statusText) { this._statusText = text; this.statusEl.textContent = text; this.statusEl.hidden = !text; } }
+  setStatus(lines) {
+    const text = (lines || []).filter(Boolean).join(' · ');
+    if (text !== this._statusText) {
+      this._statusText = text;
+      this.statusEl.textContent = text;
+      this.statusEl.hidden = !text;
+      this._onStatusChange?.(text);
+    }
+  }
   _schedule() { if (!this._raf && typeof requestAnimationFrame === 'function') this._raf = requestAnimationFrame((t) => { this._raf = 0; if (t - this._lastPaint >= 90) this.refresh(t); else this._schedule(); }); }
   refresh(t) {
     this._lastPaint = typeof t === 'number' ? t : (typeof performance !== 'undefined' ? performance.now() : 0);

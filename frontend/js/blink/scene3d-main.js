@@ -4,6 +4,7 @@ import { clockText } from './skyclock.js';
 import { TimeBar, statusSegments } from './timebar.js';
 import { Requerier, requeryStatus } from './scene3d-requery.js';
 import { Scene3D, fmtNum } from './scene3d.js';
+import { TouchJoystick, shouldShowJoystick } from './scene3d-joystick.js';
 import { contextStars } from './scene3d-math.js';
 import { layers as layerList, kinds as kindList, kindSpec, beyondKinds, imageCreditItem } from './scene3d-registry.js';
 import { kindsPhrase, countPhrase, capNotes, creditItems, datasetCounts, starCreditItem } from './scene3d-objects.js';
@@ -36,9 +37,14 @@ $('cone-r').textContent = fmtNum(radius, 3); document.title = 'Inside the patch 
 const mainUrl = (extra) => `./?${new URLSearchParams({ ...extra, from: '3d', ...(width !== null ? { width } : {}), ...(band !== null ? { band } : {}) })}`;
 $('btn-frames').href = mainUrl({ ra: fmtDeg(ra), dec: fmtDeg(dec), ...(name ? { name } : {}), ...(plx ? { plx } : {}) });
 $('btn-back').href = mainUrl({ look: `${fmtDeg(ra)},${fmtDeg(dec)}` });
+$('frames-note').textContent = 'Open the SPHEREx time-lapse viewer for this patch.';
 getCoverage().then((j) => {
   const f = (j.fields || []).find((c) => Number.isFinite(c.ra) && Number.isFinite(c.dec) && separation(c.ra, c.dec, ra, dec) < 0.01);
-  $('frames-note').textContent = f ? `${f.n_frames.toLocaleString('en-US')} frames · opened before` : 'Not opened before · the first load can take minutes';
+  const note = f ? `${f.n_frames.toLocaleString('en-US')} frames · opened before` : 'Not opened before · the first load can take minutes';
+  $('frames-note').textContent = note;
+  $('watch-tip').textContent = f ? `Watch this patch change · ${f.n_frames.toLocaleString('en-US')} frames cached` : 'Watch this patch change · first load can take minutes';
+  $('btn-frames').textContent = f ? 'Open patch time-lapse' : 'Load patch frames';
+  const dot = $('watch-dot'); dot.hidden = false; dot.classList.toggle('warm', !!f);
 }).catch(() => {});
 
 let pageScene = 'stars', gaiaState = 'loading', objectsState = 'loading', gaiaError = '', gaiaWarn = [], creditSources = [], mwGlowShown = false, imagesKey = '', t0 = 0, timer = 0, leaving = false;
@@ -47,9 +53,18 @@ const showStatus = (text, { error = false, retry = false } = {}) => { const b = 
 const hideStatus = () => { $('status').hidden = true; };
 const setEvidenceUi = (on) => { $('btn-evidence').setAttribute('aria-pressed', String(!!on)); $('ev-chip').hidden = !on; };
 const setNote = (text, key = 'ctx') => { notes[key] = text || ''; const all = Object.values(notes).filter(Boolean).join(' '), n = $('note'); n.textContent = all; n.hidden = !all; };
-const putDockHeight = () => { const d = $('bottom-dock'); if (d) document.documentElement.style.setProperty('--dock-h', `${Math.ceil(d.getBoundingClientRect().height)}px`); };
+const putDockHeight = () => {
+  const vh = window.innerHeight || 0;
+  let h = 48;
+  for (const id of ['bottom-dock', 'corner-actions']) {
+    const el = $(id); if (!el) continue;
+    const r = el.getBoundingClientRect();
+    if (r.height > 0) h = Math.max(h, Math.ceil(vh - r.top));
+  }
+  document.documentElement.style.setProperty('--dock-h', `${h}px`);
+};
 putDockHeight(); window.addEventListener('resize', putDockHeight);
-if (typeof ResizeObserver === 'function' && $('bottom-dock')) new ResizeObserver(putDockHeight).observe($('bottom-dock'));
+if (typeof ResizeObserver === 'function') { const ro = new ResizeObserver(putDockHeight); for (const id of ['bottom-dock', 'corner-actions']) if ($(id)) ro.observe($(id)); }
 
 const plural = (n, kind) => kindSpec(kind)?.noun[n === 1 ? 0 : 1] || kind;
 const solarCountText = (c) => {
@@ -81,7 +96,9 @@ function refreshCredits(sources = creditSources) {
     if (!it.licenceName || !isHttp(it.licence)) { box.append(it.text); return; }
     box.append(it.text.endsWith(it.licenceName) ? it.text.slice(0, -it.licenceName.length) : `${it.credit} · `, mkLink(it.licence, it.licenceName));
   });
-  box.hidden = !items.length; putDockHeight();
+  box.hidden = !items.length;
+  $('credits-data-block').hidden = !items.length;
+  putDockHeight();
 }
 
 function onHud(h) {
@@ -129,9 +146,29 @@ const requerier = new Requerier({
   onIngest: (payload) => { const r = scene.setObjects(payload, { requery: true }); refreshCredits(payload.sources); if (r.ok) setNote(scene.store.errorNotes().map((n) => `${kindsPhrase(n.kinds)} are missing: ${n.error}`).join(' '), 'objects'); refreshWarn(); },
 });
 if (scene) {
-  const timeBar = new TimeBar({ root: $('timebar'), clock: scene.clock });
+  const timeBar = new TimeBar({
+    root: $('timebar'), clock: scene.clock,
+    statusHost: $('credits-status-host'),
+    legendHost: $('credits-legend-host'),
+    onStatusChange: (text) => { $('credits-motion-block').hidden = !text; },
+  });
   scene.clock.on('settle', ({ jd }) => requerier.onSettle(jd - MJD0));
   setInterval(() => { requerier.tick(); const c = scene.clock; timeBar.setStatus(statusSegments({ summary: scene.motionText(), clock: c, epoch: scene.gaiaEpoch, motion: scene.starMotion, requery: requeryStatus({ state: requerier.state, mjd: c.mjd, playing: c.playing, rate: c.rate, now: performance.now() }) })); }, 250);
+
+  const touchRoot = $('touch-nav');
+  if (touchRoot) {
+    const joystick = new TouchJoystick({ root: touchRoot, onChange: (v) => scene.setMoveInput(v) });
+    const coarsePointer = window.matchMedia?.('(pointer: coarse)') || null;
+    const noHover = window.matchMedia?.('(hover: none)') || null;
+    const forceJoy = q.get('joystick') === '1';
+    let touchSeen = false;
+    const syncJoystick = () => joystick.setVisible(shouldShowJoystick({ coarse: !!coarsePointer?.matches, noHover: !!noHover?.matches, touchSeen, locked: document.pointerLockElement === $('gl') || !!scene.locked, force: forceJoy }));
+    coarsePointer?.addEventListener?.('change', syncJoystick);
+    noHover?.addEventListener?.('change', syncJoystick);
+    document.addEventListener('pointerlockchange', syncJoystick);
+    window.addEventListener('pointerdown', (e) => { if (e.pointerType === 'touch' && !touchSeen) { touchSeen = true; syncJoystick(); } }, { capture: true, passive: true });
+    syncJoystick();
+  }
 }
 
 function refreshStatus() {
@@ -190,6 +227,39 @@ function loadScene() {
 }
 
 const panel = $('layers'), layersBtn = $('btn-layers');
+const watchPanel = $('watch-panel'), watchBtn = $('btn-watch');
+const creditsPanel = $('credits-panel'), creditsBtn = $('btn-credits'), creditsLabel = $('btn-credits-label');
+const cinemaBtn = $('btn-cinema'), cinemaLabel = $('btn-cinema-label'), sceneRoot = $('scene3d'), helpBtn = $('btn-help');
+const PANELS = {
+  layers: { panel, btn: layersBtn },
+  watch: { panel: watchPanel, btn: watchBtn },
+  credits: { panel: creditsPanel, btn: creditsBtn },
+};
+let openPanel = null;
+function setOpenPanel(name) {
+  const next = name && PANELS[name] ? name : null;
+  openPanel = next;
+  for (const [k, { panel: p, btn: b }] of Object.entries(PANELS)) {
+    const isOpen = k === next;
+    p.hidden = !isOpen;
+    b.setAttribute('aria-expanded', String(isOpen));
+  }
+  creditsLabel.textContent = next === 'credits' ? 'Hide credits' : 'Show credits';
+}
+const togglePanel = (name) => setOpenPanel(openPanel === name ? null : name);
+const closePanel = (name, restoreFocus = false) => {
+  if (openPanel !== name) return;
+  const { panel: p, btn: b } = PANELS[name];
+  const hadFocus = p.contains(document.activeElement);
+  setOpenPanel(null);
+  if (restoreFocus && hadFocus) b.focus({ preventScroll: true });
+};
+const setCinema = (on) => {
+  const active = !!on;
+  sceneRoot.classList.toggle('cinema-on', active);
+  cinemaBtn.setAttribute('aria-pressed', String(active));
+  cinemaLabel.textContent = active ? 'Exit cinema' : 'Cinema';
+};
 const layerError = (l) => { const ks = kindList().filter((k) => k.layer === l.id), st = scene.store.kindStatus || {}; return ks.length && ks.every((k) => st[k.kind]?.status === 'error') ? ks.map((k) => st[k.kind].error).find(Boolean) || 'did not load' : null; };
 function applyLayerState(b, l, map) {
   b.setAttribute('aria-pressed', String(!!map[l.id]));
@@ -210,27 +280,41 @@ function buildLayers() {
   }
 }
 function syncLayers(map) { const defs = new Map(layerList().map((l) => [l.id, l])); panel.querySelectorAll('[data-layer]').forEach((b) => applyLayerState(b, defs.get(b.dataset.layer), map)); }
-const setLayersOpen = (open) => { panel.hidden = !open; layersBtn.setAttribute('aria-expanded', String(open)); };
 
 const hud = $('hud'), help = $('help'), veil = $('veil');
+const setHelpOpen = (open) => { help.hidden = !open; helpBtn.setAttribute('aria-expanded', String(!!open)); };
 try { hud.open = localStorage.getItem(HUD_KEY) === '1'; } catch (_) {}
 hud.addEventListener('toggle', () => { try { localStorage.setItem(HUD_KEY, hud.open ? '1' : '0'); } catch (_) {} });
 let seen = false; try { seen = localStorage.getItem(HELP_KEY) === '1'; } catch (_) {}
-const entering = document.documentElement.classList.contains('entering'); help.hidden = seen || !!(entering && enter && scene);
+const entering = document.documentElement.classList.contains('entering'); setHelpOpen(!(seen || !!(entering && enter && scene)));
 
 for (const [id, fn] of [
   ['btn-stars', () => scene?.setScene('stars')], ['btn-solar', () => scene?.setScene('solar')], ['btn-evidence', () => scene?.toggleEvidence()], ['btn-reset', () => scene?.resetView()],
-  ['status-retry', loadScene], ['btn-layers', () => setLayersOpen(panel.hidden)], ['layers-close', () => { setLayersOpen(false); layersBtn.focus({ preventScroll: true }); }],
-  ['help-start', () => { help.hidden = true; seen = true; try { localStorage.setItem(HELP_KEY, '1'); } catch (_) {} }],
+  ['status-retry', loadScene], ['btn-layers', () => togglePanel('layers')], ['layers-close', () => closePanel('layers', true)],
+  ['btn-watch', () => togglePanel('watch')], ['watch-close', () => closePanel('watch', true)], ['watch-cancel', () => closePanel('watch', true)],
+  ['btn-credits', () => togglePanel('credits')], ['credits-close', () => closePanel('credits', true)],
+  ['btn-cinema', () => setCinema(!sceneRoot.classList.contains('cinema-on'))],
+  ['btn-help', () => { const open = help.hidden; if (open) setOpenPanel(null); setHelpOpen(open); }],
+  ['help-start', () => { setHelpOpen(false); seen = true; try { localStorage.setItem(HELP_KEY, '1'); } catch (_) {} }],
 ]) $(id).addEventListener('click', fn);
 
+document.addEventListener('pointerlockchange', () => { if (document.pointerLockElement === $('gl')) setOpenPanel(null); });
+document.addEventListener('pointerdown', (e) => {
+  if (!openPanel) return;
+  const { panel: p, btn: b } = PANELS[openPanel];
+  if (!p.contains(e.target) && !b.contains(e.target)) setOpenPanel(null);
+});
+
 window.addEventListener('keydown', (e) => {
-  if (e.key === '?') { help.hidden = !help.hidden; return; }
+  if (e.key === '?') { const open = help.hidden; if (open) setOpenPanel(null); setHelpOpen(open); return; }
   if (e.ctrlKey || e.altKey || e.metaKey) return;
   if (e.code === 'KeyI' && !e.repeat) { const t = e.target; if (!t || (!t.isContentEditable && !/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) hud.open = !hud.open; return; }
   if (!scene) return;
-  if (e.code === 'KeyL' && !e.repeat) setLayersOpen(panel.hidden);
-  else if (e.code === 'Escape' && !panel.hidden) { setLayersOpen(false); if (panel.contains(document.activeElement)) layersBtn.focus({ preventScroll: true }); }
+  if (e.code === 'KeyL' && !e.repeat) togglePanel('layers');
+  else if (e.code === 'Escape') {
+    if (openPanel) closePanel(openPanel, true);
+    else if (!help.hidden) setHelpOpen(false);
+  }
 });
 
 async function handOff(href) {
@@ -250,7 +334,7 @@ if (scene) {
   if (enter && entering) {
     scene.intro(enter); if (snapEl.isConnected) scene.showSnap(snapEl, enter);
     setTimeout(() => { if (scene.introWaiting) scene.endIntro(); }, INTRO_WAIT_MS);
-    const helpLater = () => { if (scene.introActive || scene.ap) setTimeout(helpLater, 250); else if (!seen) help.hidden = false; };
+    const helpLater = () => { if (scene.introActive || scene.ap) setTimeout(helpLater, 250); else if (!seen) setHelpOpen(true); };
     setTimeout(helpLater, INTRO_WAIT_MS);
   }
   scene.start(); buildLayers(); loadContext(); loadScene();

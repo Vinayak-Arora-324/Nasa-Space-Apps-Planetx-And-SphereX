@@ -1,13 +1,32 @@
-// Cutout Diorama window-to-sky intro ("Push Thru"): zero-latency Canvas2D entrance with 6 parallax depth planes,
-// full warm lantern glow (#F2B84B), glass sheen & vignette, seated stargazer + laptop + steaming coffee,
-// real day/twilight/night adaptation, and adaptive load pacing that absorbs cold HiPS tile loading.
+// Cutout Diorama window-to-sky intro ("Push Thru + Ascent"): zero-latency Canvas2D entrance with 6 parallax depth planes,
+// localized solar-phase lighting (night / twilight / sunrise / sunny day / golden sunset), live local weather animations
+// (sunbeams, clouds, overcast, fog, rain & glass droplets, thunderstorm, snow), and an upward ascent above Earth's atmosphere
+// that reveals the real sky directly overhead at the user's location.
 import { clamp, lerp } from './util.js';
+import {
+  WEATHER_KINDS,
+  computeSolarProfile,
+  drawAscentAtmosphere,
+  drawExteriorWeather,
+  drawFogLayer,
+  drawGlassWeather,
+  drawSolarBackplate,
+  drawSunbeamsAndMotes,
+  mixRgb,
+  parseIntroOverrides,
+  rgbCss,
+  stormFlashAmount,
+} from './window-weather.js';
+
+export { WEATHER_KINDS, computeSolarProfile, parseIntroOverrides };
 
 export const MIN_HOLD_MS = 950;
 export const MAX_WAIT_MS = 3800;
-export const PAN_DURATION_S = 4.8;
+export const PAN_DURATION_S = 6.2;
 const SLOW_PACE = 0.52;
 const FAST_PACE = 2.6;
+const PUSH_END_T = 0.74;
+const ASCENT_START_T = 0.44;
 const PUSH_MAP = [0, 0.35, 2.55, 2.95, 3.85, 4.45];
 
 export function easeInOutCubic(x) {
@@ -43,6 +62,18 @@ export function createIntroState(startMs = 0) {
     fastForward: false,
     skyFade: 0,
     dayK: 0,
+    // Localized solar + weather state (smoothly interpolated from targets so late network updates never pop)
+    sunAlt: -20,
+    sunAz: 0,
+    targetSunAlt: -20,
+    targetSunAz: 0,
+    weatherKind: 'clear',
+    cloudCover: 0,
+    targetCloudCover: 0,
+    weatherIntensity: 0,
+    targetWeatherIntensity: 0,
+    windSpeed: 8,
+    targetWindSpeed: 8,
   };
 }
 
@@ -50,6 +81,14 @@ export function stepIntroClock(st, dt, { ready = false, tilesReady = false, nowM
   st.clock += dt;
   const targetFade = ready ? 1 : 0;
   st.skyFade = clamp(st.skyFade + (targetFade - st.skyFade) * Math.min(1, dt * 4.5), 0, 1);
+
+  // Smoothly blend solar & weather values if async location/weather updates arrive during hold/pan
+  const kEnv = Math.min(1, dt * 3.8);
+  st.sunAlt = lerp(st.sunAlt, st.targetSunAlt, kEnv);
+  st.sunAz = lerp(st.sunAz, st.targetSunAz, kEnv);
+  st.cloudCover = lerp(st.cloudCover, st.targetCloudCover, kEnv);
+  st.weatherIntensity = lerp(st.weatherIntensity, st.targetWeatherIntensity, kEnv);
+  st.windSpeed = lerp(st.windSpeed, st.targetWindSpeed, kEnv);
 
   if (st.phase === 'hold') {
     const elapsed = nowMs - st.startMs;
@@ -60,18 +99,22 @@ export function stepIntroClock(st, dt, { ready = false, tilesReady = false, nowM
   if (st.phase === 'pan') {
     let speed = 1;
     if (st.fastForward) speed = FAST_PACE;
-    else if (!tilesReady && st.t < 0.38) speed = SLOW_PACE;
+    else if (!tilesReady && st.t < 0.34) speed = SLOW_PACE;
     st.t = Math.min(1, st.t + (dt / PAN_DURATION_S) * speed);
     if (st.t >= 1) st.phase = 'done';
   }
 
   const e = easeInOutCubic(st.t);
+  const pushE = easeInOutCubic(clamp(st.t / PUSH_END_T, 0, 1));
+  const ascentP = clamp((st.t - ASCENT_START_T) / (1 - ASCENT_START_T), 0, 1);
   return {
     e,
+    pushE,
+    ascentP,
     done: st.phase === 'done',
     stageScale: 1.07 - 0.07 * e,
-    stageBlur: st.phase === 'done' ? 0 : Math.max(0, (1 - e / 0.68) * 1.8),
-    uiReveal: st.phase === 'done' ? 1 : clamp((st.t - 0.70) / 0.28, 0, 1),
+    stageBlur: 0,
+    uiReveal: st.phase === 'done' ? 1 : clamp((st.t - 0.78) / 0.20, 0, 1),
   };
 }
 
@@ -130,16 +173,13 @@ function fillWallAroundWindow(c, w, h, win, fillStyle) {
   c.fillRect(win.x + win.w, win.y - 1, w - (win.x + win.w) + pad, win.h + 2);
 }
 
-function rgbMix(a, b, k) {
-  return `rgb(${Math.round(lerp(a[0], b[0], k))},${Math.round(lerp(a[1], b[1], k))},${Math.round(lerp(a[2], b[2], k))})`;
-}
-
 export class WindowIntro {
-  constructor(canvas, stage, { onDone = () => {} } = {}) {
+  constructor(canvas, stage, { onDone = () => {}, onAscend = () => {} } = {}) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
     this.stage = stage;
     this.onDone = onDone;
+    this.onAscend = onAscend;
     this.state = createIntroState(performance.now());
     this.active = false;
     this.ready = false;
@@ -157,7 +197,18 @@ export class WindowIntro {
   start() {
     if (this.active) return;
     this.active = true;
+    // Preserve any pre-configured solar/weather environment set before start()
+    const prev = this.state;
     this.state = createIntroState(performance.now());
+    Object.assign(this.state, {
+      sunAlt: prev.sunAlt, sunAz: prev.sunAz,
+      targetSunAlt: prev.targetSunAlt, targetSunAz: prev.targetSunAz,
+      weatherKind: prev.weatherKind,
+      cloudCover: prev.cloudCover, targetCloudCover: prev.targetCloudCover,
+      weatherIntensity: prev.weatherIntensity, targetWeatherIntensity: prev.targetWeatherIntensity,
+      windSpeed: prev.windSpeed, targetWindSpeed: prev.targetWindSpeed,
+      dayK: prev.dayK,
+    });
     this.canvas.hidden = false;
     this.canvas.style.pointerEvents = 'auto';
     this.canvas.style.cursor = 'pointer';
@@ -167,13 +218,57 @@ export class WindowIntro {
     window.addEventListener('wheel', this._onSkip, { capture: true, passive: true });
     window.addEventListener('keydown', this._onKey, true);
     this.stage.style.transformOrigin = '50% 42%';
+    this.stage.style.willChange = 'transform';
     this.frame(0, performance.now());
   }
 
-  setReady({ ready, tilesReady, dayK } = {}) {
+  /** Update localized solar geometry and/or weather state (smoothly blended unless immediate=true). */
+  setEnvironment({ sunAlt, sunAz, weatherKind, cloudCover, intensity, windSpeed, immediate = false } = {}) {
+    const st = this.state;
+    if (Number.isFinite(sunAlt)) {
+      st.targetSunAlt = clamp(sunAlt, -90, 90);
+      if (immediate) st.sunAlt = st.targetSunAlt;
+      st.dayK = clamp((st.targetSunAlt + 8) / 14, 0, 1);
+    }
+    if (Number.isFinite(sunAz)) {
+      st.targetSunAz = ((sunAz % 360) + 360) % 360;
+      if (immediate) st.sunAz = st.targetSunAz;
+    }
+    if (weatherKind && WEATHER_KINDS.includes(weatherKind)) {
+      st.weatherKind = weatherKind;
+    }
+    if (Number.isFinite(cloudCover)) {
+      st.targetCloudCover = clamp(cloudCover, 0, 100);
+      if (immediate) st.cloudCover = st.targetCloudCover;
+    }
+    if (Number.isFinite(intensity)) {
+      st.targetWeatherIntensity = clamp(intensity, 0, 1);
+      if (immediate) st.weatherIntensity = st.targetWeatherIntensity;
+    }
+    if (Number.isFinite(windSpeed)) {
+      st.targetWindSpeed = Math.max(0, windSpeed);
+      if (immediate) st.windSpeed = st.targetWindSpeed;
+    }
+  }
+
+  setReady({ ready, tilesReady, dayK, sunAlt, sunAz, weather } = {}) {
     if (ready !== undefined) this.ready = !!ready;
     if (tilesReady !== undefined) this.tilesReady = !!tilesReady;
-    if (Number.isFinite(dayK)) this.state.dayK = clamp(dayK, 0, 1);
+    if (Number.isFinite(sunAlt) || Number.isFinite(sunAz) || weather) {
+      this.setEnvironment({
+        sunAlt,
+        sunAz,
+        weatherKind: weather?.kind,
+        cloudCover: weather?.cloudCover,
+        intensity: weather?.intensity,
+        windSpeed: weather?.windSpeed,
+      });
+    } else if (Number.isFinite(dayK)) {
+      const clamped = clamp(dayK, 0, 1);
+      this.state.dayK = clamped;
+      this.state.targetSunAlt = lerp(-18, 36, clamped);
+      if (this.state.clock === 0) this.state.sunAlt = this.state.targetSunAlt;
+    }
   }
 
   accelerate() {
@@ -183,7 +278,7 @@ export class WindowIntro {
 
   resize() {
     if (!this.active) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 1.75);
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.25);
     const w = Math.max(1, Math.round(window.innerWidth * dpr));
     const h = Math.max(1, Math.round(window.innerHeight * dpr));
     if (this.canvas.width !== w || this.canvas.height !== h) {
@@ -194,7 +289,7 @@ export class WindowIntro {
 
   get uiReveal() {
     if (!this.active) return 1;
-    return clamp((this.state.t - 0.70) / 0.28, 0, 1);
+    return clamp((this.state.t - 0.78) / 0.20, 0, 1);
   }
 
   finish() {
@@ -207,6 +302,7 @@ export class WindowIntro {
     this.stage.style.transform = '';
     this.stage.style.filter = '';
     this.stage.style.transformOrigin = '';
+    this.stage.style.willChange = '';
     this.canvas.hidden = true;
     this.canvas.style.pointerEvents = 'none';
     this.canvas.style.cursor = '';
@@ -218,91 +314,99 @@ export class WindowIntro {
   frame(dt, nowMs) {
     if (!this.active) return;
     const step = stepIntroClock(this.state, dt, { ready: this.ready, tilesReady: this.tilesReady, nowMs });
+    if (step.ascentP > 0) this.onAscend(step.ascentP);
     if (step.done) {
+      this.onAscend(1);
       this.finish();
       return;
     }
-    if (this.state.t >= 0.65 && this.canvas.style.pointerEvents !== 'none') {
+    if (this.state.t >= 0.62 && this.canvas.style.pointerEvents !== 'none') {
       this.canvas.style.pointerEvents = 'none';
       this.canvas.style.cursor = '';
     }
-    this.stage.style.transform = `scale(${step.stageScale.toFixed(4)})`;
-    this.stage.style.filter = step.stageBlur > 0.08 ? `blur(${step.stageBlur.toFixed(2)}px)` : '';
-    this._render(step.e, this.state.clock, this.state.skyFade, this.state.dayK);
+    this.stage.style.transform = `translateZ(0) scale(${step.stageScale.toFixed(4)})`;
+    this._render(step.pushE, step.ascentP, this.state.clock, this.state.skyFade);
   }
 
-  _render(e, time, skyFade, dayK) {
+  _render(pushE, ascentP, time, skyFade) {
     const c = this.ctx, w = this.canvas.width, h = this.canvas.height;
     if (!w || !h) return;
+    const st = this.state;
     const win = getWindowRect(w, h), s = h * 0.0018;
-    const warmth = lerp(1.0, 0.48, dayK); // full warm lamp at night, softer during daytime
+    const weather = {
+      kind: st.weatherKind,
+      cloudCover: st.cloudCover,
+      intensity: st.weatherIntensity,
+      windSpeed: st.windSpeed,
+    };
+    const profile = computeSolarProfile({
+      sunAlt: st.sunAlt,
+      sunAz: st.sunAz,
+      weatherKind: weather.kind,
+      cloudCover: weather.cloudCover,
+      intensity: weather.intensity,
+      windSpeed: weather.windSpeed,
+    });
+    const warmth = profile.lampWarmth;
+    const flash = stormFlashAmount(time, weather.kind);
     const haze = 1.0;
 
     c.clearRect(0, 0, w, h);
 
-    // Zero-latency subtle night sky backplate inside window until real Aladin sky is ready
-    if (skyFade < 0.995) {
-      const trBack = pushLayerTransform(2, e);
-      if (trBack.alpha > 0.005) {
-        c.save();
-        c.globalAlpha = (1 - skyFade) * trBack.alpha;
-        applyLayerTransform(c, w, h, trBack);
-        const bg = c.createLinearGradient(0, win.y, 0, win.y + win.h);
-        bg.addColorStop(0, rgbMix([5, 8, 16], [46, 86, 146], dayK));
-        bg.addColorStop(1, rgbMix([14, 21, 38], [134, 168, 206], dayK));
-        c.fillStyle = bg;
-        c.fillRect(win.x - 4, win.y - 4, win.w + 8, win.h + 8);
-        if (dayK < 0.4) {
-          const sa = 1 - dayK / 0.4;
-          for (const st of FALLBACK_STARS) {
-            const tw = 0.72 + 0.28 * Math.sin(time * 1.4 + st.ph);
-            c.fillStyle = `rgba(233,230,223,${(st.a * tw * sa).toFixed(3)})`;
-            c.beginPath();
-            c.arc(win.x + st.x * win.w, win.y + st.y * win.h * 0.85, st.r * s * 1.15, 0, Math.PI * 2);
-            c.fill();
-          }
-        }
-        c.restore();
-      }
+    // L0: Zero-latency localized sky backplate + solar corona bloom inside window
+    const trBack = pushLayerTransform(2, pushE);
+    if (trBack.alpha > 0.005) {
+      c.save();
+      c.globalAlpha = trBack.alpha;
+      applyLayerTransform(c, w, h, trBack);
+      drawSolarBackplate(c, win, s, time, profile, FALLBACK_STARS, skyFade, ascentP);
+      c.restore();
     }
 
-    // L1: Distant twilight/night rooftop skyline inside window
-    this._drawHorizon(c, w, h, win, e, time, haze, dayK);
+    // L1: Localized exterior weather (clouds, fog, rain streaks, snow, storm flashes) + distant rooftop skyline
+    this._drawHorizonAndWeather(c, w, h, win, s, pushE, ascentP, time, haze, profile, weather, flash);
 
-    // L2: Room wall cutout + sculpted window casement + angled French sashes + glass sheen & vignette
-    const trWin = pushLayerTransform(2, e);
+    // L2: Room wall cutout + sculpted window casement + angled French sashes + glass sheen & rain/frost
+    const trWin = pushLayerTransform(2, pushE);
     if (trWin.alpha > 0.005) {
       c.save();
       c.globalAlpha = trWin.alpha;
       applyLayerTransform(c, w, h, trWin);
 
-      fillWallAroundWindow(c, w, h, win, rgbMix([5, 7, 12], [20, 26, 38], dayK));
+      const wallCol = flash > 0.05 ? mixRgb(profile.wall, [90, 108, 138], flash * 0.35) : profile.wall;
+      fillWallAroundWindow(c, w, h, win, rgbCss(wallCol));
 
-      // Soft angled window glass sheen
+      // Soft angled window glass sheen (warmer in sunrise/sunset/daylight)
       const sheen = c.createLinearGradient(win.x, win.y, win.x + win.w, win.y + win.h);
-      sheen.addColorStop(0, `rgba(140, 175, 225, ${(0.09 * haze).toFixed(3)})`);
+      const sheenTop = profile.goldenK > 0.25 ? profile.sunColor : [140, 175, 225];
+      sheen.addColorStop(0, rgbCss(sheenTop, (0.09 + 0.05 * profile.sunlightStrength) * haze));
       sheen.addColorStop(0.45, 'rgba(140, 175, 225, 0)');
       sheen.addColorStop(1, `rgba(242, 184, 75, ${(0.06 * haze * warmth).toFixed(3)})`);
       c.fillStyle = sheen;
       c.fillRect(win.x, win.y, win.w, win.h);
 
-      // Subtle edge vignette around glass aperture
+      // Weather directly on the window glass (raindrops & sliding streaks in rain/storm, corner frost in snow)
+      drawGlassWeather(c, win, s, time, profile, weather, flash);
+
+      // Subtle edge vignette around glass aperture (softer during bright daytime)
       const vig = c.createRadialGradient(win.cx, win.cy, win.w * 0.26, win.cx, win.cy, win.w * 0.72);
       vig.addColorStop(0, 'rgba(5, 7, 11, 0)');
-      vig.addColorStop(1, `rgba(5, 7, 11, ${(0.34 * haze).toFixed(3)})`);
+      vig.addColorStop(1, `rgba(5, 7, 11, ${(lerp(0.34, 0.14, profile.roomLight) * haze).toFixed(3)})`);
       c.fillStyle = vig;
       c.fillRect(win.x, win.y, win.w, win.h);
 
       // Deep sculpted window casement bevels
       const bw = win.w * 0.028;
-      c.fillStyle = rgbMix([18, 24, 39], [46, 56, 74], dayK);
+      const caseCol = flash > 0.05 ? mixRgb(profile.casement, [160, 180, 214], flash * 0.4) : profile.casement;
+      const caseLit = flash > 0.05 ? mixRgb(profile.casementLit, [196, 214, 244], flash * 0.45) : profile.casementLit;
+      c.fillStyle = rgbCss(caseCol);
       c.fillRect(win.x - bw, win.y - bw, win.w + bw * 2, bw);
       c.fillRect(win.x - bw, win.y, bw, win.h);
-      c.fillStyle = rgbMix([24, 32, 51], [58, 70, 92], dayK);
+      c.fillStyle = rgbCss(caseLit);
       c.fillRect(win.x + win.w, win.y, bw, win.h);
 
       // Open French window sashes angled slightly inward
-      c.fillStyle = rgbMix([15, 21, 36], [38, 46, 62], dayK);
+      c.fillStyle = rgbCss(profile.sash);
       c.beginPath();
       c.moveTo(win.x, win.y);
       c.lineTo(win.x + win.w * 0.075, win.y + win.h * 0.035);
@@ -319,36 +423,46 @@ export class WindowIntro {
       c.closePath();
       c.fill();
 
-      c.fillStyle = `rgba(242, 184, 75, ${(0.32 * warmth).toFixed(3)})`;
+      const rimCol = profile.sunlightStrength > 0.35 ? profile.sunColor : [242, 184, 75];
+      const rimA = Math.max(0.32 * warmth, 0.48 * profile.sunlightStrength);
+      c.fillStyle = rgbCss(rimCol, rimA);
       c.fillRect(win.x + win.w * 0.925, win.y + win.h * 0.035, Math.max(2, bw * 0.2), win.h * 0.93);
       c.restore();
     }
 
-    // L3: Volumetric lamp glow + cutout sill props (ivy, lantern, telescope, cat)
-    const trSill = pushLayerTransform(3, e);
+    // L3: Volumetric lamp glow + sunbeams + cutout sill props (ivy, lantern, telescope, cat)
+    const trSill = pushLayerTransform(3, pushE);
     if (trSill.alpha > 0.005) {
       c.save();
       c.globalAlpha = trSill.alpha;
       applyLayerTransform(c, w, h, trSill);
 
+      // Angled sun shafts & floating dust motes streaming in during sunny/golden-hour weather
+      drawSunbeamsAndMotes(c, w, h, win, s, time, profile);
+
       const sillY = win.y + win.h, sillX = win.x - win.w * 0.14, sillW = win.w * 1.28;
 
-      const cone = c.createRadialGradient(
-        win.x + win.w * 0.04, sillY - 60 * s, 8 * s,
-        win.x + win.w * 0.18, sillY - 10 * s, win.w * 0.52
-      );
-      cone.addColorStop(0, `rgba(242, 184, 75, ${(0.38 * warmth).toFixed(3)})`);
-      cone.addColorStop(0.45, `rgba(242, 184, 75, ${(0.12 * warmth).toFixed(3)})`);
-      cone.addColorStop(1, 'rgba(242, 184, 75, 0)');
-      c.fillStyle = cone;
-      c.fillRect(sillX, sillY - 220 * s, sillW, 280 * s);
+      if (warmth > 0.12) {
+        const cone = c.createRadialGradient(
+          win.x + win.w * 0.04, sillY - 60 * s, 8 * s,
+          win.x + win.w * 0.18, sillY - 10 * s, win.w * 0.52
+        );
+        cone.addColorStop(0, `rgba(242, 184, 75, ${(0.38 * warmth).toFixed(3)})`);
+        cone.addColorStop(0.45, `rgba(242, 184, 75, ${(0.12 * warmth).toFixed(3)})`);
+        cone.addColorStop(1, 'rgba(242, 184, 75, 0)');
+        c.fillStyle = cone;
+        c.fillRect(sillX, sillY - 220 * s, sillW, 280 * s);
+      }
 
-      // Trailing ivy plant swaying softly from top-right
-      const vineX = win.x + win.w * 0.88, sway = Math.sin(time * 1.3) * 8 * s;
-      c.fillStyle = '#152524';
+      // Trailing ivy plant swaying with local wind speed
+      const vineX = win.x + win.w * 0.88;
+      const sway = Math.sin(time * (1.15 + 0.55 * profile.windFactor)) * (6 + 5.5 * profile.windFactor) * s;
+      const ivyFill = rgbCss(mixRgb([21, 37, 36], [42, 74, 58], profile.roomLight));
+      const ivyStem = rgbCss(mixRgb([27, 49, 46], [52, 88, 66], profile.roomLight));
+      c.fillStyle = ivyFill;
       for (let v = 0; v < 3; v++) {
         const vx0 = vineX + (v - 1) * 18 * s, len = (75 + v * 28) * s;
-        c.strokeStyle = '#1B312E';
+        c.strokeStyle = ivyStem;
         c.lineWidth = 2.2 * s;
         c.beginPath();
         c.moveTo(vx0, win.y);
@@ -362,17 +476,19 @@ export class WindowIntro {
         }
       }
 
-      // Warm glowing observatory lantern on left sill
+      // Observatory lantern on left sill (glowing warmly at night/rain/twilight, soft sunlit glass in clear daytime)
       const lx = win.x + win.w * 0.09;
-      c.fillStyle = '#1C2232';
+      c.fillStyle = rgbCss(mixRgb([28, 34, 50], [56, 62, 76], profile.roomLight));
       c.beginPath();
       c.roundRect(lx - 18 * s, sillY - 62 * s, 36 * s, 62 * s, 6 * s);
       c.fill();
-      c.fillStyle = `rgba(242, 184, 75, ${(0.5 + 0.5 * warmth).toFixed(3)})`;
+      c.fillStyle = warmth > 0.22
+        ? `rgba(242, 184, 75, ${(0.35 + 0.65 * warmth).toFixed(3)})`
+        : rgbCss(mixRgb([165, 194, 224], profile.sunColor, 0.35), 0.55);
       c.beginPath();
       c.roundRect(lx - 11 * s, sillY - 50 * s, 22 * s, 36 * s, 4 * s);
       c.fill();
-      c.fillStyle = '#141926';
+      c.fillStyle = rgbCss(mixRgb([20, 25, 38], [46, 52, 66], profile.roomLight));
       c.beginPath();
       c.moveTo(lx - 22 * s, sillY - 60 * s);
       c.lineTo(lx, sillY - 78 * s);
@@ -382,26 +498,28 @@ export class WindowIntro {
 
       // Silhouette telescope on right-center sill
       const tx = win.x + win.w * 0.70;
+      const rimLight = profile.sunlightStrength > 0.35 ? profile.sunColor : [242, 184, 75];
+      const rimStrength = Math.max(warmth, profile.sunlightStrength * 0.9);
       c.save();
       c.translate(tx, sillY);
-      c.fillStyle = '#0B0F1A';
+      c.fillStyle = rgbCss(mixRgb([11, 15, 26], [30, 36, 50], profile.roomLight));
       c.beginPath();
       c.moveTo(-26 * s, 0); c.lineTo(-4 * s, -54 * s); c.lineTo(4 * s, -54 * s); c.lineTo(-18 * s, 0);
       c.moveTo(26 * s, 0); c.lineTo(4 * s, -54 * s); c.lineTo(-4 * s, -54 * s); c.lineTo(18 * s, 0);
       c.fill();
       c.translate(0, -60 * s);
       c.rotate(-2.55);
-      c.fillStyle = '#131A2C';
+      c.fillStyle = rgbCss(mixRgb([19, 26, 44], [44, 52, 68], profile.roomLight));
       c.beginPath();
       c.roundRect(-34 * s, -10 * s, 128 * s, 20 * s, 6 * s);
       c.fill();
-      c.fillStyle = `rgba(242, 184, 75, ${(0.65 * warmth).toFixed(3)})`;
+      c.fillStyle = rgbCss(rimLight, 0.65 * rimStrength);
       c.fillRect(-20 * s, 7 * s, 108 * s, 3 * s);
       c.restore();
 
-      // Perched cat silhouette on right sill facing the stars
+      // Perched cat silhouette on right sill facing the sky
       const cx = win.x + win.w * 0.83;
-      c.fillStyle = '#090C14';
+      c.fillStyle = rgbCss(mixRgb([9, 12, 20], [26, 30, 42], profile.roomLight));
       c.beginPath();
       c.ellipse(cx, sillY - 24 * s, 20 * s, 28 * s, 0.1, 0, Math.PI * 2);
       c.fill();
@@ -412,35 +530,45 @@ export class WindowIntro {
       c.moveTo(cx - 16 * s, sillY - 63 * s); c.lineTo(cx - 17 * s, sillY - 80 * s); c.lineTo(cx - 5 * s, sillY - 68 * s);
       c.moveTo(cx + 8 * s, sillY - 63 * s); c.lineTo(cx + 11 * s, sillY - 79 * s); c.lineTo(cx, sillY - 68 * s);
       c.fill();
-      c.strokeStyle = `rgba(242, 184, 75, ${(0.7 * warmth).toFixed(3)})`;
+      c.strokeStyle = rgbCss(rimLight, 0.7 * rimStrength);
       c.lineWidth = 2.2 * s;
       c.beginPath();
       c.arc(cx - 4 * s, sillY - 56 * s, 14 * s, Math.PI * 0.7, Math.PI * 1.35);
       c.stroke();
 
-      // Solid wooden sill plane with warm top reflection gradient
+      // Solid wooden sill plane with warm/sunlit top reflection gradient (plus snow dust or wet sheen)
       const sillGrad = c.createLinearGradient(sillX, sillY, sillX + sillW, sillY);
-      sillGrad.addColorStop(0, '#2B221D');
-      sillGrad.addColorStop(0.35, '#1D1B24');
-      sillGrad.addColorStop(1, '#0F131E');
+      sillGrad.addColorStop(0, rgbCss(mixRgb([43, 34, 29], [96, 78, 66], profile.roomLight)));
+      sillGrad.addColorStop(0.35, rgbCss(mixRgb([29, 27, 36], [76, 68, 66], profile.roomLight)));
+      sillGrad.addColorStop(1, rgbCss(mixRgb([15, 19, 30], [52, 54, 64], profile.roomLight)));
       c.fillStyle = sillGrad;
       c.fillRect(sillX, sillY, sillW, h * 0.055);
-      c.fillStyle = `rgba(242, 184, 75, ${(0.48 * warmth).toFixed(3)})`;
-      c.fillRect(sillX, sillY, sillW * 0.55, 2.5 * s);
+      c.fillStyle = rgbCss(rimLight, 0.48 * rimStrength);
+      c.fillRect(sillX, sillY, sillW * (0.55 + 0.35 * profile.sunlightStrength), 2.5 * s);
+
+      if (weather.kind === 'snow') {
+        c.fillStyle = `rgba(232, 240, 250, ${(0.35 + 0.25 * profile.dayK).toFixed(3)})`;
+        c.beginPath();
+        c.ellipse(win.x + win.w * 0.38, sillY + 1 * s, win.w * 0.26, 4.5 * s, 0, 0, Math.PI * 2);
+        c.fill();
+      } else if (weather.kind === 'rain' || weather.kind === 'storm') {
+        c.fillStyle = `rgba(176, 206, 238, ${(0.22 + 0.14 * profile.dayK + 0.2 * flash).toFixed(3)})`;
+        c.fillRect(win.x, sillY, win.w, 3.2 * s);
+      }
       c.restore();
     }
 
     // L4: Foreground Study Desk + Seated Person + Laptop + Steaming Coffee + Notebook
-    this._drawDeskAndPerson(c, w, h, win, e, time, warmth);
+    this._drawDeskAndPerson(c, w, h, win, pushE, time, profile);
 
-    // L5: Deepest Foreground Curtain Drapes
-    const trRoom = pushLayerTransform(5, e);
+    // L5: Deepest Foreground Curtain Drapes (swaying with local wind)
+    const trRoom = pushLayerTransform(5, pushE);
     if (trRoom.alpha > 0.005) {
       c.save();
       c.globalAlpha = trRoom.alpha;
       applyLayerTransform(c, w, h, trRoom);
-      const sway = Math.sin(time * 0.9) * w * 0.005;
-      c.fillStyle = rgbMix([7, 9, 16], [18, 22, 32], dayK);
+      const sway = Math.sin(time * (0.85 + 0.35 * profile.windFactor)) * w * (0.004 + 0.003 * profile.windFactor);
+      c.fillStyle = rgbCss(profile.curtain);
       c.beginPath();
       c.moveTo(-w * 0.2, -h * 0.2);
       c.lineTo(win.x + win.w * 0.04, -h * 0.2);
@@ -458,24 +586,33 @@ export class WindowIntro {
       c.fill();
       c.restore();
     }
+
+    // Ascent above the atmosphere: high-altitude limb & parting clouds sweeping downward into space
+    drawAscentAtmosphere(c, w, h, time, profile, weather, ascentP);
   }
 
-  _drawHorizon(c, w, h, win, e, time, haze, dayK) {
-    const tr = pushLayerTransform(1, e);
+  _drawHorizonAndWeather(c, w, h, win, s, pushE, ascentP, time, haze, profile, weather, flash) {
+    const tr = pushLayerTransform(1, pushE);
     if (tr.alpha <= 0.005) return;
     c.save();
     c.globalAlpha = tr.alpha;
     applyLayerTransform(c, w, h, tr);
 
-    const baseY = win.y + win.h + h * 0.03;
+    // Exterior weather (clouds, fog, rain streaks, snow, storm flash)
+    drawExteriorWeather(c, w, h, win, s, time, profile, weather, { ascentP, flash });
+
+    const dropY = ascentP * h * 0.45;
+    const baseY = win.y + win.h + h * 0.03 + dropY;
     const mistGrad = c.createLinearGradient(0, baseY - h * 0.22, 0, baseY);
-    mistGrad.addColorStop(0, 'rgba(20, 28, 46, 0)');
-    mistGrad.addColorStop(1, `rgba(${Math.round(lerp(28, 120, dayK))}, ${Math.round(lerp(38, 148, dayK))}, ${Math.round(lerp(60, 186, dayK))}, ${(0.42 * haze + 0.14).toFixed(3)})`);
+    mistGrad.addColorStop(0, rgbCss(profile.skyHor, 0));
+    const mistAlpha = clamp((0.40 * haze + 0.14 + (weather.kind === 'fog' ? 0.28 : 0)) * (1 - ascentP * 0.9), 0, 0.85);
+    mistGrad.addColorStop(1, rgbCss(mixRgb([28, 38, 60], profile.skyHor, Math.max(profile.dayK, profile.goldenK * 0.8)), mistAlpha));
     c.fillStyle = mistGrad;
     c.fillRect(win.x - w * 0.2, baseY - h * 0.22, win.w + w * 0.4, h * 0.25);
 
-    const bldgCol = rgbMix([10, 14, 24], [38, 48, 66], dayK);
-    const winLights = 1 - dayK * 0.8;
+    const bldgCol = rgbCss(flash > 0.05 ? mixRgb(profile.building, [120, 138, 168], flash * 0.35) : profile.building);
+    const winLights = clamp(1 - profile.dayK * (1 - profile.gloom * 0.45) * 0.88, 0, 1) * (weather.kind === 'fog' ? 0.55 : 1);
+    const warmWins = [], coolWins = [];
     for (const b of BUILDINGS) {
       const bx = win.x - win.w * 0.12 + b.x * (win.w * 1.24);
       const bw = b.w * win.w * 1.15;
@@ -485,6 +622,10 @@ export class WindowIntro {
       c.fillStyle = bldgCol;
       c.fillRect(bx, by, bw, bh + h * 0.1);
 
+      if (weather.kind === 'snow') {
+        c.fillStyle = `rgba(226, 236, 248, ${(0.42 + 0.32 * profile.dayK).toFixed(3)})`;
+        c.fillRect(bx, by - 1.2 * s, bw, Math.max(2, 2.8 * s));
+      }
       if (b.hasDome) {
         c.beginPath();
         c.arc(bx + bw * 0.5, by, bw * 0.34, Math.PI, 0);
@@ -504,45 +645,63 @@ export class WindowIntro {
           c.fillRect(tx - dot * 0.5, by - th - dot * 0.5, dot, dot);
         }
       }
-      if (winLights > 0.05) {
-        const sz = Math.max(1.6, w * 0.002);
+      if (winLights > 0.06) {
         for (const wn of b.wins) {
-          const wx = bx + wn.rx * bw, wy = by + wn.ry * bh * 0.85;
-          const flicker = 0.72 + 0.28 * Math.sin(time * 1.1 + wn.phase);
-          c.fillStyle = wn.warm
-            ? `rgba(242, 184, 75, ${(0.55 * flicker * winLights).toFixed(3)})`
-            : `rgba(175, 198, 232, ${(0.35 * flicker * winLights).toFixed(3)})`;
-          c.fillRect(wx, wy, sz, sz);
+          (wn.warm ? warmWins : coolWins).push(bx + wn.rx * bw, by + wn.ry * bh * 0.85);
         }
       }
+    }
+    // Batched city window fills (2 passes instead of ~150 fillStyle switches per frame)
+    if (winLights > 0.06) {
+      const sz = Math.max(1.6, w * 0.002);
+      const flick = 0.84 + 0.16 * Math.sin(time * 1.1);
+      if (warmWins.length) {
+        c.fillStyle = `rgba(242, 184, 75, ${(0.52 * flick * winLights).toFixed(3)})`;
+        for (let i = 0; i < warmWins.length; i += 2) c.fillRect(warmWins[i], warmWins[i + 1], sz, sz);
+      }
+      if (coolWins.length) {
+        c.fillStyle = `rgba(175, 198, 232, ${(0.34 * flick * winLights).toFixed(3)})`;
+        for (let i = 0; i < coolWins.length; i += 2) c.fillRect(coolWins[i], coolWins[i + 1], sz, sz);
+      }
+    }
+    // Foreground fog plumes rolling directly in front of the rooftops & window ledge
+    if (weather.kind === 'fog') {
+      drawFogLayer(c, w, h, win, time, profile, weather, { front: true, ascentP });
     }
     c.restore();
   }
 
-  _drawDeskAndPerson(c, w, h, win, e, time, warmth) {
-    const tr = pushLayerTransform(4, e);
+  _drawDeskAndPerson(c, w, h, win, pushE, time, profile) {
+    const tr = pushLayerTransform(4, pushE);
     if (tr.alpha <= 0.005) return;
     c.save();
     c.globalAlpha = tr.alpha;
     applyLayerTransform(c, w, h, tr);
 
+    const warmth = profile.lampWarmth;
+    const rl = profile.roomLight;
+    const sunRim = profile.sunlightStrength;
+    const keyRimCol = sunRim > 0.35 ? profile.sunColor : [242, 184, 75];
+    const keyRimStrength = Math.max(warmth, sunRim * 0.9);
+    const lapVis = lerp(1.0, 0.48, rl);
+
     const deskY = win.y + win.h + h * 0.07, s = h * 0.0018;
     const deskLeft = -w * 0.2, deskW = w * 1.4;
     const breathe = Math.sin(time * 1.45) * 1.7 * s;
-    const lapFlicker = 0.93 + 0.07 * Math.sin(time * 2.3) * Math.cos(time * 0.85);
+    const lapFlicker = (0.93 + 0.07 * Math.sin(time * 2.3) * Math.cos(time * 0.85)) * lapVis;
     const px = win.x + win.w * 0.24, lapX = win.x + win.w * 0.455, mugX = win.x + win.w * 0.605;
 
     // 1. Foreground Study Desk Surface
     const deskGrad = c.createLinearGradient(win.x - w * 0.1, deskY, win.x + win.w * 1.1, deskY + h * 0.2);
-    deskGrad.addColorStop(0, '#221A17');
-    deskGrad.addColorStop(0.32, '#141724');
-    deskGrad.addColorStop(0.62, '#101522');
-    deskGrad.addColorStop(1, '#090C14');
+    deskGrad.addColorStop(0, rgbCss(mixRgb([34, 26, 23], [82, 68, 58], rl)));
+    deskGrad.addColorStop(0.32, rgbCss(mixRgb([20, 23, 36], [58, 56, 62], rl)));
+    deskGrad.addColorStop(0.62, rgbCss(mixRgb([16, 21, 34], [48, 50, 60], rl)));
+    deskGrad.addColorStop(1, rgbCss(mixRgb([9, 12, 20], [34, 38, 48], rl)));
     c.fillStyle = deskGrad;
     c.fillRect(deskLeft, deskY, deskW, h * 0.45);
 
-    c.fillStyle = `rgba(242, 184, 75, ${(0.42 * warmth).toFixed(3)})`;
-    c.fillRect(deskLeft, deskY, win.x + win.w * 0.36 - deskLeft, 2.2 * s);
+    c.fillStyle = rgbCss(keyRimCol, 0.42 * keyRimStrength);
+    c.fillRect(deskLeft, deskY, win.x + win.w * (0.36 + 0.36 * sunRim) - deskLeft, 2.2 * s);
     const deskBlue = c.createLinearGradient(lapX - 90 * s, deskY, lapX + 85 * s, deskY);
     deskBlue.addColorStop(0, 'rgba(138, 184, 245, 0)');
     deskBlue.addColorStop(0.5, `rgba(155, 200, 255, ${(0.38 * lapFlicker).toFixed(3)})`);
@@ -559,7 +718,7 @@ export class WindowIntro {
     c.fillRect(px - 80 * s, deskY - 190 * s, 320 * s, 210 * s);
 
     // 3. Cozy Study Chair Back
-    c.fillStyle = '#070A12';
+    c.fillStyle = rgbCss(mixRgb([7, 10, 18], [26, 30, 42], rl));
     c.beginPath();
     c.moveTo(px - 66 * s, deskY + 95 * s);
     c.quadraticCurveTo(px - 74 * s, deskY + 8 * s, px - 56 * s, deskY - 34 * s);
@@ -567,18 +726,18 @@ export class WindowIntro {
     c.lineTo(px - 26 * s, deskY + 95 * s);
     c.closePath();
     c.fill();
-    c.strokeStyle = `rgba(242, 184, 75, ${(0.42 * warmth).toFixed(3)})`;
+    c.strokeStyle = rgbCss(keyRimCol, 0.42 * keyRimStrength);
     c.lineWidth = 2.0 * s;
     c.beginPath();
     c.moveTo(px - 66 * s, deskY + 38 * s);
     c.quadraticCurveTo(px - 72 * s, deskY + 4 * s, px - 56 * s, deskY - 34 * s);
     c.stroke();
 
-    // 4. Seated Person (3/4 back-side view looking up & out at the stars)
+    // 4. Seated Person (3/4 back-side view looking up & out at the sky)
     c.save();
     c.translate(px, deskY);
 
-    c.fillStyle = '#0E1422';
+    c.fillStyle = rgbCss(mixRgb([14, 20, 34], [38, 46, 62], rl));
     c.beginPath();
     c.moveTo(14 * s, -20 * s + breathe * 0.5);
     c.quadraticCurveTo(48 * s, -16 * s, 72 * s, -4 * s);
@@ -594,7 +753,7 @@ export class WindowIntro {
     c.stroke();
 
     // Torso / Cozy Oversized Hoodie
-    c.fillStyle = '#0B101C';
+    c.fillStyle = rgbCss(mixRgb([11, 16, 28], [34, 42, 58], rl));
     c.beginPath();
     c.moveTo(-46 * s, 95 * s);
     c.quadraticCurveTo(-50 * s, 10 * s, -36 * s, -42 * s + breathe);
@@ -605,7 +764,7 @@ export class WindowIntro {
     c.fill();
 
     // Draped hoodie collar
-    c.fillStyle = '#12192B';
+    c.fillStyle = rgbCss(mixRgb([18, 25, 43], [46, 56, 74], rl));
     c.beginPath();
     c.moveTo(-30 * s, -54 * s + breathe);
     c.quadraticCurveTo(-16 * s, -74 * s + breathe, 6 * s, -69 * s + breathe);
@@ -614,8 +773,8 @@ export class WindowIntro {
     c.closePath();
     c.fill();
 
-    // Warm amber rim-light along left back & shoulder
-    c.strokeStyle = `rgba(242, 184, 75, ${(0.72 * warmth).toFixed(3)})`;
+    // Warm amber / sunlight rim-light along left back & shoulder
+    c.strokeStyle = rgbCss(keyRimCol, 0.72 * keyRimStrength);
     c.lineWidth = 2.6 * s;
     c.lineCap = 'round';
     c.beginPath();
@@ -624,8 +783,8 @@ export class WindowIntro {
     c.quadraticCurveTo(-26 * s, -62 * s + breathe, -12 * s, -68 * s + breathe);
     c.stroke();
 
-    // Cool blue laptop rim-light along front chest
-    c.strokeStyle = `rgba(155, 200, 255, ${(0.58 * lapFlicker).toFixed(3)})`;
+    // Cool blue laptop / daylight rim-light along front chest
+    c.strokeStyle = sunRim > 0.4 ? rgbCss(profile.sunColor, 0.55 * sunRim) : `rgba(155, 200, 255, ${(0.58 * lapFlicker).toFixed(3)})`;
     c.lineWidth = 2.2 * s;
     c.beginPath();
     c.moveTo(16 * s, -62 * s + breathe);
@@ -633,7 +792,7 @@ export class WindowIntro {
     c.stroke();
 
     // Near arm resting casually along desk edge
-    c.fillStyle = '#090D17';
+    c.fillStyle = rgbCss(mixRgb([9, 13, 23], [28, 34, 48], rl));
     c.beginPath();
     c.moveTo(-26 * s, -34 * s + breathe * 0.7);
     c.quadraticCurveTo(-34 * s, 2 * s, -6 * s, 14 * s);
@@ -647,7 +806,7 @@ export class WindowIntro {
     // Neck & upturned head gazing out the window
     c.save();
     c.translate(4 * s, -68 * s + breathe);
-    c.fillStyle = '#151A28';
+    c.fillStyle = rgbCss(mixRgb([21, 26, 40], [52, 54, 66], rl));
     c.beginPath();
     c.moveTo(-8 * s, 4 * s); c.lineTo(-4 * s, -16 * s); c.lineTo(10 * s, -14 * s); c.lineTo(9 * s, 5 * s);
     c.closePath();
@@ -655,7 +814,7 @@ export class WindowIntro {
 
     c.translate(4 * s, -28 * s);
     c.rotate(-0.24);
-    c.fillStyle = '#181E2E';
+    c.fillStyle = rgbCss(mixRgb([24, 30, 46], [58, 60, 72], rl));
     c.beginPath();
     c.arc(0, 0, 17 * s, 0, Math.PI * 2);
     c.fill();
@@ -665,7 +824,7 @@ export class WindowIntro {
     c.closePath();
     c.fill();
 
-    c.strokeStyle = `rgba(186, 218, 255, ${(0.72 * lapFlicker).toFixed(3)})`;
+    c.strokeStyle = sunRim > 0.35 ? rgbCss(profile.sunColor, 0.72 * sunRim) : `rgba(186, 218, 255, ${(0.72 * lapFlicker).toFixed(3)})`;
     c.lineWidth = 2.1 * s;
     c.lineJoin = 'round';
     c.beginPath();
@@ -673,7 +832,7 @@ export class WindowIntro {
     c.quadraticCurveTo(16.5 * s, 8.5 * s, 11 * s, 12.5 * s);
     c.stroke();
 
-    c.fillStyle = '#090C16';
+    c.fillStyle = rgbCss(mixRgb([9, 12, 22], [24, 28, 38], rl));
     c.beginPath();
     c.arc(-3 * s, -2 * s, 18.5 * s, Math.PI * 0.45, Math.PI * 1.88);
     c.quadraticCurveTo(15 * s, -17 * s, 17 * s, -10 * s);
@@ -683,7 +842,7 @@ export class WindowIntro {
     c.closePath();
     c.fill();
 
-    c.strokeStyle = `rgba(242, 184, 75, ${(0.8 * warmth).toFixed(3)})`;
+    c.strokeStyle = rgbCss(keyRimCol, 0.8 * keyRimStrength);
     c.lineWidth = 2.4 * s;
     c.beginPath();
     c.arc(-3 * s, -2 * s, 18.5 * s, Math.PI * 0.72, Math.PI * 1.48);
@@ -699,7 +858,7 @@ export class WindowIntro {
     c.ellipse(2 * s, 2 * s, 46 * s, 6 * s, 0, 0, Math.PI * 2);
     c.fill();
 
-    c.fillStyle = '#1B2234';
+    c.fillStyle = rgbCss(mixRgb([27, 34, 52], [58, 66, 82], rl));
     c.beginPath();
     c.moveTo(-40 * s, 2 * s); c.lineTo(36 * s, 2 * s); c.lineTo(42 * s, -4 * s); c.lineTo(-32 * s, -4 * s);
     c.closePath();
@@ -710,7 +869,7 @@ export class WindowIntro {
     c.beginPath();
     c.moveTo(30 * s, -4 * s); c.lineTo(46 * s, -56 * s); c.lineTo(54 * s, -54 * s); c.lineTo(38 * s, -2 * s);
     c.closePath();
-    c.fillStyle = '#111726';
+    c.fillStyle = rgbCss(mixRgb([17, 23, 38], [44, 52, 68], rl));
     c.fill();
 
     c.strokeStyle = `rgba(205, 232, 255, ${(0.9 * lapFlicker).toFixed(3)})`;
@@ -721,7 +880,7 @@ export class WindowIntro {
     c.lineTo(46 * s, -55 * s);
     c.stroke();
 
-    c.strokeStyle = `rgba(242, 184, 75, ${(0.38 * warmth).toFixed(3)})`;
+    c.strokeStyle = rgbCss(keyRimCol, 0.38 * keyRimStrength);
     c.lineWidth = 1.4 * s;
     c.beginPath();
     c.moveTo(46 * s, -56 * s);
@@ -736,21 +895,21 @@ export class WindowIntro {
     c.beginPath();
     c.ellipse(0, 3 * s, 21 * s, 4.5 * s, 0, 0, Math.PI * 2);
     c.fill();
-    c.fillStyle = '#2A2220';
+    c.fillStyle = rgbCss(mixRgb([42, 34, 32], [74, 60, 54], rl));
     c.beginPath();
     c.ellipse(0, 1 * s, 18 * s, 3.8 * s, 0, 0, Math.PI * 2);
     c.fill();
 
-    c.strokeStyle = '#293044';
+    c.strokeStyle = rgbCss(mixRgb([41, 48, 68], [72, 78, 94], rl));
     c.lineWidth = 4.2 * s;
     c.beginPath();
     c.arc(13 * s, -15 * s, 8 * s, -Math.PI * 0.45, Math.PI * 0.45);
     c.stroke();
 
     const mugGrad = c.createLinearGradient(-13 * s, 0, 13 * s, 0);
-    mugGrad.addColorStop(0, '#362D2A');
-    mugGrad.addColorStop(0.4, '#242938');
-    mugGrad.addColorStop(1, '#141926');
+    mugGrad.addColorStop(0, rgbCss(mixRgb([54, 45, 42], [96, 82, 74], rl)));
+    mugGrad.addColorStop(0.4, rgbCss(mixRgb([36, 41, 56], [68, 72, 86], rl)));
+    mugGrad.addColorStop(1, rgbCss(mixRgb([20, 25, 38], [46, 52, 66], rl)));
     c.fillStyle = mugGrad;
     c.beginPath();
     c.roundRect(-13 * s, -29 * s, 26 * s, 30 * s, [3 * s, 3 * s, 7 * s, 7 * s]);
@@ -760,7 +919,7 @@ export class WindowIntro {
     c.beginPath();
     c.ellipse(0, -29 * s, 13 * s, 3.2 * s, 0, 0, Math.PI * 2);
     c.fill();
-    c.fillStyle = `rgba(242, 184, 75, ${(0.55 * warmth).toFixed(3)})`;
+    c.fillStyle = rgbCss(keyRimCol, 0.55 * keyRimStrength);
     c.fillRect(-12 * s, -25 * s, 2.6 * s, 22 * s);
     c.strokeStyle = 'rgba(233, 230, 223, 0.35)';
     c.lineWidth = 1.4 * s;
@@ -786,7 +945,7 @@ export class WindowIntro {
 
     // 7. Small Notebook & Brass Pen on right desk edge
     const nbX = win.x + win.w * 0.77;
-    c.fillStyle = '#151B2B';
+    c.fillStyle = rgbCss(mixRgb([21, 27, 43], [52, 58, 74], rl));
     c.beginPath();
     c.moveTo(nbX - 28 * s, deskY + 12 * s);
     c.lineTo(nbX + 24 * s, deskY + 6 * s);
@@ -794,13 +953,12 @@ export class WindowIntro {
     c.lineTo(nbX - 18 * s, deskY + 30 * s);
     c.closePath();
     c.fill();
-    c.strokeStyle = `rgba(242, 184, 75, ${(0.55 * warmth).toFixed(3)})`;
+    c.strokeStyle = rgbCss(keyRimCol, 0.55 * keyRimStrength);
     c.lineWidth = 2.0 * s;
     c.beginPath();
     c.moveTo(nbX - 10 * s, deskY + 18 * s);
-    c.lineTo(nbX + 26 * s, deskY + 10 * s);
+    c.lineTo(nbX + 20 * s, deskY + 14 * s);
     c.stroke();
-
     c.restore();
   }
 }

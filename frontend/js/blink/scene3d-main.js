@@ -1,5 +1,7 @@
 // Page controller for scene3d.html: URL parsing, parallel Gaia/objects loading, HUD, layers, time bar & hand-off.
-import { getScene3D, getObjects, getCoverage } from '../api.js';
+import { getScene3D, getObjects, getCoverage, searchLocal, searchRemote, searchPlace, resolve } from '../api.js';
+import { propagate } from '../wcs.js';
+import { SearchController, resultSub, selectParams } from './search-box.js';
 import { clockText } from './skyclock.js';
 import { TimeBar, statusSegments } from './timebar.js';
 import { Requerier, requeryStatus } from './scene3d-requery.js';
@@ -13,17 +15,23 @@ import { fmtRA, fmtDec, fmtDeg, separation } from './util.js';
 import { MSG_READY, MSG_BACK, MSG_PATCH, isEmbeddedWindow, postToParent } from './scene3d-bridge.js';
 
 const $ = (id) => document.getElementById(id), HELP_KEY = 'scene3d-help-seen', HUD_KEY = 'scene3d-hud-open', SNAP_KEY = 'scene3d-enter-snap';
-const LEAVE_FOV = 4, INTRO_WAIT_MS = 1500, SNAP_MAX_AGE_MS = 30000, HINT_IDLE_MS = 6000, MJD0 = 2400000.5;
-const SMALL_KINDS = ['dwarf_planet', 'asteroid', 'comet'], LAYER_GROUPS = [['sky', 'Sky'], ['solar', 'Solar system'], ['beyond', 'Beyond the Solar system']];
+const LEAVE_FOV = 4, INTRO_WAIT_MS = 1500, SNAP_MAX_AGE_MS = 30000, HINT_IDLE_MS = 6000, MJD0 = 2400000.5, REF_EPOCH = 2026.0;
+const SMALL_KINDS = ['dwarf_planet', 'asteroid', 'comet'], LOCAL_KINDS = ['sun', 'planet', 'moon', 'star', 'exoplanet', 'cluster', 'nebula', 'black_hole', 'galaxy'];
+const SMALL_KINDS_PARAM = SMALL_KINDS.join(','), LOCAL_KINDS_PARAM = LOCAL_KINDS.join(',');
+const QUICK_DESTS = ['Sun', 'Mars', 'Jupiter', 'Saturn', 'Neptune', 'Sirius', 'Orion Nebula', 'Andromeda Galaxy', 'Sagittarius A*', 'TRAPPIST-1 e'];
+const LAYER_GROUPS = [['sky', 'Sky'], ['solar', 'Solar system'], ['beyond', 'Beyond the Solar system']];
 const MW_CREDIT = { dataset: 'milkyway', text: 'Milky Way glow: NASA/GSFC SVS, from Gaia DR2', shared: ['gaia'], credit: 'NASA/GSFC Scientific Visualization Studio', licenceName: null, licence: null, href: 'https://svs.gsfc.nasa.gov/4851' };
+const atRefEpoch = (r, d, pmra, pmdec, epoch = 2000) => (!pmra && !pmdec ? { ra: r, dec: d } : ((p) => ({ ra: +p.ra.toFixed(7), dec: +p.dec.toFixed(7) }))(propagate(r, d, pmra, pmdec, epoch, REF_EPOCH)));
+const isEditable = (el) => !!el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
 
 const q = new URLSearchParams(location.search), num = (k) => { const v = q.get(k); return v === null || v.trim() === '' ? NaN : Number(v); };
-const ra = Number.isFinite(num('ra')) ? ((num('ra') % 360) + 360) % 360 : 83.82, dec = Number.isFinite(num('dec')) && Math.abs(num('dec')) <= 90 ? num('dec') : -5.39;
+let ra = Number.isFinite(num('ra')) ? ((num('ra') % 360) + 360) % 360 : 83.82, dec = Number.isFinite(num('dec')) && Math.abs(num('dec')) <= 90 ? num('dec') : -5.39;
 const radius = Number.isFinite(num('radius')) && num('radius') > 0 ? Math.min(5, Math.max(0.1, num('radius'))) : 3, mjd = Number.isFinite(num('mjd')) ? num('mjd') : undefined;
 const width = Number.isFinite(num('width')) && num('width') > 0 && num('width') <= 3.5 ? num('width') : null, band = Number.isInteger(num('band')) && num('band') >= 1 && num('band') <= 6 ? num('band') : null;
 // a searched object (section 24.5): the ids to select, in order of preference; the objects request keeps them past its per-kind limit
-const selIds = q.getAll('sel').map((s) => s.trim()).filter((s) => s && s.length <= 120).slice(0, 8), keep = selIds.length ? selIds.join(',') : undefined;
-const name = (q.get('name') || '').trim().slice(0, 80), plx = name && num('plx') > 0 ? num('plx') : null, enter = num('enter') > 0 && num('enter') <= 60 ? num('enter') : null;
+let selIds = q.getAll('sel').map((s) => s.trim()).filter((s) => s && s.length <= 120).slice(0, 8), keep = selIds.length ? selIds.join(',') : undefined;
+let name = (q.get('name') || '').trim().slice(0, 80), plx = name && num('plx') > 0 ? num('plx') : null;
+const enter = num('enter') > 0 && num('enter') <= 60 ? num('enter') : null;
 const embedded = isEmbeddedWindow(window, location.search);
 const reduceMotion = () => !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 if (q.has('enter')) { q.delete('enter'); try { history.replaceState(null, '', `${location.pathname}?${q}`); } catch (_) {} }
@@ -40,22 +48,44 @@ if (enter) {
   if (!snap || typeof snap.img !== 'string' || !snap.img.startsWith('data:image/') || Math.abs(snap.fov - enter) > 1e-3 || !(Date.now() - snap.t < SNAP_MAX_AGE_MS)) snap = null;
 }
 
-$('coords').textContent = `${name ? name + ' · ' : ''}RA ${fmtRA(ra)} · Dec ${fmtDec(dec)}`;
 $('cone-r').textContent = fmtNum(radius, 3); document.title = 'Inside the patch · 3D fly-through';
 const mainUrl = (extra) => `./?${new URLSearchParams({ ...extra, from: '3d', ...(width !== null ? { width } : {}), ...(band !== null ? { band } : {}) })}`;
-$('btn-frames').href = mainUrl({ ra: fmtDeg(ra), dec: fmtDeg(dec), ...(name ? { name } : {}), ...(plx ? { plx } : {}) });
-$('btn-back').href = mainUrl({ look: `${fmtDeg(ra)},${fmtDeg(dec)}` });
-$('frames-note').textContent = 'Open the SPHEREx time-lapse viewer for this patch.';
-getCoverage().then((j) => {
-  const f = (j.fields || []).find((c) => Number.isFinite(c.ra) && Number.isFinite(c.dec) && separation(c.ra, c.dec, ra, dec) < 0.01);
-  const note = f ? `${f.n_frames.toLocaleString('en-US')} frames · opened before` : 'Not opened before · the first load can take minutes';
-  $('frames-note').textContent = note;
+let coverageFields = null;
+function applyCoverage() {
+  if (!coverageFields) return;
+  const f = coverageFields.find((c) => Number.isFinite(c.ra) && Number.isFinite(c.dec) && separation(c.ra, c.dec, ra, dec) < 0.01);
+  $('frames-note').textContent = f ? `${f.n_frames.toLocaleString('en-US')} frames · opened before` : 'Not opened before · the first load can take minutes';
   $('watch-tip').textContent = f ? `Watch this patch change · ${f.n_frames.toLocaleString('en-US')} frames cached` : 'Watch this patch change · first load can take minutes';
   $('btn-frames').textContent = f ? 'Open patch time-lapse' : 'Load patch frames';
   const dot = $('watch-dot'); dot.hidden = false; dot.classList.toggle('warm', !!f);
-}).catch(() => {});
+}
+function syncTargetUi({ pushUrl = false } = {}) {
+  $('coords').textContent = `${name ? name + ' · ' : ''}RA ${fmtRA(ra)} · Dec ${fmtDec(dec)}`;
+  $('btn-frames').href = mainUrl({ ra: fmtDeg(ra), dec: fmtDeg(dec), ...(name ? { name } : {}), ...(plx ? { plx } : {}) });
+  $('btn-back').href = mainUrl({ look: `${fmtDeg(ra)},${fmtDeg(dec)}` });
+  applyCoverage();
+  if (pushUrl) {
+    const p = new URLSearchParams({ ra: fmtDeg(ra), dec: fmtDeg(dec) });
+    if (radius !== 3) p.set('radius', String(radius));
+    if (width !== null) p.set('width', String(width));
+    if (band !== null) p.set('band', String(band));
+    if (name) { p.set('name', name); if (plx) p.set('plx', String(plx)); }
+    for (const id of selIds) p.append('sel', id);
+    try { history.replaceState(null, '', `${location.pathname}?${p}`); } catch (_) {}
+  }
+}
+$('frames-note').textContent = 'Open the SPHEREx time-lapse viewer for this patch.';
+syncTargetUi();
+getCoverage().then((j) => { coverageFields = j.fields || []; applyCoverage(); }).catch(() => {});
 
-let pageScene = 'stars', gaiaState = 'loading', objectsState = 'loading', gaiaError = '', gaiaWarn = [], creditSources = [], mwGlowShown = false, imagesKey = '', t0 = 0, timer = 0, leaving = false;
+let pageScene = 'stars', gaiaState = 'loading', localObjectsState = 'loading', smallObjectsState = 'loading', objectsIngested = false, gaiaError = '', gaiaWarn = [], creditSources = [], mwGlowShown = false, imagesKey = '', t0 = 0, timer = 0, leaving = false;
+let selState = selIds.length ? 'pending' : 'none', inPlaceFly = false, loadGen = 0, loadAc = null;
+const objectsBusy = () => localObjectsState === 'loading' || smallObjectsState === 'loading';
+const mergeSources = (prev, next) => {
+  const byId = new Map((prev || []).filter((s) => s?.id).map((s) => [s.id, s]));
+  for (const s of next || []) if (s?.id) byId.set(s.id, s);
+  return [...byId.values()];
+};
 const notes = {};
 const showStatus = (text, { error = false, retry = false } = {}) => { const b = $('status'); b.hidden = false; b.classList.toggle('error', error); $('status-text').textContent = text; $('status-retry').hidden = !retry; };
 const hideStatus = () => { $('status').hidden = true; };
@@ -76,8 +106,9 @@ if (typeof ResizeObserver === 'function') { const ro = new ResizeObserver(putDoc
 
 const plural = (n, kind) => kindSpec(kind)?.noun[n === 1 ? 0 : 1] || kind;
 const solarCountText = (c) => {
-  if (objectsState === 'loading') return 'Solar system loading…';
-  const planets = c.planet || 0, moons = c.moon || 0, small = countPhrase(SMALL_KINDS, c, scene ? scene.store.kindStatus : {}) || '0 small bodies';
+  if (localObjectsState === 'loading') return 'Solar system loading…';
+  const planets = c.planet || 0, moons = c.moon || 0;
+  const small = smallObjectsState === 'loading' ? 'small bodies loading…' : countPhrase(SMALL_KINDS, c, scene ? scene.store.kindStatus : {}) || '0 small bodies';
   return [[planets ? `${planets} ${plural(planets, 'planet')}` : '', moons === 1 ? 'the Moon' : moons > 1 ? `${moons} ${plural(moons, 'moon')}` : ''].filter(Boolean).join(' and '), small].filter(Boolean).join(' · ');
 };
 const starsCountText = (h, c) => {
@@ -151,8 +182,8 @@ try {
 }
 
 const requerier = new Requerier({
-  cone: { ra, dec, radius }, now: () => performance.now(), fetchObjects: (params, signal) => getObjects({ ...params, keep }, signal),
-  onIngest: (payload) => { const r = scene.setObjects(payload, { requery: true }); refreshCredits(payload.sources); if (r.ok) setNote(scene.store.errorNotes().map((n) => `${kindsPhrase(n.kinds)} are missing: ${n.error}`).join(' '), 'objects'); refreshWarn(); },
+  cone: { ra, dec, radius }, now: () => performance.now(), fetchObjects: (params, signal) => getObjects({ ...params, kinds: SMALL_KINDS_PARAM, keep }, signal),
+  onIngest: (payload) => { const r = scene.setObjects(payload, { requery: true, merge: true }); refreshCredits(mergeSources(creditSources, payload.sources)); if (r.ok) setNote(scene.store.errorNotes().map((n) => `${kindsPhrase(n.kinds)} are missing: ${n.error}`).join(' '), 'objects'); refreshWarn(); },
 });
 if (scene) {
   const timeBar = new TimeBar({
@@ -181,74 +212,146 @@ if (scene) {
 }
 
 function refreshStatus() {
-  const what = [gaiaState === 'loading' ? 'the Gaia stars' : '', objectsState === 'loading' ? 'the solar system' : ''].filter(Boolean).join(' and ');
-  const text = what ? `Loading ${what} for this patch · ${Math.round((performance.now() - t0) / 1000)} s.${gaiaState === 'loading' ? ' A cold cache can take 30 to 90 s.' : ''}` : '';
+  const sec = Math.round((performance.now() - t0) / 1000);
+  const what = [gaiaState === 'loading' ? 'the Gaia stars' : '', localObjectsState === 'loading' ? 'the solar system' : smallObjectsState === 'loading' ? 'small bodies' : ''].filter(Boolean).join(' and ');
+  const text = what
+    ? (selState === 'pending' && name
+      ? `Finding ${name} · loading ${what} · ${sec} s.${gaiaState === 'loading' ? ' A cold cache can take 30 to 90 s.' : ''}`
+      : `Loading ${what} for this patch · ${sec} s.${gaiaState === 'loading' ? ' A cold cache can take 30 to 90 s.' : ''}`)
+    : '';
   if (text) showStatus(text); else if (gaiaState === 'error') showStatus(`Could not load the Gaia stars for this patch: ${gaiaError}`, { error: true, retry: true }); else hideStatus();
   if (!text && timer) { clearInterval(timer); timer = 0; }
 }
 const refreshWarn = () => { const parts = [...(pageScene === 'stars' ? gaiaWarn : []), ...(scene ? capNotes(scene.store.kindStatus) : [])], w = $('warn'); w.textContent = parts.join(' '); w.hidden = !parts.length; };
+const showTargetPill = () => { const p = $('target-pill'); if (!p) return; $('target-go').textContent = `Go to ${name || 'searched object'}`; p.hidden = false; };
+const hideTargetPill = () => { const p = $('target-pill'); if (p) p.hidden = true; };
 async function loadContext() {
   try { const r = await fetch('data/rewind-stars.json'); if (!r.ok) throw new Error(`HTTP ${r.status}`); scene.setContext(contextStars(await r.json())); }
   catch (e) { setNote(`The bright stars around the patch did not load (${e.message}).`); }
   finally { trySelect(); }
 }
-async function loadStars() {
+async function loadStars(gen = loadGen, signal = loadAc?.signal) {
   gaiaState = 'loading';
   try {
-    const p = await getScene3D({ ra, dec, radius });
+    const p = await getScene3D({ ra, dec, radius }, signal);
+    if (gen !== loadGen || signal?.aborted) return;
     if (p.stars) {
-      scene.setGaia(p.stars); refreshCredits(); scene.reveal();
+      scene.setGaia(p.stars); refreshCredits();
       const shown = Array.isArray(p.stars.rows) ? p.stars.rows.length : 0;
       gaiaWarn = [p.stars.truncated ? `Showing the ${shown.toLocaleString('en-US')} brightest Gaia stars in the cone; fainter ones are left out.` : '', p.stars.incomplete ? 'Part of the cone failed to load, so some areas have no Gaia stars.' : ''].filter(Boolean);
       refreshWarn();
     }
     gaiaState = 'ok';
-  } catch (e) { gaiaState = 'error'; gaiaError = String(e.message || e).replace(/<[^>]*>?/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 240); scene.endIntro(); }
-  finally { if (scene.introWaiting) scene.endIntro(); refreshStatus(); trySelect(); }
+  } catch (e) {
+    if (gen !== loadGen || signal?.aborted || e?.name === 'AbortError') return;
+    gaiaState = 'error'; gaiaError = String(e.message || e).replace(/<[^>]*>?/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 240); scene.endIntro();
+  }
+  finally {
+    if (gen !== loadGen || signal?.aborted) return;
+    trySelect();
+    if (selState === 'none') scene.reveal();
+    if (scene.introWaiting) scene.endIntro();
+    refreshStatus();
+  }
 }
-async function loadObjects() {
-  objectsState = 'loading';
+function applyObjectWave(p, { isSmall, retarget = false }) {
+  const merge = retarget || objectsIngested, r = scene.setObjects(p, { merge, retarget });
+  if (r.ok) objectsIngested = true;
+  refreshCredits(merge ? mergeSources(creditSources, p.sources) : p.sources);
+  if (!r.ok) { setNote(r.error, isSmall ? 'small' : 'objects'); return false; }
+  if (isSmall) requerier.seed(p);
+  setNote(scene.store.errorNotes().map((n) => `${kindsPhrase(n.kinds)} are missing: ${n.error}`).join(' '), 'objects');
+  return true;
+}
+async function loadLocalObjects(gen = loadGen, signal = loadAc?.signal, retarget = false) {
+  localObjectsState = 'loading';
   try {
-    const p = await getObjects({ ra, dec, radius, mjd, keep }), r = scene.setObjects(p); refreshCredits(p.sources);
-    if (!r.ok) { objectsState = 'error'; setNote(r.error, 'objects'); }
-    else { objectsState = 'ok'; requerier.seed(p); setNote(scene.store.errorNotes().map((n) => `${kindsPhrase(n.kinds)} are missing: ${n.error}`).join(' '), 'objects'); }
-  } catch (e) { objectsState = 'error'; setNote(`The solar system did not load (${e.message || e}).`, 'objects'); }
-  finally { $('btn-solar').disabled = !scene.hasSolar; buildLayers(); refreshWarn(); refreshStatus(); trySelect(); }
+    const p = await getObjects({ ra, dec, radius, mjd, kinds: LOCAL_KINDS_PARAM, keep }, signal);
+    if (gen !== loadGen || signal?.aborted) return;
+    localObjectsState = applyObjectWave(p, { isSmall: false, retarget }) ? 'ok' : 'error';
+  } catch (e) {
+    if (gen !== loadGen || signal?.aborted || e?.name === 'AbortError') return;
+    localObjectsState = 'error'; setNote(`The solar system did not load (${e.message || e}).`, 'objects');
+  }
+  finally {
+    if (gen !== loadGen || signal?.aborted) return;
+    $('btn-solar').disabled = !scene.hasSolar; buildLayers(); refreshWarn(); trySelect(); refreshStatus();
+  }
+}
+async function loadSmallObjects(gen = loadGen, signal = loadAc?.signal, retarget = false) {
+  smallObjectsState = 'loading';
+  try {
+    const p = await getObjects({ ra, dec, radius, mjd, kinds: SMALL_KINDS_PARAM, keep }, signal);
+    if (gen !== loadGen || signal?.aborted) return;
+    smallObjectsState = applyObjectWave(p, { isSmall: true, retarget }) ? 'ok' : 'error';
+  } catch (e) {
+    if (gen !== loadGen || signal?.aborted || e?.name === 'AbortError') return;
+    smallObjectsState = 'error'; setNote(`Small bodies did not load (${e.message || e}).`, 'small');
+  }
+  finally {
+    if (gen !== loadGen || signal?.aborted) return;
+    buildLayers(); refreshWarn(); trySelect(); refreshStatus();
+  }
 }
 /**
- * The searched object (section 24.5): selected and flown to as soon as a load brings it (bright stars, objects, or Gaia stars), unless the user
- * already took control. When both loads are over and it never came, a note says so: the view is still centred on it.
+ * The searched object (section 24.5): selected and flown to as soon as a load brings it (bright stars, local objects, small bodies, or Gaia stars),
+ * unless the user already took control (in which case a non-intrusive Go button appears once it loads). When every load is over and it never came,
+ * a note says so: the view is still centred on it.
  */
-let selState = selIds.length ? 'pending' : 'none';
 function trySelect() {
-  if (selState !== 'pending' || !scene) return;
-  if (scene.userMoved) { selState = 'done'; return; }
-  if (scene.selectTarget(selIds, { go: true, waitSolar: objectsState === 'loading' })) { selState = 'done'; return; }
-  if (gaiaState === 'loading' || objectsState === 'loading') return;
+  if ((selState !== 'pending' && selState !== 'deferred') || !scene) return;
+  const waitSolar = localObjectsState === 'loading';
+  if (scene.userMoved) {
+    selState = 'deferred';
+    if (scene.hasTarget(selIds, { waitSolar })) { showTargetPill(); selState = 'offered'; return; }
+    if (gaiaState === 'loading' || objectsBusy()) return;
+    selState = 'missed';
+    setNote(`${name || 'The object you searched for'} is at the centre of the view, but it is not one of the objects drawn here.`, 'target');
+    return;
+  }
+  if (scene.selectTarget(selIds, { go: true, waitSolar, flyThrough: inPlaceFly })) { hideTargetPill(); selState = 'done'; return; }
+  if (gaiaState === 'loading' || objectsBusy()) return;
   selState = 'missed';
+  if (inPlaceFly) scene.lookAtRadec(ra, dec);
   setNote(`${name || 'The object you searched for'} is at the centre of the view, but it is not one of the objects drawn here.`, 'target');
 }
-function loadScene() {
-  const ws = gaiaState !== 'ok', wo = objectsState !== 'ok'; t0 = performance.now();
-  if (ws) gaiaState = 'loading'; if (wo) objectsState = 'loading'; refreshStatus();
+function loadScene({ retarget = false } = {}) {
+  if (retarget) {
+    loadAc?.abort();
+    loadAc = new AbortController();
+    loadGen++;
+    gaiaState = 'loading'; localObjectsState = 'loading'; smallObjectsState = 'loading';
+    gaiaError = ''; gaiaWarn = [];
+    setNote('', 'objects'); setNote('', 'small');
+  } else if (!loadAc) {
+    loadAc = new AbortController();
+  }
+  const gen = loadGen, signal = loadAc.signal;
+  const ws = retarget || gaiaState !== 'ok', wl = retarget || localObjectsState !== 'ok', wm = retarget || smallObjectsState !== 'ok';
+  t0 = performance.now();
+  if (ws) gaiaState = 'loading'; if (wl) localObjectsState = 'loading'; if (wm) smallObjectsState = 'loading';
+  refreshStatus();
   if (!timer) timer = setInterval(refreshStatus, 1000);
-  const sp = ws ? loadStars() : Promise.resolve();
-  const op = wo ? loadObjects() : Promise.resolve();
-  return { stars: sp, objects: op };
+  const sp = ws ? loadStars(gen, signal) : Promise.resolve();
+  const lp = wl ? loadLocalObjects(gen, signal, retarget) : Promise.resolve();
+  const mp = wm ? loadSmallObjects(gen, signal, retarget) : Promise.resolve();
+  return { stars: sp, local: lp, small: mp };
 }
 
+const searchPanel = $('search-panel'), searchBtn = $('btn-search'), searchIn = $('s3-q'), searchList = $('s3-q-list'), searchMsg = $('s3-q-msg'), searchClear = $('s3-q-clear');
 const panel = $('layers'), layersBtn = $('btn-layers');
 const watchPanel = $('watch-panel'), watchBtn = $('btn-watch');
 const creditsPanel = $('credits-panel'), creditsBtn = $('btn-credits'), creditsLabel = $('btn-credits-label');
 const cinemaBtn = $('btn-cinema'), cinemaLabel = $('btn-cinema-label'), sceneRoot = $('scene3d'), helpBtn = $('btn-help');
 const PANELS = {
+  search: { panel: searchPanel, btn: searchBtn },
   layers: { panel, btn: layersBtn },
   watch: { panel: watchPanel, btn: watchBtn },
   credits: { panel: creditsPanel, btn: creditsBtn },
 };
 let openPanel = null;
-function setOpenPanel(name) {
-  const next = name && PANELS[name] ? name : null;
+function setOpenPanel(panelName) {
+  const next = panelName && PANELS[panelName] ? panelName : null;
   openPanel = next;
   for (const [k, { panel: p, btn: b }] of Object.entries(PANELS)) {
     const isOpen = k === next;
@@ -256,15 +359,150 @@ function setOpenPanel(name) {
     b.setAttribute('aria-expanded', String(isOpen));
   }
   creditsLabel.textContent = next === 'credits' ? 'Hide credits' : 'Show credits';
+  if (next === 'search') {
+    if (document.pointerLockElement) document.exitPointerLock?.();
+    renderSearchList(); requestAnimationFrame(() => { searchIn.focus(); searchIn.select(); });
+  }
 }
-const togglePanel = (name) => setOpenPanel(openPanel === name ? null : name);
-const closePanel = (name, restoreFocus = false) => {
-  if (openPanel !== name) return;
-  const { panel: p, btn: b } = PANELS[name];
+const togglePanel = (panelName) => setOpenPanel(openPanel === panelName ? null : panelName);
+const closePanel = (panelName, restoreFocus = false) => {
+  if (openPanel !== panelName) return;
+  const { panel: p, btn: b } = PANELS[panelName];
   const hadFocus = p.contains(document.activeElement);
   setOpenPanel(null);
   if (restoreFocus && hadFocus) b.focus({ preventScroll: true });
 };
+
+// ---- In-3D object search (reuses SearchController; flies continuously through 3D space without page reload) ----
+const s3Search = new SearchController({
+  fetchLocal: searchLocal, fetchRemote: searchRemote,
+  onChange: () => { if (openPanel === 'search') renderSearchList(); },
+});
+let placingAc = null;
+const mkRow = (title, sub, { first = false, onClick }) => {
+  const li = document.createElement('li'), b = Object.assign(document.createElement('button'), { type: 'button', className: first ? 'q-first' : '' });
+  b.append(Object.assign(document.createElement('span'), { className: 'q-name', textContent: title }));
+  if (sub) b.append(Object.assign(document.createElement('span'), { className: 'q-sub', textContent: sub }));
+  b.addEventListener('click', onClick); li.append(b); return li;
+};
+function renderSearchList() {
+  const raw = searchIn.value.trim(), st = s3Search.state, kids = [];
+  searchClear.hidden = !searchIn.value;
+  if (!raw) {
+    kids.push(Object.assign(document.createElement('li'), { className: 'q-head', textContent: 'Quick destinations' }));
+    for (const label of QUICK_DESTS) kids.push(mkRow(label, '', { onClick: () => pickQuickDest(label) }));
+  } else {
+    const rows = st.q === raw ? st.rows : [];
+    if (rows.length) kids.push(Object.assign(document.createElement('li'), { className: 'q-head', textContent: 'Objects' }));
+    rows.forEach((r, i) => kids.push(mkRow(r.name, resultSub(r), { first: i === 0, onClick: () => pickSearchResult(r) })));
+    const waiting = st.q !== raw || st.localBusy || st.remote === 'waiting' || st.remote === 'loading';
+    const note = waiting ? (st.remote === 'loading' ? 'Searching SIMBAD and the minor-planet lists…' : 'Searching…')
+      : st.remote === 'error' ? `Online search failed: ${st.error}.`
+      : !rows.length ? `Nothing found for “${raw}”. Try another spelling.`
+      : st.error ? `Some results may be missing: ${st.error}.` : '';
+    if (note) kids.push(Object.assign(document.createElement('li'), { className: 'q-note', textContent: note }));
+  }
+  searchList.replaceChildren(...kids);
+  searchList.hidden = !kids.length;
+  searchIn.setAttribute('aria-expanded', String(!searchList.hidden));
+}
+async function pickQuickDest(label) {
+  searchMsg.textContent = `Finding ${label}…`;
+  try {
+    const j = await searchLocal(label);
+    const hit = (j?.results || [])[0];
+    if (hit) { searchMsg.textContent = ''; return pickSearchResult(hit); }
+    searchMsg.textContent = `Couldn’t find ${label}.`;
+  } catch (e) { searchMsg.textContent = `Couldn’t look up ${label} (${e.message || e}).`; }
+}
+async function pickSearchResult(r) {
+  if (!scene) return;
+  searchMsg.textContent = '';
+  let t = r;
+  if (!(Number.isFinite(t.ra) && Number.isFinite(t.dec))) {
+    if (!r.resolve) { searchMsg.textContent = `Couldn’t tell where ${r.name} is.`; return; }
+    if (placingAc) placingAc.abort();
+    const ac = placingAc = new AbortController();
+    searchMsg.textContent = `Finding where ${r.name} is now…`;
+    try { t = { ...r, ...(await searchPlace(r.resolve, ac.signal)), name: r.name }; }
+    catch (e) { if (ac.signal.aborted) return; searchMsg.textContent = `Couldn’t find where ${r.name} is now (${e.status === 404 ? 'not in the minor-planet lists' : e.message}).`; return; }
+    finally { if (placingAc === ac) placingAc = null; }
+    searchMsg.textContent = '';
+  }
+  setOpenPanel(null);
+  searchIn.value = ''; s3Search.clear(); searchClear.hidden = true;
+  const p = atRefEpoch(t.ra, t.dec, t.pmra, t.pmdec, t.epoch || 2000);
+  const nextRa = ((p.ra % 360) + 360) % 360, nextDec = Math.max(-90, Math.min(90, p.dec));
+  const nextSel = selectParams(t);
+  const isSolarBody = nextSel.some((id) => id.startsWith('ss:'));
+  const sepDeg = separation(ra, dec, nextRa, nextDec);
+  const alreadyLoaded = nextSel.length > 0 && scene.hasTarget(nextSel, { waitSolar: localObjectsState === 'loading' });
+
+  hideTargetPill(); setNote('', 'target');
+  name = (t.name || '').trim().slice(0, 80);
+  plx = name && t.plx > 0 ? t.plx : null;
+  selIds = nextSel; keep = selIds.length ? selIds.join(',') : undefined;
+  inPlaceFly = true;
+  scene.resetUserMoved();
+
+  if (alreadyLoaded) {
+    // Target is already in memory: fly straight through 3D space immediately with zero wait!
+    scene.selectTarget(selIds, { go: true, waitSolar: localObjectsState === 'loading', force: true, flyThrough: true });
+    selState = 'done';
+    if (!isSolarBody && sepDeg > radius * 0.6) {
+      ra = nextRa; dec = nextDec;
+      scene.retargetCone(ra, dec, radius);
+      requerier.cone = { ra, dec, radius }; requerier.abort(); requerier.state.payloadMjd = requerier.state.payloadDay = null;
+      syncTargetUi({ pushUrl: true });
+      loadScene({ retarget: true });
+    } else {
+      syncTargetUi({ pushUrl: true });
+    }
+    return;
+  }
+
+  // Target is outside the current cone (or not yet loaded): retarget cone in-place, turn toward it, and load without reloading the page.
+  ra = nextRa; dec = nextDec;
+  scene.retargetCone(ra, dec, radius);
+  requerier.cone = { ra, dec, radius }; requerier.abort(); requerier.state.payloadMjd = requerier.state.payloadDay = null;
+  syncTargetUi({ pushUrl: true });
+  scene.lookAtRadec(ra, dec);
+  if (selIds.length) {
+    selState = 'pending';
+    loadScene({ retarget: true });
+  } else {
+    selState = 'missed';
+    setNote(`${name || 'The object you searched for'} is at the centre of the view, but it is not one of the objects drawn here.`, 'target');
+    loadScene({ retarget: true });
+  }
+}
+async function submitSearch() {
+  const raw = searchIn.value.trim();
+  if (!raw) return;
+  const st = s3Search.state;
+  if (st.q === raw && st.rows.length) { pickSearchResult(st.rows[0]); return; }
+  searchMsg.textContent = `Searching for “${raw}”…`;
+  try {
+    const loc = await searchLocal(raw);
+    if (loc?.results?.length) { searchMsg.textContent = ''; return pickSearchResult(loc.results[0]); }
+    const r = await resolve(raw);
+    searchMsg.textContent = '';
+    return pickSearchResult({ name: r.name || raw, ra: r.ra, dec: r.dec, pmra: r.pmra, pmdec: r.pmdec, epoch: r.epoch, plx: r.plx, select: [] });
+  } catch (_) {
+    searchMsg.textContent = `Couldn’t find “${raw}”. Check the spelling or pick from the list.`;
+  }
+}
+searchIn.addEventListener('input', () => { searchMsg.textContent = ''; s3Search.setQuery(searchIn.value); renderSearchList(); });
+searchClear.addEventListener('click', () => { searchIn.value = ''; searchMsg.textContent = ''; s3Search.clear(); renderSearchList(); searchIn.focus(); });
+$('s3-search-form').addEventListener('submit', (e) => { e.preventDefault(); submitSearch(); });
+searchPanel.addEventListener('keydown', (e) => {
+  if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+  const list = [...searchList.querySelectorAll('button')]; if (!list.length) return;
+  const i = list.indexOf(document.activeElement);
+  e.preventDefault(); e.stopPropagation();
+  const next = i < 0 ? (e.key === 'ArrowUp' ? list.length - 1 : 0) : i + (e.key === 'ArrowUp' ? -1 : 1);
+  if (next < 0 || next >= list.length) searchIn.focus(); else list[next].focus();
+});
 const setCinema = (on) => {
   const active = !!on;
   sceneRoot.classList.toggle('cinema-on', active);
@@ -301,12 +539,15 @@ const entering = !embedded && document.documentElement.classList.contains('enter
 
 for (const [id, fn] of [
   ['btn-stars', () => scene?.setScene('stars')], ['btn-solar', () => scene?.setScene('solar')], ['btn-evidence', () => scene?.toggleEvidence()], ['btn-reset', () => scene?.resetView()],
-  ['status-retry', loadScene], ['btn-layers', () => togglePanel('layers')], ['layers-close', () => closePanel('layers', true)],
+  ['status-retry', () => loadScene()], ['btn-search', () => togglePanel('search')], ['search-close', () => closePanel('search', true)],
+  ['btn-layers', () => togglePanel('layers')], ['layers-close', () => closePanel('layers', true)],
   ['btn-watch', () => togglePanel('watch')], ['watch-close', () => closePanel('watch', true)], ['watch-cancel', () => closePanel('watch', true)],
   ['btn-credits', () => togglePanel('credits')], ['credits-close', () => closePanel('credits', true)],
   ['btn-cinema', () => setCinema(!sceneRoot.classList.contains('cinema-on'))],
   ['btn-help', () => { const open = help.hidden; if (open) setOpenPanel(null); setHelpOpen(open); }],
   ['help-start', () => { setHelpOpen(false); seen = true; try { localStorage.setItem(HELP_KEY, '1'); } catch (_) {} }],
+  ['target-go', () => { hideTargetPill(); selState = 'done'; scene?.selectTarget(selIds, { go: true, waitSolar: localObjectsState === 'loading', force: true, flyThrough: inPlaceFly }); }],
+  ['target-dismiss', () => { hideTargetPill(); selState = 'done'; }],
 ]) $(id).addEventListener('click', fn);
 
 document.addEventListener('pointerlockchange', () => { if (document.pointerLockElement === $('gl')) setOpenPanel(null); });
@@ -317,15 +558,16 @@ document.addEventListener('pointerdown', (e) => {
 });
 
 window.addEventListener('keydown', (e) => {
-  if (e.key === '?') { const open = help.hidden; if (open) setOpenPanel(null); setHelpOpen(open); return; }
-  if (e.ctrlKey || e.altKey || e.metaKey) return;
-  if (e.code === 'KeyI' && !e.repeat) { const t = e.target; if (!t || (!t.isContentEditable && !/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) hud.open = !hud.open; return; }
-  if (!scene) return;
-  if (e.code === 'KeyL' && !e.repeat) togglePanel('layers');
-  else if (e.code === 'Escape') {
-    if (openPanel) closePanel(openPanel, true);
-    else if (!help.hidden) setHelpOpen(false);
+  if (e.code === 'Escape') {
+    if (openPanel) { closePanel(openPanel, true); return; }
+    if (!help.hidden) { setHelpOpen(false); return; }
   }
+  if (e.ctrlKey || e.altKey || e.metaKey || isEditable(e.target)) return;
+  if (e.key === '?') { const open = help.hidden; if (open) setOpenPanel(null); setHelpOpen(open); return; }
+  if (e.code === 'KeyI' && !e.repeat) { hud.open = !hud.open; return; }
+  if (!scene) return;
+  if (e.key === '/' && !e.repeat) { e.preventDefault(); setOpenPanel('search'); return; }
+  if (e.code === 'KeyL' && !e.repeat) togglePanel('layers');
 });
 
 async function handOff(href, kind = 'back') {
@@ -355,7 +597,7 @@ if (scene) {
   if (enter && entering) {
     scene.intro(enter); if (snapEl.isConnected) scene.showSnap(snapEl, enter);
     setTimeout(() => { if (scene.introWaiting) scene.endIntro(); }, INTRO_WAIT_MS);
-    const helpLater = () => { if (scene.introActive || scene.ap) setTimeout(helpLater, 250); else if (!seen) setHelpOpen(true); };
+    const helpLater = () => { if (scene.introActive || scene.ap || selState === 'pending') setTimeout(helpLater, 250); else if (!seen) setHelpOpen(true); };
     setTimeout(helpLater, INTRO_WAIT_MS);
   }
   scene.start(); buildLayers();

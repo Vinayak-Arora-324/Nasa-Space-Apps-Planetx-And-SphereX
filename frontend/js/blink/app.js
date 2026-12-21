@@ -3,13 +3,13 @@ import { Sphere, SPHEREX_HIPS } from './sphere.js';
 import { PatchView, MODES } from './patch.js';
 import { FlyController, reduceMotion } from './fly.js';
 import { SearchJob, loadCoverage } from './movers.js';
-import { Rewind, RewindPanel, defaultEarthPlace, defaultEarthWhen } from './rewind.js';
+import { Rewind, RewindPanel, defaultEarthPlace, defaultEarthWhen, hasSavedHomePlace, nowWhen, solarPositionAt, overheadSkyAt } from './rewind.js';
 import { MONTHS } from './skytime.js';
-import { WindowIntro, shouldRunIntro } from './window-intro.js';
+import { WindowIntro, shouldRunIntro, parseIntroOverrides } from './window-intro.js';
 import { SkyTransition, readStoredMode, normalizeMode, STORAGE_KEY as TRANSITION_KEY } from './sky-transition.js';
 import { MSG_READY, MSG_BACK, MSG_PATCH, buildScene3dUrl, parseBridgeMessage, safeReturnFov } from './scene3d-bridge.js';
 import { TimeSlider, fmtTaken, fmtAgo, fmtSpan, fmtVisit } from './timeslider.js';
-import { resolve, searchLocal, searchRemote, searchPlace } from '../api.js';
+import { resolve, searchLocal, searchRemote, searchPlace, getWeather, getLocation } from '../api.js';
 import { SearchController, resultSub, selectParams } from './search-box.js';
 import { BANDS } from '../data.js';
 import { propagate } from '../wcs.js';
@@ -51,13 +51,15 @@ let transitionMode = readStoredMode(location.search, typeof localStorage !== 'un
 const setTransition = (m) => { transitionMode = normalizeMode(m); try { localStorage.setItem(TRANSITION_KEY, transitionMode); } catch (_) { /* storage */ } return transitionMode; };
 const patch = new PatchView(patchCanvas, $('hover'), { onUpdate: onSessionUpdate, onFrameIndex, onFramesChanged: () => scheduleStrip(), onCursor: (sky) => { S.cursor = sky; }, onRecentre: (ra, dec) => openFade(ra, dec), onLeave: () => leaveToSphere(), onPickMover: (k) => pickMover(k), uiVisible: () => S.uiVisible, clickAllowed: () => !S.panelAtDown, onMovers: () => renderMovers() });
 const fly = new FlyController((st) => { sphere.setCamera(st.ra, st.dec, st.fov); if (st.rot !== undefined) sphere.setRotation(st.rot); if (!S.to3d) S.flyMix = st.kind === 'leave' ? st.oldMix : st.kind === 'fly' ? (S.committed ? st.newMix : st.oldMix) : S.flyMix; });
-let rwPanel = null, loadStart = performance.now(), openPanel = null, nameDirty = false, tap = null, down = null, markersCache = null, lastAria = '', statusMode = '';
+let rwPanel = null, loadStart = performance.now(), openPanel = null, nameDirty = false, tap = null, down = null, markersCache = null, lastAria = '', statusMode = '', localPlace = null;
 const intro = new WindowIntro($('intro-canvas'), stage, {
   onDone: () => {
     root.classList.remove('intro-active');
     stage.classList.add('entered', 'arrived');
     loadStart = 0;
+    syncVantage();
     syncUi();
+    updateReadouts(true);
   },
 });
 const rewind = new Rewind({
@@ -109,7 +111,7 @@ function syncVantage() {
 async function landOnEarth() {
   if (rewind.active || rewind.busy || fly.active || S.to3d || !sphere.ok) return;
   setPanel(null); S.drifting = false;
-  const place = rewind.place || defaultEarthPlace(), when = defaultEarthWhen(place);
+  const place = rewind.place || localPlace || defaultEarthPlace(), when = defaultEarthWhen(place);
   rwPanel.syncFromSky(place, when);
   try { await rewind.enterHome(place, when, { instant: false }); } catch (_) { /* ignore */ }
 }
@@ -646,6 +648,54 @@ async function zoomOutFromSpot(sphereReady, reveal) {
     root.classList.add('flying'); await fly.zoom(cur, START.fov, 1.8); root.classList.remove('flying');
   }
 }
+function withTimeout(promise, ms) {
+  return Promise.race([promise, new Promise((r) => setTimeout(() => r(null), ms))]);
+}
+async function silentBrowserLocation(timeoutMs = 1400) {
+  if (typeof navigator === 'undefined' || !navigator.geolocation || !navigator.permissions?.query) return null;
+  try {
+    const perm = await navigator.permissions.query({ name: 'geolocation' });
+    if (perm.state !== 'granted') return null;
+    return await new Promise((resolvePos) => {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          const lat = pos.coords.latitude, lon = pos.coords.longitude;
+          resolvePos({
+            id: 'custom',
+            label: `${Math.abs(lat).toFixed(2)}° ${lat >= 0 ? 'N' : 'S'}, ${Math.abs(lon).toFixed(2)}° ${lon >= 0 ? 'E' : 'W'}`,
+            lat, lon,
+          });
+        },
+        () => resolvePos(null),
+        { maximumAge: 600000, timeout: timeoutMs },
+      );
+    });
+  } catch (_) { return null; }
+}
+async function resolveAutoLocation(basePlace) {
+  if (hasSavedHomePlace()) return basePlace;
+  const ac = new AbortController();
+  const [geo, ip] = await Promise.all([
+    withTimeout(silentBrowserLocation(1300), 1400),
+    withTimeout(getLocation(ac.signal).catch(() => null), 1400).then((r) => { ac.abort(); return r; }),
+  ]);
+  if (geo && Number.isFinite(geo.lat) && Number.isFinite(geo.lon)) {
+    return ip?.ok && ip.label ? { ...geo, label: ip.label } : geo;
+  }
+  if (ip?.ok && Number.isFinite(ip.lat) && Number.isFinite(ip.lon)) {
+    return { id: 'custom', label: ip.label || basePlace.label, lat: ip.lat, lon: ip.lon };
+  }
+  return basePlace;
+}
+function whenWithOverrides(place, overrides) {
+  const w = nowWhen(place);
+  if (Number.isFinite(overrides.hour)) {
+    const h = Math.floor(overrides.hour);
+    const m = Math.round((overrides.hour - h) * 60) % 60;
+    return { ...w, hour: h, minute: m, liveNow: false };
+  }
+  return w;
+}
 async function start() {
   const url = readUrlState();
   if (url.width) S.width = url.width; if (url.band) S.band = url.band; if (url.layer) S.layer = patch.layer = url.layer; if (url.mode) S.mode = patch.mode = url.mode;
@@ -654,7 +704,12 @@ async function start() {
   const from3d = new URLSearchParams(location.search).get('from') === '3d' && !reduceMotion();
   const earthDefault = url.ra === undefined && !url.look;
   const useIntro = earthDefault && shouldRunIntro(location.search, reduceMotion());
-  const cam0 = url.ra !== undefined ? { ra: url.ra, dec: url.dec, fov: Math.max(S.width, MIN_FOV) } : url.look ? { ...url.look, fov: from3d ? LOOK_FOV : safeReturnFov(LOOK_FOV, START.fov) } : START;
+  const overrides = parseIntroOverrides(location.search);
+  localPlace = defaultEarthPlace();
+  let initLiveWhen = whenWithOverrides(localPlace, overrides);
+  let initHomeWhen = defaultEarthWhen(localPlace);
+  const localCam0 = earthDefault ? overheadSkyAt(localPlace, initHomeWhen, { fov: START.fov }) : START;
+  const cam0 = url.ra !== undefined ? { ra: url.ra, dec: url.dec, fov: Math.max(S.width, MIN_FOV) } : url.look ? { ...url.look, fov: from3d ? LOOK_FOV : safeReturnFov(LOOK_FOV, START.fov) } : localCam0;
   sphere.onSource = (src) => {
     S.hips = src;
     const note = $('sphere-note');
@@ -687,26 +742,81 @@ async function start() {
     else Promise.race([sphereReady, new Promise((r) => setTimeout(r, 2000))]).then(reveal);
   } else {
     S.drifting = false; setView('sphere'); syncVantage();
-    const initPlace = defaultEarthPlace(), initWhen = defaultEarthWhen(initPlace);
-    rwPanel.syncFromSky(initPlace, initWhen);
+    rwPanel.syncFromSky(localPlace, initHomeWhen);
+    const applySolar = (place, when, immediate = false) => {
+      const sol = solarPositionAt(place, when);
+      intro.setEnvironment({
+        sunAlt: Number.isFinite(overrides.sunAlt) ? overrides.sunAlt : sol.alt,
+        sunAz: Number.isFinite(overrides.sunAz) ? overrides.sunAz : sol.az,
+        ...(overrides.weatherKind ? { weatherKind: overrides.weatherKind } : {}),
+        ...(Number.isFinite(overrides.cloudCover) ? { cloudCover: overrides.cloudCover } : {}),
+        immediate,
+      });
+    };
+    const fetchLiveWeather = async (place) => {
+      if (overrides.weatherKind) return;
+      const ac = new AbortController();
+      const w = await withTimeout(getWeather(place.lat, place.lon, ac.signal).catch(() => null), 1600);
+      ac.abort();
+      if (w?.ok && intro.active) {
+        intro.setEnvironment({
+          weatherKind: w.kind,
+          cloudCover: w.cloudCover,
+          intensity: w.intensity,
+          windSpeed: w.windSpeed,
+        });
+      }
+    };
     if (useIntro) {
       $('veil').style.display = 'none';
       root.classList.add('intro-active');
+      applySolar(localPlace, initLiveWhen, true);
       intro.start();
-      Promise.all([sphereReady, starsPreload]).then(async () => {
-        if (sphere.ok && S.view === 'sphere' && !S.to3d && !S.in3d && !fly.active && !rewind.active) {
-          try { await rewind.enterHome(initPlace, initWhen, { instant: true }); } catch (_) { /* fallback to sphere */ }
+      // Progressive location + weather localization (never blocks initial frame)
+      const locPromise = resolveAutoLocation(localPlace).then((resolved) => {
+        const moved = Math.hypot(resolved.lat - localPlace.lat, resolved.lon - localPlace.lon) > 0.25;
+        localPlace = resolved;
+        initLiveWhen = whenWithOverrides(localPlace, overrides);
+        initHomeWhen = defaultEarthWhen(localPlace);
+        rwPanel.syncFromSky(localPlace, initHomeWhen);
+        if (moved && intro.active) {
+          applySolar(localPlace, initLiveWhen, false);
+          if (rewind.active && rewind.mode === 'landed' && intro.state.t < 0.25) {
+            void rewind.enterHome(localPlace, initHomeWhen, { instant: true }).catch(() => {});
+          }
         }
-        const dayK = rewind.b1 ? clamp((rewind.b1.light.h + 8) / 14, 0, 1) : 0;
-        intro.setReady({ ready: true, dayK, ...(sphere.ok && S.hips === 'none' ? {} : { tilesReady: true }) });
-        if (intro.active && !intro.tilesReady) setTimeout(() => { if (intro.active) intro.setReady({ tilesReady: true }); }, 900);
+        void fetchLiveWeather(localPlace);
+        return { place: localPlace, liveWhen: initLiveWhen, homeWhen: initHomeWhen, moved };
+      });
+      Promise.all([sphereReady, starsPreload]).then(async () => {
+        const loc = await withTimeout(locPromise, 650);
+        const activePlace = loc ? loc.place : localPlace;
+        const activeLiveWhen = loc ? loc.liveWhen : initLiveWhen;
+        const activeHomeWhen = loc ? loc.homeWhen : initHomeWhen;
+        if (sphere.ok && S.view === 'sphere' && !S.to3d && !S.in3d && !fly.active && !rewind.active) {
+          try { await rewind.enterHome(activePlace, activeHomeWhen, { instant: true }); } catch (_) { /* fallback to sphere */ }
+        }
+        if (intro.active) {
+          applySolar(activePlace, activeLiveWhen, false);
+          intro.setReady({ ready: true, ...(sphere.ok && S.hips === 'none' ? {} : { tilesReady: true }) });
+          if (!intro.tilesReady) setTimeout(() => { if (intro.active) intro.setReady({ tilesReady: true }); }, 900);
+        }
       });
     } else {
       const fallbackTimer = setTimeout(reveal, 2500);
+      const locPromise = resolveAutoLocation(localPlace).then((resolved) => {
+        localPlace = resolved;
+        initHomeWhen = defaultEarthWhen(localPlace);
+        rwPanel.syncFromSky(localPlace, initHomeWhen);
+        return { place: localPlace, homeWhen: initHomeWhen };
+      });
       Promise.all([sphereReady, starsPreload]).then(async () => {
         clearTimeout(fallbackTimer);
+        const loc = await withTimeout(locPromise, 750);
+        const activePlace = loc ? loc.place : localPlace;
+        const activeHomeWhen = loc ? loc.homeWhen : initHomeWhen;
         if (sphere.ok && S.view === 'sphere' && !S.to3d && !fly.active && !rewind.active) {
-          try { await rewind.enterHome(initPlace, initWhen, { instant: true }); } catch (_) { /* fallback to sphere */ }
+          try { await rewind.enterHome(activePlace, activeHomeWhen, { instant: true }); } catch (_) { /* fallback to sphere */ }
         }
         reveal();
       });

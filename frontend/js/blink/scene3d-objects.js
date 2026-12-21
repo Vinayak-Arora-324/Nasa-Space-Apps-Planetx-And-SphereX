@@ -91,12 +91,39 @@ export class ObjectStore {
   starRecord(k) { return this._index().stars.get(k) || this.stars.get(k) || null; }
   hostName(k) { return this.starRecord(k)?.name || this.get(k)?.name || k; }
 
-  ingest(payload) {
-    this._clear();
+  ingest(payload, { merge = false } = {}) {
     const m = typeof payload?.schema === 'string' ? /^space-maps\.objects\/(\d+)/.exec(payload.schema) : null;
-    if (!m || Number(m[1]) !== SCHEMA_MAJOR) return { ok: false, error: 'Objects need a newer page; reload' };
-    this.query = payload.query || null; this.kindStatus = payload.kinds || {};
-    const payloadMjd = Number.isFinite(this.query?.mjd) ? this.query.mjd : null; this.mjd = payloadMjd ?? J2000_MJD;
+    if (!m || Number(m[1]) !== SCHEMA_MAJOR) { if (!merge) this._clear(); return { ok: false, error: 'Objects need a newer page; reload' }; }
+    let replace = null;
+    if (!merge) {
+      this._clear();
+      this.query = payload.query ? { ...payload.query, ...(Array.isArray(payload.query.kinds) ? { kinds: payload.query.kinds.slice() } : {}) } : null;
+      this.kindStatus = { ...(payload.kinds || {}) };
+    } else {
+      const qk = Array.isArray(payload.query?.kinds) ? payload.query.kinds : [], kk = payload.kinds && typeof payload.kinds === 'object' ? Object.keys(payload.kinds) : [];
+      const ok = Array.isArray(payload.objects) ? payload.objects.map((o) => o?.kind).filter((k) => typeof k === 'string') : [];
+      replace = new Set(qk.length || kk.length ? [...qk, ...kk] : ok);
+      if (replace.has('star')) this.stars.clear();
+      for (const k of replace) this.byKind.delete(k);
+      if (replace.size) {
+        const keep = [];
+        for (const r of this.recs) {
+          if (replace.has(r.kind)) { this.byId.delete(r.id); this._place.delete(r.id); }
+          else keep.push(r);
+        }
+        this.recs = keep;
+        this._movers = this._movers.filter((r) => !replace.has(r.kind));
+        this._sunRecs = this._sunRecs.filter((r) => !replace.has(r.kind));
+      }
+      this._idx = null;
+      if (payload.query) {
+        const prevKs = Array.isArray(this.query?.kinds) ? this.query.kinds : [], nextKs = Array.isArray(payload.query.kinds) ? payload.query.kinds : [];
+        this.query = { ...(this.query || {}), ...payload.query, kinds: [...new Set([...prevKs, ...nextKs])] };
+      }
+      this.kindStatus = { ...this.kindStatus, ...(payload.kinds || {}) };
+    }
+    const payloadMjd = Number.isFinite(payload.query?.mjd) ? payload.query.mjd : (Number.isFinite(this.query?.mjd) ? this.query.mjd : null);
+    if (!merge || this.mjd === null) this.mjd = payloadMjd ?? J2000_MJD;
     let unknownKinds = 0; const accepted = [];
     for (const o of Array.isArray(payload.objects) ? payload.objects : []) {
       if (!o || typeof o.id !== 'string' || typeof o.kind !== 'string' || !o.position || typeof o.position !== 'object') { this.skipped++; continue; }
@@ -107,7 +134,9 @@ export class ObjectStore {
       if (!this.byKind.has(o.kind)) this.byKind.set(o.kind, []); this.byKind.get(o.kind).push(o);
     }
     this.earth = this.byId.get(EARTH) || null;
-    const e = this._earthAu = hasXyz(this.earth?.position?.xyz_au) ? this.earth.position.xyz_au : [0, 0, 0];
+    const keepEarth = merge && !replace?.has('planet') && hasXyz(this._earthRec?.sysAu);
+    const e = this._earthAu = keepEarth ? this._earthRec.sysAu : hasXyz(this.earth?.position?.xyz_au) ? this.earth.position.xyz_au : [0, 0, 0];
+    const added = [];
     for (const o of accepted) {
       const rec = { o, id: o.id, kind: o.kind, rawHost: o.host || null, host: this.resolveHost(o.host), parent: this.resolveHost(o.parent || o.host),
         spec: kindSpec(o.kind), sysAu: null, galPc: null, dir: null, orbit: null, mover: null, evalMjd: null, greyed: false, orbitAu: null };
@@ -115,10 +144,11 @@ export class ObjectStore {
       this._placeRecord(rec, e);
       if (rec.mover) { rec.evalMjd = rec.mover.model === 'orbit' ? this.mjd : rec.mover.payloadMjd; rec.greyed = !moverOk(rec.mover, rec.evalMjd); if (rec.mover.model === 'orbit') rec.orbitAu = rec.mover.plan.a * (1 + rec.mover.plan.e); this._movers.push(rec); }
       if (rec.host === SUN) this._sunRecs.push(rec);
-      this.recs.push(rec); this._place.set(o.id, rec);
+      this.recs.push(rec); this._place.set(o.id, rec); added.push(rec);
     }
     this._earthRec = this._place.get(EARTH) || null; if (this._earthRec?.sysAu) this._earthAu = this._earthRec.sysAu;
-    this._spread(); return { ok: true, unknownKinds };
+    if (merge && replace?.has('planet')) for (const r of this._sunRecs) this._galSun(r);
+    this._spread(added); return { ok: true, unknownKinds };
   }
   _placeRecord(rec, earthAu) {
     const p = rec.o.position;
@@ -140,8 +170,8 @@ export class ObjectStore {
       if (Number.isFinite(d)) rec.galPc = radecToXyz(p.ra, p.dec, d); else if (!p.dist) rec.dir = radecToXyz(p.ra, p.dec, 1);
     }
   }
-  _spread() {
-    for (const r of this.recs) {
+  _spread(list = this.recs) {
+    for (const r of list) {
       r.galPcExact = r.galPc; r.galPcSpread = null; r.losPc = 0; const p = r.o.position; if (!r.galPc || p?.model !== 'fixed') continue;
       const host = r.kind === 'black_hole' && isSupermassive(r.o) && r.o.parent ? this.byId.get(r.o.parent) : r.o, off = host ? losOffsetPc(host) : 0, d = toPc(p.dist);
       if (!off || !(d > 0)) continue;

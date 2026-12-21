@@ -12,7 +12,7 @@
 .entering .scene3d .veil:not(.lift):not(.out) { animation: veil-gone 0.6s ease 4s forwards; }
 @keyframes veil-gone { to { opacity: 0; visibility: hidden; } }
 .scene3d .enter-snap { object-fit: cover; pointer-events: none; transform-origin: 50% 50%; will-change: transform, opacity; }
-.scene3d .enter-snap[hidden], .credits[hidden], .layers-panel[hidden], .rail-popover[hidden], .credits-panel[hidden], .cp-block[hidden], .rail-dot[hidden], .tb-menu[hidden], .tb-edit[hidden], .tb-status[hidden], .touch-nav[hidden] { display: none; }
+.scene3d .enter-snap[hidden], .credits[hidden], .layers-panel[hidden], .rail-popover[hidden], .credits-panel[hidden], .cp-block[hidden], .rail-dot[hidden], .tb-menu[hidden], .tb-edit[hidden], .tb-status[hidden], .touch-nav[hidden], .target-pill[hidden], .s3-q-clear[hidden], .s3-q-list[hidden] { display: none; }
 
 .cinema-fade { transition: opacity 0.28s ease; }
 .scene3d.cinema-on .cinema-fade { opacity: 0.14; }
@@ -85,6 +85,8 @@
 .card-curve-check input { accent-color: var(--accent); width: 15px; height: 15px; margin: 0; cursor: pointer; }
 .card-curve-check:has(input:disabled) { opacity: .5; cursor: default; }
 .ev-chip { position: absolute; z-index: 4; left: 50%; top: 16px; transform: translateX(-50%); margin: 0; padding: 4px 10px; border: 1px solid var(--ctl-border); border-radius: 999px; background: rgba(5, 7, 11, 0.7); color: var(--accent); font-size: 12px; pointer-events: none; white-space: nowrap; }
+.target-pill { position: absolute; z-index: 7; left: 50%; bottom: calc(var(--dock-h) + 18px); transform: translateX(-50%); display: inline-flex; align-items: center; gap: 4px; padding: 4px 6px 4px 8px; border-radius: 999px; border: 1px solid rgba(242, 184, 75, 0.45); background: rgba(8, 10, 16, 0.86); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55); max-width: calc(100% - 32px); }
+.target-pill .btn { height: 28px; padding: 0 12px; border-radius: 999px; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .btn[aria-pressed="true"], .btn[aria-expanded="true"], .timebar.playing .tb-play { border-color: var(--accent); color: var(--accent); }
 
 /* the row is the overlay's height, so the card is capped at the window: only the list scrolls, and the title and Start stay in view */
@@ -116,6 +118,22 @@
 /* Popovers beside the rail & bottom-right credits panel */
 .layers-panel, .rail-popover { position: absolute; z-index: 7; left: 64px; top: 50%; transform: translateY(-50%); width: min(380px, calc(100vw - 80px)); max-height: calc(100% - 120px); overflow: auto; padding: 12px 14px 14px; border: 1px solid rgba(233, 230, 223, 0.16); border-radius: 12px; background: rgba(9, 11, 18, 0.93); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); box-shadow: 0 18px 50px rgba(0, 0, 0, 0.7); }
 .rail-popover { width: min(340px, calc(100vw - 80px)); border-color: rgba(242, 184, 75, 0.4); }
+.search-panel { width: min(360px, calc(100vw - 80px)); border-color: rgba(233, 230, 223, 0.16); display: flex; flex-direction: column; overflow: hidden; }
+.s3-search-form { position: relative; display: flex; align-items: center; }
+.s3-q { width: 100%; height: 38px; padding: 0 34px 0 12px; border: 1px solid rgba(233, 230, 223, 0.18); border-radius: 9px; background: rgba(233, 230, 223, 0.07); color: var(--text); font: inherit; font-size: 13.5px; outline: none; }
+.s3-q:focus { border-color: rgba(242, 184, 75, 0.55); background: rgba(233, 230, 223, 0.1); }
+.s3-q-clear { position: absolute; right: 5px; width: 26px; height: 26px; border: 0; border-radius: 50%; background: transparent; color: var(--text-2); font-size: 16px; line-height: 1; cursor: pointer; display: grid; place-items: center; }
+.s3-q-clear:hover { background: rgba(233, 230, 223, 0.12); color: var(--text); }
+.s3-q-msg { margin: 6px 0 0; font-size: 12px; color: var(--text-2); line-height: 1.4; }
+.s3-q-msg:empty { display: none; }
+.s3-q-list { margin: 8px -6px -4px; padding: 0 6px; list-style: none; display: flex; flex-direction: column; gap: 2px; overflow-y: auto; overscroll-behavior: contain; max-height: min(48vh, 380px); }
+.s3-q-list .q-head { padding: 6px 8px 3px; font: 600 10.5px/1.3 var(--sans); letter-spacing: 0.11em; text-transform: uppercase; color: var(--text-2); opacity: 0.7; }
+.s3-q-list button { display: flex; flex-direction: column; justify-content: center; gap: 1px; width: 100%; min-height: 36px; padding: 6px 9px; text-align: left; border: 0; border-radius: 8px; background: transparent; color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
+.s3-q-list button:hover, .s3-q-list button:focus-visible { background: rgba(233, 230, 223, 0.11); outline: none; }
+.s3-q-list button.q-first { background: rgba(233, 230, 223, 0.06); }
+.s3-q-list .q-name, .s3-q-list .q-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.s3-q-list .q-sub { font-size: 11.5px; color: var(--text-2); }
+.s3-q-list .q-note { padding: 6px 8px 4px; font-size: 12px; color: var(--text-2); }
 .layers-head, .pop-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
 .layers-title, .pop-title { margin: 0; font: 500 20px/1.15 var(--serif); }
 .pop-title.accent { color: var(--accent); }
@@ -211,5 +229,6 @@
   .status { top: auto; bottom: calc(var(--dock-h) + 20px); }
   .card.pinned { top: auto; bottom: calc(var(--dock-h) + 20px); right: 12px; max-height: calc(100% - var(--dock-h) - 36px); }
   .ev-chip { top: auto; bottom: calc(var(--dock-h) + 56px); }
+  .target-pill { bottom: calc(var(--dock-h) + 18px); }
   .layers-panel, .rail-popover { left: 52px; width: calc(100vw - 62px); max-height: calc(100% - var(--dock-h) - 80px); }
 }

@@ -15,6 +15,8 @@ export const searchLocal = (q, s) => getJSON('/api/search', { q, limit: 8 }, s),
 export const searchPlace = (name, s) => getJSON('/api/search/place', { name }, s);
 export const resolve = (q, s) => getJSON('/api/resolve', { q }, s), getFrames = (ra, dec, s) => getJSON('/api/frames', { ra, dec }, s);
 export const getCatalog = (cat, ra, dec, radius, s) => getJSON('/api/catalog', { cat, ra, dec, radius }, s), getSpectrum = (p, s) => getJSON('/api/spectrum', p, s);
+export const getSed = (ra, dec, radius_arcsec, s) => getJSON('/api/sed', { ra, dec, radius_arcsec }, s);
+export const verifyPosition = (ra, dec, mjd, radius_arcsec, s) => getJSON('/api/verify', { ra, dec, mjd, radius_arcsec }, s);
 export const health = () => getJSON('/api/health'), getScene3D = (p, s) => getJSON('/api/scene3d', p, s), getCoverage = (s) => getJSON('/api/coverage', {}, s);
 export const getSystem = (id, s) => getJSON(`/api/system/${encodeURIComponent(id)}`, {}, s), getObjects = (p, s) => getJSON('/api/objects', p, s);
 export const getWeather = (lat, lon, s) => getJSON('/api/weather', { lat, lon }, s), getLocation = (s) => getJSON('/api/location', {}, s);

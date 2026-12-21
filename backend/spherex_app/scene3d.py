@@ -112,8 +112,10 @@ async def _esa_tiles(ra: float, dec: float, radius: float, limit: int) -> dict:
 
 async def stars_block(ra: float, dec: float, radius: float, limit: int) -> dict:
     if (primary := config.GAIA3D_SOURCE) != "esa":
-        try: return _merge([(await cone_block(primary, ra, dec, radius, limit), limit)], ra, dec, radius, limit, 0, primary)
-        except Exception as e: log.warning("scene3d: %s star query failed (%s: %s); using ESA tiles", primary, type(e).__name__, e)  # noqa: BLE001
+        others = [s for s in config.GAIA3D_SOURCES if s not in (primary, "esa")]
+        for src in (primary, *others):
+            try: return _merge([(await cone_block(src, ra, dec, radius, limit), limit)], ra, dec, radius, limit, 0, src)
+            except Exception as e: log.warning("scene3d: %s star query failed (%s: %s); trying next source", src, type(e).__name__, e)  # noqa: BLE001
     return await _esa_tiles(ra, dec, radius, limit)
 
 async def build_scene(ra: float, dec: float, radius: float, limit: int) -> dict:

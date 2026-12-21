@@ -161,15 +161,70 @@ def test_single_query_primary_answers_the_whole_cone(monkeypatch, source, fetche
     assert len(res["rows"]) == 3
 
 
-def test_primary_failure_falls_back_to_esa_tiles(monkeypatch):
+def test_gavo_failure_falls_back_to_ari_before_esa(monkeypatch):
     monkeypatch.setattr(config, "GAIA3D_SOURCE", "gavo")
+    seen = []
 
     async def gavo_down(*a):
+        seen.append("gavo")
         raise UpstreamError("GAVO TAP: HTTP 503")
+
+    async def ari_ok(ra, dec, radius, limit):
+        seen.append("ari")
+        return _gaia_rows(2)
+
+    async def esa_never(*a):
+        raise AssertionError("ESA must not be queried when ARI succeeds")
+
+    monkeypatch.setattr(scene3d, "_gavo_csv", gavo_down)
+    monkeypatch.setattr(scene3d, "_ari_csv", ari_ok)
+    monkeypatch.setattr(scene3d, "_gaia_csv", esa_never)
+    res = asyncio.run(scene3d.stars_block(*ORION, 3.0, 20000))
+    assert seen == ["gavo", "ari"]
+    assert res["source"] == "ari" and len(res["rows"]) == 2 and res["failed_tiles"] == 0
+
+
+def test_ari_failure_falls_back_to_gavo_before_esa(monkeypatch):
+    monkeypatch.setattr(config, "GAIA3D_SOURCE", "ari")
+    seen = []
+
+    async def ari_down(*a):
+        seen.append("ari")
+        raise UpstreamError("ARI TAP: HTTP 503")
+
+    async def gavo_ok(ra, dec, radius, limit):
+        seen.append("gavo")
+        return _gaia_rows(2)
+
+    async def esa_never(*a):
+        raise AssertionError("ESA must not be queried when GAVO succeeds")
+
+    monkeypatch.setattr(scene3d, "_ari_csv", ari_down)
+    monkeypatch.setattr(scene3d, "_gavo_csv", gavo_ok)
+    monkeypatch.setattr(scene3d, "_gaia_csv", esa_never)
+    res = asyncio.run(scene3d.stars_block(*ORION, 3.0, 20000))
+    assert seen == ["ari", "gavo"]
+    assert res["source"] == "gavo" and len(res["rows"]) == 2 and res["failed_tiles"] == 0
+
+
+def test_primary_failure_falls_back_to_esa_tiles(monkeypatch):
+    monkeypatch.setattr(config, "GAIA3D_SOURCE", "gavo")
+    seen = []
+
+    async def gavo_down(*a):
+        seen.append("gavo")
+        raise UpstreamError("GAVO TAP: HTTP 503")
+
+    async def ari_down(*a):
+        seen.append("ari")
+        raise UpstreamError("ARI TAP: HTTP 503")
+
     esa_calls = []
     monkeypatch.setattr(scene3d, "_gavo_csv", gavo_down)
+    monkeypatch.setattr(scene3d, "_ari_csv", ari_down)
     monkeypatch.setattr(scene3d, "_gaia_csv", _fake_gaia(2, esa_calls))
     res = asyncio.run(scene3d.stars_block(*ORION, 3.0, 20000))
+    assert seen == ["gavo", "ari"]
     assert res["source"] == "esa" and res["failed_tiles"] == 0
     assert len(esa_calls) == len(scene3d.tile_centres(*ORION, 3.0))
 

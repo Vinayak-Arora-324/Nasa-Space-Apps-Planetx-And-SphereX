@@ -180,10 +180,54 @@ def test_known_objects_service_down(monkeypatch):
 
     async def boom(*a):
         raise UpstreamError("SkyBoT: HTTP 503")
+
+    async def sbident_boom(*a):
+        raise UpstreamError("JPL SBIdent: HTTP 503")
     monkeypatch.setattr(movers, "skybot_cone", boom)
+    monkeypatch.setattr(movers, "sbident_cone", sbident_boom)
     import asyncio
     res = asyncio.run(movers.known_objects(p, _sel(frames)))
     assert res["objects"] == [] and res["source"] == "skybot" and "503" in res["error"]
+
+
+def test_parse_sbident_and_skybot_fallback(monkeypatch):
+    import json as _json
+    sample = _json.dumps({
+        "fields_second": ["Object name", "Astrometric RA (hh:mm:ss)", "Astrometric Dec (dd mm'ss\")",
+                          "Dist. from center RA (\")", "Dist. from center Dec (\")", "Dist. from center Norm (\")",
+                          "Visual magnitude (V)", "RA rate (deg/s)", "Dec rate (deg/s)"],
+        "data_second_pass": [
+            ["10193 Nishimoto (1996 PR1)", "10:00:00.0", "+02 00'00\"", "0", "0", "0", "17.4",
+             str(60.0 / 12_960_000.0), str(-30.0 / 12_960_000.0)],
+            ["1P/Halley", "10:00:01.0", "+02 00'10\"", "10", "10", "14", "25.1", "0", "0"],
+        ],
+    })
+    objs = movers.parse_sbident(sample)
+    assert len(objs) == 2
+    assert objs[0]["number"] == 10193 and objs[0]["name"] == "Nishimoto (1996 PR1)"
+    assert objs[0]["ra"] == pytest.approx(150.0) and objs[0]["dec"] == pytest.approx(2.0)
+    assert objs[0]["dra"] == pytest.approx(60.0) and objs[0]["ddec"] == pytest.approx(-30.0)
+    assert objs[0]["vmag"] == pytest.approx(17.4)
+    assert objs[1]["number"] is None and objs[1]["name"] == "1P/Halley" and objs[1]["class"] == "Comet"
+
+    p = movers.Params(150.0, 2.0, fov=0.1, detectors=(1, 2, 3))
+    frames, _ = make_frames(n=p.npix, nf=4)
+
+    async def skybot_down(*a):
+        raise UpstreamError("SkyBoT down")
+
+    async def sbident_ok(*a):
+        return [objs[0]]
+
+    async def loader(p_, sel, progress=None):
+        return frames
+
+    monkeypatch.setattr(movers, "skybot_cone", skybot_down)
+    monkeypatch.setattr(movers, "sbident_cone", sbident_ok)
+    import asyncio
+    res = asyncio.run(movers.known_objects(p, _sel(frames), loader=loader))
+    assert res["source"] == "jpl-sbident" and len(res["objects"]) == 1
+    assert res["objects"][0]["number"] == 10193 and res["objects"][0]["name"] == "Nishimoto (1996 PR1)"
 
 
 # --- linking ----------------------------------------------------------------------------------
@@ -403,6 +447,7 @@ def test_api_known_and_down(api, monkeypatch):
     async def down(*a):
         raise UpstreamError("SkyBoT: timeout")
     monkeypatch.setattr(movers, "skybot_cone", down)
+    monkeypatch.setattr(movers, "sbident_cone", down)
     r = client.get("/api/movers/known", params=Q)
     assert r.status_code == 200 and r.json()["objects"] == [] and "timeout" in r.json()["error"]
 

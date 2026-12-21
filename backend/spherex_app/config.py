@@ -16,19 +16,50 @@ IRSA_BASE = _env("SPHEREX_IRSA_BASE", "https://irsa.ipac.caltech.edu")
 IRSA_TAP_SYNC = IRSA_BASE + "/TAP/sync"
 S3_BASE = _env("SPHEREX_S3_BASE", "https://nasa-irsa-spherex.s3.amazonaws.com/")
 URI_S3_STRIP_PREFIX = "ibe/data/spherex/"
-SESAME_URL = _env("SPHEREX_SESAME_URL", "https://cds.unistra.fr/cgi-bin/nph-sesame/-oxp/S")
+SESAME_URL = _env("SPHEREX_SESAME_URL", "https://cds.unistra.fr/cgi-bin/nph-sesame/-oxp/SNV")
 SESAME_MIRRORS = tuple(u.strip() for u in _env(
     "SPHEREX_SESAME_MIRRORS",
-    "https://vizier.cfa.harvard.edu/viz-bin/nph-sesame/-oxp/S,"
-    "https://vizier.idia.ac.za/viz-bin/nph-sesame/-oxp/S").split(",") if u.strip())
+    "https://vizier.cfa.harvard.edu/viz-bin/nph-sesame/-oxp/SNV,"
+    "https://vizier.idia.ac.za/viz-bin/nph-sesame/-oxp/SNV").split(",") if u.strip())
 SESAME_URLS = (SESAME_URL, *SESAME_MIRRORS)
 
-HIPS_SURVEYS = {"dss2-color": dict(
-    max_order=9, fmt="jpg", content_type="image/jpeg", release="2019-05-07", whole_sky=True,
-    hosts=("https://irsa.ipac.caltech.edu/data/hips/CDS/DSS2/color", "https://skies.esac.esa.int/DSSColor",
-           "https://stpubdata.s3.us-east-1.amazonaws.com/mast/skybackgrounds/DSSColor",
-           "https://casda.csiro.au/hips/DSS2/color", "https://alasky.cds.unistra.fr/DSS/DSSColor",
-           "https://alaskybis.cds.unistra.fr/DSS/DSSColor"))}
+VIZIER_HOSTS = tuple(h.strip() for h in _env(
+    "SPHEREX_VIZIER_HOSTS",
+    "vizier.cfa.harvard.edu,vizier.idia.ac.za,vizier.cds.unistra.fr").split(",") if h.strip())
+
+HIPS_SURVEYS = {
+    "dss2-color": dict(
+        max_order=9, fmt="jpg", content_type="image/jpeg", release="2019-05-07", whole_sky=True,
+        hosts=("https://irsa.ipac.caltech.edu/data/hips/CDS/DSS2/color", "https://skies.esac.esa.int/DSSColor",
+               "https://stpubdata.s3.us-east-1.amazonaws.com/mast/skybackgrounds/DSSColor",
+               "https://casda.csiro.au/hips/DSS2/color", "https://alasky.cds.unistra.fr/DSS/DSSColor",
+               "https://alaskybis.cds.unistra.fr/DSS/DSSColor")),
+    "2mass-color": dict(
+        max_order=9, fmt="jpg", content_type="image/jpeg", release="2024-10-09", whole_sky=True,
+        hosts=("https://alasky.cds.unistra.fr/2MASS/Color", "https://skies.esac.esa.int/2MASSColor",
+               "https://casda.csiro.au/hips/2MASS/Color",
+               "https://irsa.ipac.caltech.edu/data/hips/CDS/2MASS/Color",
+               "https://alaskybis.cds.unistra.fr/2MASS/Color")),
+    "allwise": dict(
+        max_order=8, fmt="jpg", content_type="image/jpeg", release="2019-05-20", whole_sky=True,
+        hosts=("https://irsa.ipac.caltech.edu/data/hips/CDS/AllWISE/RGB-W4-W2-W1",
+               "https://alasky.cds.unistra.fr/AllWISE/RGB-W4-W2-W1",
+               "https://skies.esac.esa.int/AllWISEColor",
+               "https://healpix.ias.u-psud.fr/CDS_P_allWISE_color",
+               "https://alaskybis.cds.unistra.fr/AllWISE/RGB-W4-W2-W1")),
+    "panstarrs-dr1": dict(
+        max_order=11, fmt="jpg", content_type="image/jpeg", release="2019-05-20", whole_sky=False,
+        hosts=("https://alasky.cds.unistra.fr/Pan-STARRS/DR1/color-z-zg-g",
+               "https://alaskybis.cds.unistra.fr/Pan-STARRS/DR1/color-z-zg-g")),
+    "unwise": dict(
+        max_order=8, fmt="jpg", content_type="image/jpeg", release="2022-12-12", whole_sky=True,
+        hosts=("https://alasky.cds.unistra.fr/unWISE/color-W2-W1W2-W1",
+               "https://alaskybis.cds.unistra.fr/unWISE/color-W2-W1W2-W1")),
+    "decals-dr10": dict(
+        max_order=11, fmt="png", content_type="image/png", release="2026-07-19", whole_sky=False,
+        hosts=("https://alasky.cds.unistra.fr/DESI-legacy-surveys/DR10/CDS_P_DESI-Legacy-Surveys_DR10_color",
+               "https://alaskybis.cds.unistra.fr/DESI-legacy-surveys/DR10/CDS_P_DESI-Legacy-Surveys_DR10_color")),
+}
 HIPS_TIMEOUT_S, HIPS_HOST_SKIP_S, HIPS_PER_HOST_CONCURRENCY, HIPS_PRUNE_INTERVAL_S = 8.0, 300.0, 6, 60.0
 HIPS_CACHE_MB = _flt("SPHEREX_HIPS_CACHE_MB", 256)
 
@@ -48,6 +79,9 @@ FRAMES_ADQL = (
 GAIA_ADQL = (
     "SELECT TOP 2000 source_id, ra, dec, pmra, pmdec, parallax, phot_g_mean_mag FROM gaiadr3.gaia_source "
     "WHERE 1=CONTAINS(POINT('ICRS',ra,dec),CIRCLE('ICRS',{ra:.7f},{dec:.7f},{r:.6f})) ORDER BY phot_g_mean_mag")
+GAIA_GAVO_ADQL = (
+    "SELECT TOP 2000 source_id, ra, dec, pmra, pmdec, parallax, phot_g_mean_mag FROM gaia.dr3lite "
+    "WHERE 1=CONTAINS(POINT('ICRS',ra,dec),CIRCLE('ICRS',{ra:.7f},{dec:.7f},{r:.6f})) ORDER BY phot_g_mean_mag")
 _GAIA3D_JOIN = (
     "SELECT TOP {{n}} g.source_id, g.ra, g.dec, g.phot_g_mean_mag, g.bp_rp, g.pmra, g.pmdec, "
     "g.radial_velocity, d.r_med_geo, d.r_lo_geo, d.r_hi_geo FROM gaiadr3.gaia_source AS g "
@@ -64,6 +98,9 @@ GAVO3D_ADQL = (
 CATWISE_ADQL = (
     "SELECT TOP 2000 source_name, ra, dec, pmra, pmdec, w1mpro_pm, w2mpro_pm, meanobsmjd FROM catwise_2020 "
     "WHERE CONTAINS(POINT('ICRS',ra,dec),CIRCLE('ICRS',{ra:.7f},{dec:.7f},{r:.6f}))=1 ORDER BY w2mpro_pm")
+TWOMASS_ADQL = (
+    "SELECT TOP 2000 designation, ra, dec, j_m, h_m, k_m, jdate FROM fp_psc "
+    "WHERE CONTAINS(POINT('ICRS',ra,dec),CIRCLE('ICRS',{ra:.7f},{dec:.7f},{r:.6f}))=1 ORDER BY k_m")
 
 GAIA3D_SOURCES, GAIA3D_SOURCE = ("gavo", "ari", "esa"), _env("SPHEREX_GAIA3D_SOURCE", "gavo").strip().lower()
 if GAIA3D_SOURCE not in GAIA3D_SOURCES: raise ValueError(f"SPHEREX_GAIA3D_SOURCE must be one of {GAIA3D_SOURCES}")
@@ -88,6 +125,10 @@ RESOLVE_TTL_S, CUTOUT_SIZE_FACTOR, CUTOUT_SIZE_QUANTUM_DEG, CUTOUT_HDUS_NEEDED =
 SEARCH_MISS_TTL_S, SEARCH_REMOTE_TIMEOUT_S = _flt("SPHEREX_SEARCH_MISS_TTL", 3600), _flt("SPHEREX_SEARCH_REMOTE_TIMEOUT", 12)
 SSODNET_SEARCH_URL = _env("SPHEREX_SSODNET_SEARCH_URL", "https://api.ssodnet.imcce.fr/quaero/1/sso/search")
 SKYBOT_RESOLVER_URL = _env("SPHEREX_SKYBOT_RESOLVER_URL", "https://ssp.imcce.fr/webservices/skybot/api/resolver.php")
+JPL_SBDB_URL = _env("SPHEREX_JPL_SBDB_URL", "https://ssd-api.jpl.nasa.gov/sbdb.api")
+JPL_HORIZONS_URL = _env("SPHEREX_JPL_HORIZONS_URL", "https://ssd.jpl.nasa.gov/api/horizons.api")
+JPL_SBIDENT_URL = _env("SPHEREX_JPL_SBIDENT_URL", "https://ssd-api.jpl.nasa.gov/sb_ident.api")
+JPL_SBIDENT_TIMEOUT_S = _flt("SPHEREX_JPL_SBIDENT_TIMEOUT", 45)
 
 FOV_MIN_DEG, FOV_MAX_DEG, SCALE_MIN_ARCSEC, SCALE_MAX_ARCSEC, NPIX_MAX = 0.01, 3.5, 1.0, 60.0, 1001
 MAX_FRAMES_DEFAULT, MAX_FRAMES_CAP, CATALOG_RADIUS_MAX_DEG = 400, 1500, 0.5
@@ -105,6 +146,7 @@ DEFAULT_PSF_FWHM_ARCSEC = {1: 7.5, 2: 7.46, 3: 7.45, 4: 8.67, 5: 8.63, 6: 9.04}
 PRIOR_GAIA_G_MAX, PRIOR_CATWISE_W2_MAX, PRIOR_FAST_PM_MASYR = 19.0, 15.5, 500.0
 PRIOR_WAIT_S, PRIOR_CATALOGS, PRIOR_MAX, PRIOR_PAD_PX = _flt("SPHEREX_PRIOR_WAIT", 0), ("gaia", "catwise"), 3000, 2.0
 OBJECTS_SOURCE_TIMEOUT_S = _flt("SPHEREX_OBJECTS_SOURCE_TIMEOUT", 25)
+VERIFY_SOURCE_TIMEOUT_S = _flt("SPHEREX_VERIFY_SOURCE_TIMEOUT", 18)
 
 WEATHER_URL = _env("SPHEREX_WEATHER_URL", "https://api.open-meteo.com/v1/forecast")
 WEATHER_TTL_S, WEATHER_TIMEOUT_S = _flt("SPHEREX_WEATHER_TTL", 600), _flt("SPHEREX_WEATHER_TIMEOUT", 2.5)

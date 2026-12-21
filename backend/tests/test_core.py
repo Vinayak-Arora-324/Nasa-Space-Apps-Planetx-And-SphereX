@@ -315,5 +315,15 @@ def test_sesame_all_down_raises_the_upstream_error(monkeypatch):
 def test_sesame_mirror_config_defaults():
     from spherex_app import config
     assert config.SESAME_URLS[0] == config.SESAME_URL
+    assert all(u.endswith("/-oxp/SNV") for u in config.SESAME_URLS)
     hosts = [u.split("/")[2] for u in config.SESAME_URLS[1:]]
     assert hosts == ["vizier.cfa.harvard.edu", "vizier.idia.ac.za"]
+
+
+def test_parse_sesame_falls_through_to_ned_resolver():
+    xml = """<?xml version="1.0"?><Sesame><Target><name>q</name>
+    <Resolver name="S=Simbad"><INFO>Zero</INFO></Resolver>
+    <Resolver name="N=NED"><otype>G</otype><jradeg>187.092</jradeg><jdedeg>1.955</jdedeg>
+    <oname>SDSS J1228</oname></Resolver></Target></Sesame>"""
+    r = catalogs.parse_sesame(xml, "q")
+    assert r["name"] == "SDSS J1228" and r["ra"] == 187.092 and r["dec"] == 1.955 and r["otype"] == "G"

@@ -23,7 +23,8 @@ URL = "/api/hips/dss2-color/Norder6/Dir0/Npix1000.jpg"
 @pytest.fixture(autouse=True)
 def isolated(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "CACHE_DIR", tmp_path)
-    monkeypatch.delenv("SPHEREX_HIPS_HOSTS_DSS2_COLOR", raising=False)
+    for survey in config.HIPS_SURVEYS:
+        monkeypatch.delenv("SPHEREX_HIPS_HOSTS_" + survey.upper().replace("-", "_"), raising=False)
     hips.reset()
     hips._flights = cache.SingleFlight()
     yield
@@ -273,3 +274,100 @@ def test_ang2pix_nest_matches_astropy_healpix_fixture():
     assert len(d["rows"]) > 300
     for k, lon, lat, n in d["rows"]:
         assert ang2pix_nest(2 ** k, lon, lat) == n, (k, lon, lat)
+
+
+# --- multi-survey, properties, Allsky, Moc.fits ---------------------------------------------------
+
+PROPS = b"obs_title = Test\nhips_order = 9\nhips_tile_format = jpeg\n"
+FITS_MOC = b"SIMPLE  =                    T" + b" " * 50
+
+
+def test_configured_surveys_and_non_irsa_first_for_2mass():
+    assert {"dss2-color", "2mass-color", "allwise", "panstarrs-dr1", "unwise", "decals-dr10"} <= set(config.HIPS_SURVEYS)
+    assert "irsa.ipac.caltech.edu" not in config.HIPS_SURVEYS["2mass-color"]["hosts"][0]
+    assert config.HIPS_SURVEYS["panstarrs-dr1"]["whole_sky"] is False
+    assert config.HIPS_SURVEYS["decals-dr10"]["fmt"] == "png" and config.HIPS_SURVEYS["decals-dr10"]["whole_sky"] is False
+
+
+def test_properties_failover_cache_and_503_when_all_down(http, monkeypatch):
+    calls = []
+
+    async def fake(url):
+        calls.append(url)
+        if "alasky.cds.unistra.fr" in url:
+            return 200, b"<html>maintenance</html>"
+        return 200, PROPS
+
+    monkeypatch.setattr(hips, "_upstream_get", fake)
+    r = http.get("/api/hips/2mass-color/properties")
+    assert r.status_code == 200 and r.content == PROPS
+    assert r.headers["content-type"].startswith("text/plain")
+    assert r.headers["x-hips-host"] == "skies.esac.esa.int"
+    assert len(calls) == 2
+
+    calls.clear()
+    assert http.get("/api/hips/2mass-color/properties").content == PROPS
+    assert calls == []  # served from cache
+
+    assert http.get("/api/hips/nope/properties").status_code == 404
+
+    async def all_down(url):
+        return 503, b""
+
+    monkeypatch.setattr(hips, "_upstream_get", all_down)
+    r_down = http.get("/api/hips/allwise/properties")
+    assert r_down.status_code == 503 and r_down.headers["x-upstream"] == "unavailable"
+
+
+def test_allsky_validation_and_fetch(http, monkeypatch):
+    calls = []
+
+    async def fake(url):
+        calls.append(url)
+        return 200, JPEG
+
+    monkeypatch.setattr(hips, "_upstream_get", fake)
+    assert http.get("/api/hips/2mass-color/Norder4/Allsky.jpg").status_code == 400
+    assert http.get("/api/hips/2mass-color/Norder3/Allsky.png").status_code == 404
+    assert http.get("/api/hips/nope/Norder3/Allsky.jpg").status_code == 404
+    assert calls == []
+
+    r = http.get("/api/hips/2mass-color/Norder3/Allsky.jpg")
+    assert r.status_code == 200 and r.content == JPEG and r.headers["content-type"] == "image/jpeg"
+    assert calls[0].endswith("/Norder3/Allsky.jpg")
+
+
+def test_moc_404_tries_next_mirror_without_marking_host_down(http, monkeypatch):
+    calls = []
+
+    async def fake(url):
+        calls.append(url)
+        if url.endswith("/Moc.fits"):
+            if "alasky.cds.unistra.fr" in url:
+                return 404, b"not found"
+            return 200, FITS_MOC
+        return 200, JPEG
+
+    monkeypatch.setattr(hips, "_upstream_get", fake)
+    r = http.get("/api/hips/panstarrs-dr1/Moc.fits")
+    assert r.status_code == 200 and r.content == FITS_MOC and r.headers["x-hips-host"] == "alaskybis.cds.unistra.fr"
+    assert len(calls) == 2
+
+    # First host was NOT marked down by Moc.fits 404, so it still serves tiles
+    calls.clear()
+    rt = http.get("/api/hips/panstarrs-dr1/Norder3/Dir0/Npix10.jpg")
+    assert rt.status_code == 200 and rt.headers["x-hips-host"] == "alasky.cds.unistra.fr"
+
+
+def test_partial_sky_survey_404_does_not_poison_host(http, monkeypatch):
+    calls = []
+
+    async def fake(url):
+        calls.append(url)
+        return (404, b"") if "Npix0.jpg" in url else (200, JPEG)
+
+    monkeypatch.setattr(hips, "_upstream_get", fake)
+    r1 = http.get("/api/hips/panstarrs-dr1/Norder3/Dir0/Npix0.jpg")
+    assert r1.status_code == 204 and len(calls) == 1  # stopped on 404 without trying fallback or marking down
+    r2 = http.get("/api/hips/panstarrs-dr1/Norder3/Dir0/Npix1.jpg")
+    assert r2.status_code == 200 and r2.headers["x-hips-host"] == "alasky.cds.unistra.fr"

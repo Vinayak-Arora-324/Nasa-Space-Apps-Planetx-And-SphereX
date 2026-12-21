@@ -1,5 +1,5 @@
 // Space Maps shell: owns view state, UI visibility, flights, and wires sphere, patch, rewind and DOM controls.
-import { Sphere, SPHEREX_HIPS } from './sphere.js';
+import { Sphere, SPHEREX_HIPS, SPHERE_SURVEYS } from './sphere.js';
 import { PatchView, MODES } from './patch.js';
 import { FlyController, reduceMotion } from './fly.js';
 import { SearchJob, loadCoverage } from './movers.js';
@@ -9,8 +9,9 @@ import { WindowIntro, shouldRunIntro, parseIntroOverrides } from './window-intro
 import { SkyTransition, readStoredMode, normalizeMode, STORAGE_KEY as TRANSITION_KEY } from './sky-transition.js';
 import { MSG_READY, MSG_BACK, MSG_PATCH, buildScene3dUrl, parseBridgeMessage, safeReturnFov } from './scene3d-bridge.js';
 import { TimeSlider, fmtTaken, fmtAgo, fmtSpan, fmtVisit } from './timeslider.js';
-import { resolve, searchLocal, searchRemote, searchPlace, getWeather, getLocation } from '../api.js';
+import { resolve, searchLocal, searchRemote, searchPlace, verifyPosition, getWeather, getLocation } from '../api.js';
 import { SearchController, resultSub, selectParams } from './search-box.js';
+import { moverSkyAt, verifyGroups } from './verify-view.js';
 import { BANDS } from '../data.js';
 import { propagate } from '../wcs.js';
 import { clamp, smooth, wrap360, separation, parseRA, parseDec, fmtRA, fmtDec, fmtDeg, RA_ERROR, DEC_ERROR, readUrlState, writeUrlState, el, dirName, pad2 } from './util.js';
@@ -155,7 +156,7 @@ window.addEventListener('keydown', (e) => {
   if (S.uiVisible) setFull(!S.full, { focus: ui.contains(document.activeElement) });
 }, true);
 
-const PANELS = { find: $('panel-find'), rewind: $('panel-rewind') }, OPENERS = { find: ['btn-find', 'btn-find-2'], rewind: ['rw-open', 'earth-place-btn'] };
+const PANELS = { find: $('panel-find'), rewind: $('panel-rewind'), verify: $('panel-verify') }, OPENERS = { find: ['btn-find', 'btn-find-2'], rewind: ['rw-open', 'earth-place-btn'], verify: ['btn-verify'] };
 function setPanel(name) {
   openPanel = name && PANELS[name] ? name : null;
   for (const [k, n] of Object.entries(PANELS)) n.hidden = k !== openPanel;
@@ -166,6 +167,7 @@ function setPanel(name) {
 const panelOpener = () => (openPanel ? OPENERS[openPanel].map($).find((b) => b && b.offsetParent !== null) || null : null);
 for (const [id, p, f] of [['btn-find', 'find', 'in-ra'], ['btn-find-2', 'find'], ['rw-open', 'rewind', 'rw-place'], ['earth-place-btn', 'rewind', 'rw-place']])
   if ($(id)) $(id).addEventListener('click', () => { if (openPanel === p) setPanel(null); else { setPanel(p); if (f && $(f)) $(f).focus({ preventScroll: true }); } });
+if ($('btn-verify')) $('btn-verify').addEventListener('click', () => { if (openPanel === 'verify') setPanel(null); else openVerify(!!selectedMover()); });
 for (const b of document.querySelectorAll('[data-close]')) b.addEventListener('click', () => { const by = panelOpener(); setPanel(null); by?.focus(); });
 setFull(false);
 
@@ -395,7 +397,7 @@ function openFade(ra, dec, name, opts = {}) {
   if (fly.active) return;
   const named = 'named' in opts ? opts.named : (S.target && separation(S.target.ra, S.target.dec, ra, dec) < 1e-6 ? S.target.named || null : null);
   const target = { ra: wrap360(ra), dec: clamp(dec, -89.99, 89.99), width: S.width, band: S.band, named };
-  S.pending?.abort(); stopSearch();
+  S.pending?.abort(); stopSearch(); verifyCtl?.abort();
   Object.assign(S, { pending: patch.begin(target), committed: false, fading: true, readyTarget: 0, readyDur: 0.45, target });
   fillCoords(target.ra, target.dec, name); sphere.setCamera(target.ra, target.dec, target.width);
   if (S.view !== 'patch') { setView('patch'); S.flyMix = 1; }
@@ -403,7 +405,7 @@ function openFade(ra, dec, name, opts = {}) {
 }
 async function leaveToSphere() {
   if (S.view !== 'patch' || !S.target) return;
-  S.pending?.abort(); S.pending = null; patch.session?.abort(); stopSearch();
+  S.pending?.abort(); S.pending = null; patch.session?.abort(); stopSearch(); verifyCtl?.abort();
   const t = S.target; setFull(false); S.committed = true; S.flyMix = 1; sphere.setCamera(t.ra, t.dec, t.width); setView('sphere'); S.cursor = null; root.classList.add('flying');
   if (await fly.leave({ ra: t.ra, dec: t.dec, width: t.width })) { root.classList.remove('flying'); S.flyMix = 0; patch.deactivate(); S.target = null; renderStatus(); renderMovers(); }
 }
@@ -435,6 +437,21 @@ const go = (ra, dec, name, named = null) => { S.drifting = false; if (S.view !==
 
 const pill = (text, props = {}) => el('button', { type: 'button', class: 'pill', ...props, text });
 for (const p of PRESETS) $('presets').append(pill(p.label, { onclick: () => { S.drifting = false; go(p.ra, p.dec, p.label, namedOf(p)); } }));
+const surveyBox = $('survey-chips'), surveySel = $('sphere-survey');
+for (const sv of SPHERE_SURVEYS) {
+  surveySel.append(el('option', { value: sv.id, text: sv.label }));
+  surveyBox.append(pill(sv.label, { 'data-survey': sv.id, 'aria-pressed': 'false', onclick: () => chooseSurvey(sv.id) }));
+}
+function chooseSurvey(id) {
+  if (id === sphere.wanted && id === S.hips) return;
+  sphere.setSurvey(id); syncSurveyUi(id);
+}
+function syncSurveyUi(activeId) {
+  const cur = activeId && SPHERE_SURVEYS.some((s) => s.id === activeId) ? activeId : sphere.wanted;
+  if (surveySel.value !== cur) surveySel.value = cur;
+  for (const b of surveyBox.children) b.setAttribute('aria-pressed', String(b.dataset.survey === cur));
+}
+surveySel.addEventListener('change', () => chooseSurvey(surveySel.value));
 const bandBox = $('band-chips'), layerBox = $('layer-chips'), modeBox = $('mode-pills'), speedBox = $('speed-pills'); layerBox.classList.add('layers');
 BANDS.forEach((b, i) => b && bandBox.append(pill(`D${i} · ${b.lo.toFixed(2)}–${b.hi.toFixed(2)} µm`, { 'data-band': i, 'aria-pressed': 'false', onclick: () => { if (i === S.band) return; S.band = i; syncChips(); sphere.setBand(i); if (S.view === 'patch' && S.target && !fly.active) openFade(S.target.ra, S.target.dec); updateReadouts(true); urlSync(); } })));
 for (const [k, label] of LAYERS) layerBox.append(pill(label, { 'data-layer': k, 'aria-pressed': 'false', onclick: () => { S.layer = patch.layer = k; patch.dirty = true; for (const f of patch.frames) f.unexp = null; syncChips(); updateReadouts(true); urlSync(); } }));
@@ -548,12 +565,61 @@ function updateTimeLabels() {
   slider.set(patch.pos, i, `Frame ${i + 1} of ${patch.n}, taken ${fmtTaken(f.mjd)}${nv > 1 ? `, visit ${f.visit + 1} of ${nv}` : ''}${f.meta && isFinite(f.meta.exptime) ? `, ${Math.round(f.meta.exptime)} s exposure` : ''}`);
 }
 
+function selectedMover() {
+  const s = patch.session;
+  return s?.active && patch.selectedKey ? s.movers.find((m) => m.key === patch.selectedKey) || null : null;
+}
 function renderMovers() {
   const s = patch.session, ul = $('mover-list'), list = s?.active ? s.movers : []; ul.replaceChildren(); $('mover-count').textContent = list.length ? String(list.length) : '';
+  const sel = selectedMover();
+  const vmBtn = $('btn-verify-mover'); vmBtn.hidden = !sel;
+  if (sel) vmBtn.textContent = `Cross-check ${sel.label}`;
   if (!list.length) return ul.append(el('li', { class: 'empty', text: !s?.active ? 'Open a patch to see its moving objects.' : s.moverNote || (s.moversLoaded ? 'No moving objects found in this patch.' : s.status === 'loading' ? 'Looking for moving objects once the frames are in…' : 'Looking for moving objects…') }));
   for (const m of list) ul.append(el('li', {}, el('button', { type: 'button', class: `mover-row${m.kind === 'candidate' ? ' cand' : ''}`, 'aria-pressed': String(m.key === patch.selectedKey), title: `${m.sub}${isFinite(m.confidence) ? ` · confidence ${Math.round(m.confidence * 100)}%` : ''}${isFinite(m.pa) ? ` · moving ${dirName(m.pa)}` : ''}`, onclick: () => pickMover(m.key) }, el('span', { class: 'nm', text: m.label }), el('span', { class: 'rate', text: (isFinite(m.rate) ? `${m.rate.toFixed(2)}″/h${isFinite(m.pa) ? ` · PA ${Math.round(m.pa)}°` : ''}` : '') + (m.detected ? ' · seen' : '') }))));
 }
 const pickMover = (key) => { patch.selectedKey = patch.selectedKey === key ? null : key; patch.dirty = true; renderMovers(); };
+$('btn-verify-mover').addEventListener('click', () => openVerify(true));
+
+let verifyCtl = null, verifyUseMover = false;
+function renderVerifyBody(data) {
+  const box = $('vf-body'), g = verifyGroups(data), kids = [];
+  if (g.limitations.length) {
+    kids.push(el('div', { class: 'vf-sec' }, el('h3', { text: 'Caveats & limitations' }), el('ul', { class: 'vf-list vf-caveats' }, ...g.limitations.map((t) => el('li', { text: t })))));
+  }
+  if (g.movers.length) kids.push(el('div', { class: 'vf-sec' }, el('h3', { text: `Known solar-system movers (${g.movers.length})` }), el('ul', { class: 'vf-list' }, ...g.movers.map((t) => el('li', { text: t })))));
+  if (g.variables.length) kids.push(el('div', { class: 'vf-sec' }, el('h3', { text: `Known variable stars (${g.variables.length})` }), el('ul', { class: 'vf-list' }, ...g.variables.map((t) => el('li', { text: t })))));
+  if (g.counterparts.length) kids.push(el('div', { class: 'vf-sec' }, el('h3', { text: `Archival optical / IR counterparts (≤ ${data.radius_arcsec}″)` }), el('ul', { class: 'vf-list' }, ...g.counterparts.map((t) => el('li', { text: t })))));
+  if (g.sed.length) kids.push(el('div', { class: 'vf-sec' }, el('h3', { text: 'Broadband SED reference (0.75–5 µm)' }), el('ul', { class: 'vf-list' }, ...g.sed.map((t) => el('li', { text: t })))));
+  if (!kids.length) kids.push(el('p', { class: 'note', text: 'No known movers, known variables, or archival counterparts within 15″.' }));
+  if (g.sourceStatus.length) {
+    kids.push(el('div', { class: 'vf-status' }, ...g.sourceStatus.map((s) => el('span', { class: s.ok ? '' : 'bad', text: `${s.name}: ${s.text}` }))));
+  }
+  box.replaceChildren(...kids);
+}
+async function openVerify(preferMover = false) {
+  setPanel('verify');
+  const sel = selectedMover(), st = patch._state(), mSky = preferMover && sel ? moverSkyAt(sel, st?.mjd, patch.wcs) : null;
+  verifyUseMover = !!mSky;
+  const sw = $('vf-switch'); sw.hidden = !sel; sw.textContent = verifyUseMover ? 'Check patch centre' : `Check ${sel?.label || 'mover'}`;
+  const ra = mSky ? mSky.ra : S.target?.ra, dec = mSky ? mSky.dec : S.target?.dec, mjd = mSky ? mSky.mjd : st?.mjd ?? null;
+  if (!(Number.isFinite(ra) && Number.isFinite(dec))) {
+    $('vf-target').textContent = 'Open a patch first to cross-check a spot or mover.';
+    $('vf-body').replaceChildren();
+    return;
+  }
+  const label = mSky ? `${mSky.label} · ${fmtRA(ra)} ${fmtDec(dec)}${mjd != null ? ` · MJD ${mjd.toFixed(2)}` : ''}` : `Patch centre · ${fmtRA(ra)} ${fmtDec(dec)}${mjd != null ? ` · MJD ${mjd.toFixed(2)}` : ''}`;
+  $('vf-target').textContent = label;
+  $('vf-body').replaceChildren(el('p', { class: 'note', text: 'Querying SkyBoT / JPL SBIdent, AAVSO VSX, Gaia Variability, 2MASS, AllWISE & Pan-STARRS…' }));
+  verifyCtl?.abort(); const ac = verifyCtl = new AbortController();
+  try {
+    const data = await verifyPosition(ra, dec, mjd, 15.0, ac.signal);
+    if (!ac.signal.aborted) renderVerifyBody(data);
+  } catch (e) {
+    if (e.name !== 'AbortError') $('vf-body').replaceChildren(el('p', { class: 'error', text: `Cross-check failed: ${e.message}` }));
+  }
+}
+$('vf-switch').addEventListener('click', () => openVerify(!verifyUseMover));
+$('vf-rerun').addEventListener('click', () => openVerify(verifyUseMover));
 const chk = $('chk-search'); chk.addEventListener('change', () => (chk.checked ? startSearch() : stopSearch()));
 function startSearch() {
   const s = patch.session; if (!s?.active) { chk.checked = false; $('search-note').textContent = 'Open a patch first, then turn this on.'; return; }
@@ -598,7 +664,8 @@ function updateReadouts(force) {
   setText('ro-centre', cam ? `${fmtRA(cam.ra)}  ${fmtDec(cam.dec)}  ·  ${cam.fov >= 10 ? cam.fov.toFixed(0) : cam.fov.toFixed(1)}°` : t ? `${fmtRA(t.ra)}  ${fmtDec(t.dec)}  ·  ${t.width}°` : '');
   setText('ro-cursor', S.view === 'patch' && S.cursor ? `${fmtRA(S.cursor.ra)}  ${fmtDec(S.cursor.dec)}` : S.view === 'patch' ? 'Click the sky to re-centre' : 'Drag to look around');
   const raw = S.view === 'patch' && S.layer === 'model' && patch.session ? patch.rawFrames() : [];
-  setText('ro-layer', raw.length ? rawNote(raw, patch.session.frames.length) : S.view === 'patch' ? LAYER_RO[S.layer] : S.hips === 'spherex' ? 'SPHEREx all-sky map' : S.hips === '2mass' ? 'Backdrop: 2MASS all-sky survey' : '');
+  const svReadout = SPHERE_SURVEYS.find((s) => s.id === S.hips)?.readout || '';
+  setText('ro-layer', raw.length ? rawNote(raw, patch.session.frames.length) : S.view === 'patch' ? LAYER_RO[S.layer] : svReadout);
   const label = S.view === 'patch' && t ? `Patch of the sky centred on right ascension ${fmtRA(t.ra)}, declination ${fmtDec(t.dec)}, ${t.width} degrees wide, SPHEREx band D${S.band}` : cam ? `The whole sky, centred on right ascension ${fmtRA(cam.ra)}, declination ${fmtDec(cam.dec)}, ${cam.fov.toFixed(0)} degrees across` : 'Sky view';
   if (label !== lastAria) { lastAria = label; patchCanvas.setAttribute('aria-label', label); aladinEl.setAttribute('aria-label', label); }
   if (force) updateTimeLabels();
@@ -712,6 +779,7 @@ async function start() {
   const cam0 = url.ra !== undefined ? { ra: url.ra, dec: url.dec, fov: Math.max(S.width, MIN_FOV) } : url.look ? { ...url.look, fov: from3d ? LOOK_FOV : safeReturnFov(LOOK_FOV, START.fov) } : localCam0;
   sphere.onSource = (src) => {
     S.hips = src;
+    syncSurveyUi(src);
     const note = $('sphere-note');
     note.hidden = src !== 'none';
     if (src === 'none') {
@@ -722,6 +790,7 @@ async function start() {
     }
     updateReadouts(true);
   };
+  syncSurveyUi('spherex');
   sphere.band = S.band;
   const starsPreload = rewind.loadStars().then(() => { if (rewind.stars) transition.seedCatalog(rewind.stars); }).catch(() => {});
   const coveragePreload = loadCoverage().then((f) => { S.coverage = f; buildMarkers(); });

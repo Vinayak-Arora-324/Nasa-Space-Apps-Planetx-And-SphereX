@@ -1,14 +1,25 @@
-// Sphere view: full-window Aladin Lite with SPHEREx HiPS cube (falls back to 2MASS or dark ground).
-import { loadAladin } from '../context.js';
+// Sphere view: full-window Aladin Lite with SPHEREx HiPS cube (falls back to proxied 2MASS, DSS2, or dark ground) and manual survey switcher.
+import { loadAladin, hipsUrl } from '../context.js';
 import { wrap360 } from './util.js';
 
 export const SPHEREX_HIPS = 'https://irsa.ipac.caltech.edu/data/hips/SPHEREx/spherex_allsky_cube';
-export const FALLBACK_HIPS = 'https://irsa.ipac.caltech.edu/data/hips/CDS/2MASS/Color';
+export const FALLBACK_HIPS = '/api/hips/2mass-color';
+export const SECONDARY_FALLBACK_HIPS = '/api/hips/dss2-color';
+export const SPHERE_SURVEYS = [
+  { id: 'spherex', label: 'SPHEREx', readout: 'SPHEREx all-sky map', url: SPHEREX_HIPS, timeout: 12000, isCube: true },
+  { id: '2mass', label: '2MASS', readout: 'Backdrop: 2MASS near-IR survey', url: FALLBACK_HIPS, timeout: 8000, isCube: false },
+  { id: 'allwise', label: 'AllWISE', readout: 'Backdrop: AllWISE mid-IR survey', url: '/api/hips/allwise', timeout: 8000, isCube: false },
+  { id: 'unwise', label: 'unWISE', readout: 'Backdrop: unWISE deep mid-IR survey', url: '/api/hips/unwise', timeout: 8000, isCube: false },
+  { id: 'dss2', label: 'DSS2', readout: 'Backdrop: DSS2 optical survey', url: SECONDARY_FALLBACK_HIPS, timeout: 8000, isCube: false },
+  { id: 'panstarrs', label: 'Pan-STARRS', readout: 'Backdrop: Pan-STARRS DR1 optical (Dec > −30°)', url: '/api/hips/panstarrs-dr1', timeout: 8000, isCube: false },
+  { id: 'decals', label: 'Legacy DR10', readout: 'Backdrop: DESI Legacy DR10 deep optical', url: '/api/hips/decals-dr10', timeout: 8000, isCube: false },
+];
+const SURVEY_BY_ID = Object.fromEntries(SPHERE_SURVEYS.map((s) => [s.id, s]));
 const CUBE = { depth: 102, emMin: 7.43e-7, emMax: 5.009e-6 }, C_LIGHT = 299792458, CUT_MIN = 30, SKY_PIXEL_DEG = 0.0035786, LOADED_VAR = 2;
 const HIDE_UI = Object.fromEntries(['Reticle', 'ZoomControl', 'FullscreenControl', 'LayersControl', 'GotoControl', 'Frame', 'CooGridControl', 'ProjectionControl', 'SettingsControl', 'ShareControl', 'StatusBar', 'SimbadPointerControl', 'ContextMenu', 'CatalogControl', 'Fov', 'FullscreenControl2'].map((k) => ['show' + k, false]));
 
 export class Sphere {
-  constructor(host) { Object.assign(this, { host, al: null, A: null, cube: null, source: 'none', cam: { ra: 285, dec: -8, fov: 85 }, rot: 0, band: 2, onSource: () => {} }); }
+  constructor(host) { Object.assign(this, { host, al: null, A: null, cube: null, source: 'none', wanted: 'spherex', _loadGen: 0, _timer: null, cam: { ra: 285, dec: -8, fov: 85 }, rot: 0, band: 2, onSource: () => {} }); }
   get ok() { return !!this.al; }
   async init(cam) {
     Object.assign(this.cam, cam);
@@ -16,19 +27,42 @@ export class Sphere {
       const A = (this.A = await loadAladin());
       this.al = A.aladin(this.host, { survey: [], log: false, target: `${this.cam.ra} ${this.cam.dec}`, fov: this.cam.fov, cooFrame: 'ICRSd', projection: 'SIN', backgroundColor: '#05070B', ...HIDE_UI });
       try { this.al.setBackgroundColor?.('#05070B'); } catch (_) { /* optional */ }
-      this._loadSurvey(); return true;
+      this._loadSurvey(this.wanted); return true;
     } catch (e) { this.al = null; this.source = 'none'; this.error = e; this.onSource('none'); return false; }
   }
-  _loadSurvey() {
-    const { A, al } = this; let settled = false;
-    const useFallback = () => { if (settled) return; settled = true; try { al.setBaseImageLayer(FALLBACK_HIPS); this.source = '2mass'; } catch (_) { this.source = 'none'; } this.onSource(this.source); };
-    try {
-      al.setBaseImageLayer(A.imageHiPS(SPHEREX_HIPS, {
-        successCallback: (hips) => { if (settled) return; settled = true; this.cube = hips; try { hips.setCuts(CUT_MIN, 255); } catch (_) { /* default */ } this.source = 'spherex'; this.setBand(this.band); this.onSource('spherex'); },
-        errorCallback: useFallback,
-      }));
-      setTimeout(useFallback, 12000);
-    } catch (_) { useFallback(); }
+  setSurvey(id) {
+    const key = SURVEY_BY_ID[id] ? id : 'spherex';
+    this.wanted = key;
+    if (this.al && this.A) this._loadSurvey(key);
+  }
+  _loadSurvey(id = 'spherex') {
+    clearTimeout(this._timer); this._timer = null;
+    const { A, al } = this, gen = ++this._loadGen;
+    const primary = SURVEY_BY_ID[id] || SURVEY_BY_ID.spherex;
+    const chain = primary.id === 'spherex'
+      ? [SURVEY_BY_ID.spherex, SURVEY_BY_ID['2mass'], SURVEY_BY_ID.dss2]
+      : [primary, ...(primary.id === '2mass' ? [SURVEY_BY_ID.dss2] : [SURVEY_BY_ID['2mass'], SURVEY_BY_ID.dss2].filter((s) => s.id !== primary.id))];
+    const tryStep = (i) => {
+      if (gen !== this._loadGen) return;
+      if (i >= chain.length) { this.cube = null; this.source = 'none'; this.soften(this.cam.fov); this.onSource('none'); return; }
+      const { id: name, url, timeout, isCube } = chain[i];
+      let settled = false;
+      const fail = () => { if (settled || gen !== this._loadGen) return; settled = true; clearTimeout(this._timer); this._timer = null; tryStep(i + 1); };
+      try {
+        al.setBaseImageLayer(A.imageHiPS(hipsUrl(url), {
+          successCallback: (hips) => {
+            if (settled || gen !== this._loadGen) return;
+            settled = true; clearTimeout(this._timer); this._timer = null;
+            if (isCube) { this.cube = hips; try { hips.setCuts(CUT_MIN, 255); } catch (_) { /* default */ } this.setBand(this.band); }
+            else this.cube = null;
+            this.source = name; this.soften(this.cam.fov); this.onSource(name);
+          },
+          errorCallback: fail,
+        }));
+        if (!settled) this._timer = setTimeout(fail, timeout);
+      } catch (_) { fail(); }
+    };
+    tryStep(0);
   }
   setBand(d) {
     this.band = d; if (!this.cube) return;
@@ -38,7 +72,7 @@ export class Sphere {
   soften() {
     // Live CSS blur on the WebGL Aladin host forced full-viewport GPU re-rasterization
     // during zooms; keep the host sharp and let SkyTransition handle smooth 3D dives.
-    if (this.host && this._sd) { this._sd = 0; this.host.style.filter = ''; }
+    if (this.host?.style && this._sd) { this._sd = 0; this.host.style.filter = ''; }
   }
   setCamera(ra, dec, fov) { this.cam = { ra, dec, fov }; this.soften(fov); if (this.al) try { this.al.gotoRaDec(ra, dec); this.al.setFoV(fov); } catch (_) { /* mid-load */ } }
   setCenter(ra, dec) { this.setCamera(ra, dec, this.cam.fov); }

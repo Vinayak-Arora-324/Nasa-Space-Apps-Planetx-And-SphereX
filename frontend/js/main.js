@@ -13,12 +13,12 @@ import { pad2 } from './blink/util.js';
 const $ = (s, r = document) => r.querySelector(s), esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])), row = (k, v) => `<tr><td>${k}</td><td>${v ?? '—'}</td></tr>`;
 const store = new Store(), REF_EPOCH = 2026.0, WISE_CHALLENGE = { ra: 133.7951291667, dec: -7.2451472222 }, WISE_FALLBACK = { ra: 133.81890825, dec: -7.247048, pmra: -8123.7, pmdec: 673.2, epoch: 2000 };
 const PRESETS = [{ label: "Barnard's Star", q: "Barnard's Star" }, { label: 'Epsilon Indi B', q: 'Epsilon Indi B', fallback: { ra: 331.0437, dec: -56.7828, pmra: 3966, pmdec: -2536, epoch: 2000 } }, { label: 'WISE 0855', q: 'WISE J085510.83-071442.5', fallback: WISE_FALLBACK }, { label: 'RW Aurigae', q: 'RW Aur' }, { label: 'R Draconis', q: 'R Dra' }];
-const CAT_DEPTH = { bright: { gaia: 15, catwise: 13 }, mid: { gaia: 17, catwise: 15 }, faint: { gaia: 19, catwise: 16 }, all: { gaia: Infinity, catwise: Infinity } };
+const CAT_DEPTH = { bright: { gaia: 15, catwise: 13, '2mass': 13 }, mid: { gaia: 17, catwise: 15, '2mass': 15 }, faint: { gaia: 19, catwise: 16, '2mass': 16 }, all: { gaia: Infinity, catwise: Infinity, '2mass': Infinity } };
 const BAD_WHY = { OVERFLOW: 'saturated', NONLINEAR: 'non-linear (near saturation)', TRANSIENT: 'transient / cosmic ray', PERSIST: 'persistence from an earlier bright source', HOT: 'hot pixel', COLD: 'cold pixel', MISSING_DATA: 'missing data', OUTLIER: 'outlier', SUR_ERROR: 'ramp-fit error', NONFUNC: 'non-functional pixel', DICHROIC: 'dichroic artefact', FULLSAMPLE: 'full-sample readout', PHANMISS: 'phantom correction missing', PHANTOM: 'phantom', REFERENCE: 'reference pixel' };
 
 let posNote = '', wcs = null, startInfo = null, meta = null, loadCtl = null, loadId = 0, loadParams = null, loading = false;
 let items = [], idx = 0, playing = false, playRaf = null, dir = 1, acc = 0, lastT = 0, hoverId = null, view = { zoom: 1, vx: 0, vy: 0 };
-let catalogs = {}, lastCat = [], drag = null, picked = null, measured = null, specCtl = null, specChart = null, lcChart = null, prog = null, progTimer = null, ctxShown = null;
+let catalogs = {}, lastCat = [], drag = null, picked = null, measured = null, sedRef = null, specCtl = null, verifyCtl = null, specChart = null, lcChart = null, prog = null, progTimer = null, ctxShown = null;
 let rebuildTimer = null, lastRebuild = 0, rafPending = false, lastMetaKey = '', lastScrubKey = '', geom = { side: 300, k: 1 };
 const cache = new Map(), paintCache = new Map(), flagCache = new Map();
 
@@ -33,7 +33,7 @@ const optsKey = () => `${S.median}|${S.ignoreflag}|${S.bg}|${S.ignoreflag ? flag
 const toScreen = (x, y) => [(x - view.vx) * geom.k + geom.side / 2, (y - view.vy) * geom.k + geom.side / 2];
 const toImg = (sx, sy) => [(sx - geom.side / 2) / geom.k + view.vx, (sy - geom.side / 2) / geom.k + view.vy];
 const halo = (g, fn, color, w = 1.6) => { g.lineWidth = w + 2.5; g.strokeStyle = 'rgba(0,0,0,.8)'; fn(); g.stroke(); g.lineWidth = w; g.strokeStyle = color; fn(); g.stroke(); };
-const fastMover = (s, cat) => { const pm = Math.hypot(s.pmra || 0, s.pmdec || 0); return cat === 'gaia' ? pm >= 100 : pm >= 1000 && s.mag != null && s.mag <= 16.5; };
+const fastMover = (s, cat) => { if (cat === '2mass') return false; const pm = Math.hypot(s.pmra || 0, s.pmdec || 0); return cat === 'gaia' ? pm >= 100 : pm >= 1000 && s.mag != null && s.mag <= 16.5; };
 const sdet = () => { if (S.sdet) return S.sdet; let best = 0, bc = -1; for (let d = 1; d <= 6; d++) { const c = store.count(d); if (c > bc) { bc = c; best = d; } } return bc > 0 ? best : 1; };
 const detEpochs = (d) => [...new Set(store.frames.filter((f) => f.detector === d).map((f) => f.epoch))].sort((a, b) => a - b);
 const normalizeEpoch = () => { if (!pmOn()) return; const from = S.epoch ?? 2000; if (Math.abs(from - REF_EPOCH) < 1e-6) return; const p = propagate(S.ra, S.dec, S.pmra, S.pmdec, from, REF_EPOCH); set({ ra: +p.ra.toFixed(7), dec: +p.dec.toFixed(7), epoch: REF_EPOCH }); posNote += `RA/Dec propagated from epoch ${from} to ${REF_EPOCH.toFixed(1)} with the proper motion, so the field is centred where the object is in the SPHEREx data.`; };
@@ -140,15 +140,20 @@ function drawMarkers(g, it) {
 }
 function drawCatalogs(g, it) {
   lastCat = [];
-  for (const [cat, color, shape] of [['gaia', '#4dd0ff', 'c'], ['catwise', '#ff7ad9', 's']]) {
-    const c = catalogs[cat]; if (!S[cat] || !c?.sources) continue;
+  for (const [cat, stateKey, color, shape] of [['gaia', 'gaia', '#4dd0ff', 'c'], ['catwise', 'catwise', '#ff7ad9', 's'], ['2mass', 'twomass', '#5ce68a', 'd']]) {
+    const c = catalogs[cat]; if (!S[stateKey] || !c?.sources) continue;
     const yr = mjdToYear(it.mjd), lim = CAT_DEPTH[S.catdepth]?.[cat] ?? Infinity;
     for (const s of c.sources) {
       if (s.ra == null || s.dec == null || (lim !== Infinity && !(s.mag != null && s.mag <= lim) && s !== picked && !fastMover(s, cat))) continue;
-      const p = propagate(s.ra, s.dec, s.pmra, s.pmdec, s.epoch ?? (cat === 'gaia' ? 2016 : 2015.4), yr), q = wcs.toPix(p.ra, p.dec); if (!q) continue;
+      const p = propagate(s.ra, s.dec, s.pmra, s.pmdec, s.epoch ?? (cat === 'gaia' ? 2016 : cat === '2mass' ? 2000 : 2015.4), yr), q = wcs.toPix(p.ra, p.dec); if (!q) continue;
       const [sx, sy] = toScreen(q.x, q.y); if (sx < -10 || sy < -10 || sx > geom.side + 10 || sy > geom.side + 10) continue;
       const r = s === picked ? 9 : 7;
-      halo(g, () => { g.beginPath(); shape === 'c' ? g.arc(sx, sy, r, 0, 6.2832) : g.rect(sx - r, sy - r, 2 * r, 2 * r); }, s === picked ? '#fff' : color, s === picked ? 2.4 : 1.4);
+      halo(g, () => {
+        g.beginPath();
+        if (shape === 'c') g.arc(sx, sy, r, 0, 6.2832);
+        else if (shape === 'd') { g.moveTo(sx, sy - r); g.lineTo(sx + r, sy); g.lineTo(sx, sy + r); g.lineTo(sx - r, sy); g.closePath(); }
+        else g.rect(sx - r, sy - r, 2 * r, 2 * r);
+      }, s === picked ? '#fff' : color, s === picked ? 2.4 : 1.4);
       lastCat.push({ sx, sy, s, cat });
     }
   }
@@ -290,16 +295,22 @@ function readout(sx, sy, hud, tip) {
   hud.textContent = `${fmtRA(sky.ra)} ${fmtDec(sky.dec)} · px (${ix},${iy}) · ${v === v ? v.toPrecision(4) : 'no data'} MJy/sr${wl}${names.length ? ' · ' + names.join(',') : ''}`;
   const near = nearestCat(sx, sy); tip.hidden = !near;
   if (near) {
-    const s = near.s; tip.innerHTML = `<b>${near.cat === 'gaia' ? 'Gaia DR3' : 'CatWISE'}</b> ${esc(s.id)} <span class="muted">(click for details)</span><br>${near.cat === 'gaia' ? 'G' : 'W2'} = ${s.mag != null ? (+s.mag).toFixed(2) : '—'} · pm (${s.pmra != null ? (+s.pmra).toFixed(1) : '—'}, ${s.pmdec != null ? (+s.pmdec).toFixed(1) : '—'}) mas/yr${s.plx != null ? ' · plx ' + (+s.plx).toFixed(2) + ' mas' : ''}`;
+    const s = near.s, label = near.cat === 'gaia' ? 'Gaia DR3' : near.cat === '2mass' ? '2MASS' : 'CatWISE';
+    const magStr = near.cat === '2mass'
+      ? `J=${s.j_mag != null ? (+s.j_mag).toFixed(2) : '—'} H=${s.h_mag != null ? (+s.h_mag).toFixed(2) : '—'} Ks=${s.k_mag != null ? (+s.k_mag).toFixed(2) : '—'}`
+      : `${near.cat === 'gaia' ? 'G' : 'W2'} = ${s.mag != null ? (+s.mag).toFixed(2) : '—'} · pm (${s.pmra != null ? (+s.pmra).toFixed(1) : '—'}, ${s.pmdec != null ? (+s.pmdec).toFixed(1) : '—'}) mas/yr${s.plx != null ? ' · plx ' + (+s.plx).toFixed(2) + ' mas' : ''}`;
+    tip.innerHTML = `<b>${label}</b> ${esc(s.id)} <span class="muted">(click for details)</span><br>${magStr}`;
     tip.style.left = Math.min(geom.side - 220, near.sx + 12) + 'px'; tip.style.top = Math.max(4, near.sy - 44) + 'px';
   }
 }
 function showPick(c, it) {
   picked = c ? c.s : null; const box = $('#o-pick'); if (!c) { box.innerHTML = ''; requestDraw(); return; }
-  const s = c.s, g = c.cat === 'gaia', ep = s.epoch ?? (g ? 2016 : 2015.4), yr = mjdToYear(it.mjd), p = propagate(s.ra, s.dec, s.pmra, s.pmdec, ep, yr);
+  const s = c.s, g = c.cat === 'gaia', tm = c.cat === '2mass', label = g ? 'Gaia DR3' : tm ? '2MASS PSC' : 'CatWISE2020';
+  const ep = s.epoch ?? (g ? 2016 : tm ? 2000 : 2015.4), yr = mjdToYear(it.mjd), p = propagate(s.ra, s.dec, s.pmra, s.pmdec, ep, yr);
   const tot = s.pmra != null && s.pmdec != null ? Math.hypot(s.pmra, s.pmdec) : null, f = (v, d = 1) => (v != null ? (+v).toFixed(d) : '—');
-  box.innerHTML = `<b>${g ? 'Gaia DR3' : 'CatWISE2020'}</b> ${esc(s.id)}<table>${row(g ? 'G mag' : 'W2 mag', f(s.mag, 2))}${row('pm RA*, Dec', `${f(s.pmra)}, ${f(s.pmdec)} mas/yr`)}${row('total pm', tot != null ? `${tot.toFixed(1)} mas/yr (${(tot / 1000 / wcs.scale).toFixed(2)} px/yr)` : null)}${g ? row('parallax', s.plx != null ? f(s.plx, 2) + ' mas' : null) : ''}${row('catalogue position', `${fmtRA(s.ra)} ${fmtDec(s.dec)} (epoch ${(+ep).toFixed(2)})`)}${row('at this frame', `${fmtRA(p.ra)} ${fmtDec(p.dec)} (${yr.toFixed(2)})`)}</table><button type="button" id="pick-measure">Spectrum &amp; light curve of this source</button> <button type="button" id="pick-close" aria-label="Close">✕</button>`;
-  $('#pick-measure').onclick = () => { measure({ ra: s.ra, dec: s.dec }, 'source', { pmra: s.pmra ?? 0, pmdec: s.pmdec ?? 0, epoch: +ep, label: `${g ? 'Gaia DR3' : 'CatWISE'} ${s.id}` }); $('#charts').scrollIntoView({ behavior: 'smooth', block: 'nearest' }); };
+  const magRows = tm ? `${row('J / H / Ks mag', `${f(s.j_mag, 2)} / ${f(s.h_mag, 2)} / ${f(s.k_mag, 2)}`)}` : `${row(g ? 'G mag' : 'W2 mag', f(s.mag, 2))}${row('pm RA*, Dec', `${f(s.pmra)}, ${f(s.pmdec)} mas/yr`)}${row('total pm', tot != null ? `${tot.toFixed(1)} mas/yr (${(tot / 1000 / wcs.scale).toFixed(2)} px/yr)` : null)}${g ? row('parallax', s.plx != null ? f(s.plx, 2) + ' mas' : null) : ''}`;
+  box.innerHTML = `<b>${label}</b> ${esc(s.id)}<table>${magRows}${row('catalogue position', `${fmtRA(s.ra)} ${fmtDec(s.dec)} (epoch ${(+ep).toFixed(2)})`)}${row('at this frame', `${fmtRA(p.ra)} ${fmtDec(p.dec)} (${yr.toFixed(2)})`)}</table><button type="button" id="pick-measure">Spectrum &amp; light curve of this source</button> <button type="button" id="pick-close" aria-label="Close">✕</button>`;
+  $('#pick-measure').onclick = () => { measure({ ra: s.ra, dec: s.dec }, 'source', { pmra: s.pmra ?? 0, pmdec: s.pmdec ?? 0, epoch: +ep, label: `${label} ${s.id}` }); $('#charts').scrollIntoView({ behavior: 'smooth', block: 'nearest' }); };
   $('#pick-close').onclick = () => showPick(null); requestDraw();
 }
 function clickAt(sx, sy) {
@@ -335,13 +346,13 @@ async function doSearch(text, preset) {
   }
   syncFields(); loadField();
 }
-const abortAll = () => { loadId++; haltPlayback(); clearTimeout(rebuildTimer); rebuildTimer = null; stopProgress(); loadCtl?.abort(); specCtl?.abort(); loadCtl = null; loading = false; updateScrubUI(); };
+const abortAll = () => { loadId++; haltPlayback(); clearTimeout(rebuildTimer); rebuildTimer = null; stopProgress(); loadCtl?.abort(); specCtl?.abort(); verifyCtl?.abort(); loadCtl = null; loading = false; updateScrubUI(); };
 function syncFields() {
   $('#q').value = S.q || ''; $('#fov').value = String(S.fov);
   if (![...$('#fov').options].some((o) => +o.value === S.fov)) { $('#fov').insertAdjacentHTML('beforeend', `<option value="${S.fov}">${S.fov}°</option>`); $('#fov').value = String(S.fov); }
   for (const [id, k] of [['#f-ra', 'ra'], ['#f-dec', 'dec'], ['#f-pmra', 'pmra'], ['#f-pmdec', 'pmdec'], ['#f-epoch', 'epoch']]) $(id).value = S[k] ?? '';
   for (const [id, v] of [['#f-cap', S.cap], ['#d-stretch', S.stretch], ['#d-hi', S.hi], ['#d-cmap', S.cmap], ['#d-interp', S.smooth ? '1' : '0'], ['#o-depth', S.catdepth], ['#p-speed', S.speed], ['#p-loop', S.loop]]) $(id).value = String(v);
-  for (const [id, k] of [['#f-marker', 'marker'], ['#d-lock', 'lock'], ['#d-bg', 'bg'], ['#d-median', 'median'], ['#d-ignore', 'ignoreflag'], ['#d-flags', 'flags'], ['#o-gaia', 'gaia'], ['#o-catwise', 'catwise']]) $(id).checked = S[k];
+  for (const [id, k] of [['#f-marker', 'marker'], ['#d-lock', 'lock'], ['#d-bg', 'bg'], ['#d-median', 'median'], ['#d-ignore', 'ignoreflag'], ['#d-flags', 'flags'], ['#o-gaia', 'gaia'], ['#o-catwise', 'catwise'], ['#o-2mass', 'twomass']]) $(id).checked = S[k];
   $('#fovwarn').hidden = S.fov < 0.3;
 }
 function readFields() { posNote = ''; const n = (id) => { const v = parseFloat($(id).value); return isFinite(v) ? v : null; }, pmra = n('#f-pmra'), pmdec = n('#f-pmdec'); set({ ra: n('#f-ra'), dec: n('#f-dec'), pmra, pmdec, epoch: n('#f-epoch') ?? (pmra != null || pmdec != null ? 2000 : null), cap: +$('#f-cap').value, fov: +$('#fov').value }); }
@@ -388,7 +399,7 @@ async function loadField() {
   updateNarrow();
   if (S.frame != null && S.mode !== 'strip') go(Math.min(items.length - 1, S.frame));
   if (S.play && !stopped && !matchMedia('(prefers-reduced-motion: reduce)').matches) setPlaying(true);
-  if (S.gaia) ensureCatalog('gaia'); if (S.catwise) ensureCatalog('catwise');
+  if (S.gaia) ensureCatalog('gaia'); if (S.catwise) ensureCatalog('catwise'); if (S.twomass) ensureCatalog('2mass');
   if (!S.embed && !stopped) measure(null, 'target'); else if (stopped) $('#ch-where').textContent = 'Load stopped. Measure at target requests photometry for the full detector/date selection.';
 }
 
@@ -440,7 +451,7 @@ async function ensureCatalog(cat) {
   const mine = loadId; catalogs[cat] = { busy: true }; $('#o-status').textContent = `Fetching ${cat}…`;
   try {
     const r = await api.getCatalog(cat, wcs.ra0, wcs.dec0, Math.min(0.5, S.fov * 0.75), loadCtl?.signal); if (mine !== loadId) return;
-    catalogs[cat] = { sources: r.sources || [] }; $('#o-status').textContent = `${cat === 'gaia' ? 'Gaia' : 'CatWISE'}: ${catalogs[cat].sources.length} sources in the field.`;
+    catalogs[cat] = { sources: r.sources || [] }; $('#o-status').textContent = `${cat === 'gaia' ? 'Gaia' : cat === '2mass' ? '2MASS' : 'CatWISE'}: ${catalogs[cat].sources.length} sources in the field.`;
   } catch (e) { if (e.name === 'AbortError' || mine !== loadId) return; catalogs[cat] = { error: e.message }; $('#o-status').textContent = `${cat}: ${e.message}`; }
   requestDraw();
 }
@@ -453,8 +464,31 @@ async function measure(skyPos, kind, motion) {
   $('#ch-note').textContent = '';
   const t0 = performance.now(), tickMsg = () => { const el = (performance.now() - t0) / 1000; specChart.setMessage(`Measuring ${p.max_frames ? 'up to ' + p.max_frames + ' ' : ''}frames… ${Math.round(el)} s`); lcChart.setMessage(el > 5 ? 'Measuring on the native pixels; any missing frames are being retried from the archive.' : 'Measuring…'); };
   tickMsg(); const tm = setInterval(() => (sig.aborted ? clearInterval(tm) : tickMsg()), 1000);
-  try { const r = await api.getSpectrum(p, sig); clearInterval(tm); if (!sig.aborted) { measured = r; renderCharts(); } }
-  catch (e) { clearInterval(tm); if (!sig.aborted) { specChart.setMessage('Spectrum failed: ' + e.message); lcChart.setMessage('Spectrum failed: ' + e.message); measured = null; $('#ch-csv').disabled = true; } }
+  try {
+    const [r, sed] = await Promise.all([api.getSpectrum(p, sig), api.getSed(pos.ra, pos.dec, 6.0, sig).catch(() => null)]);
+    clearInterval(tm); if (!sig.aborted) { measured = r; sedRef = sed; renderCharts(); }
+  }
+  catch (e) { clearInterval(tm); if (!sig.aborted) { specChart.setMessage('Spectrum failed: ' + e.message); lcChart.setMessage('Spectrum failed: ' + e.message); measured = null; sedRef = null; $('#ch-csv').disabled = true; } }
+}
+async function runVerify() {
+  const ra = measured?.pos_ra ?? S.ra, dec = measured?.pos_dec ?? S.dec;
+  if (ra == null || dec == null) return;
+  verifyCtl?.abort(); verifyCtl = new AbortController(); const sig = verifyCtl.signal;
+  const box = $('#v-body'), it = curItem(); box.textContent = 'Querying SkyBoT/JPL, VSX, Gaia Variability, 2MASS, AllWISE & Pan-STARRS…';
+  try {
+    const v = await api.verifyPosition(ra, dec, it?.mjd ?? null, 15.0, sig); if (sig.aborted) return;
+    const parts = [];
+    if (v.limitations?.length) parts.push(`<b>Limitations &amp; caveats</b><ul>${v.limitations.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>`);
+    if (v.known_movers?.length) parts.push(`<b>Known movers (${v.known_movers.length})</b><br>${v.known_movers.slice(0, 4).map((m) => `${esc(m.name)} (${m.sep_arcsec}″, ${m.rate_arcsec_h}″/h, ${esc(m.source)})`).join('<br>')}`);
+    if (v.variables?.length) parts.push(`<b>Known variables (${v.variables.length})</b><br>${v.variables.slice(0, 4).map((x) => `${esc(x.name)}${x.type ? ' [' + esc(x.type) + ']' : ''} · ${x.sep_arcsec}″ (${esc(x.source)})`).join('<br>')}`);
+    if (v.deep_sources?.length) {
+      const byCat = {}; for (const d of v.deep_sources) byCat[d.catalog] = (byCat[d.catalog] || 0) + 1;
+      parts.push(`<b>Archival counterparts (≤ 15″)</b><br>${Object.entries(byCat).map(([k, n]) => `${esc(k)}: ${n}`).join(' · ')}`);
+    }
+    const srcLine = Object.entries(v.sources || {}).map(([k, st]) => `${esc(k)}: ${st.status === 'ok' ? (st.provider || 'ok') : esc(st.status)}`).join(' · ');
+    parts.push(`<span class="muted">${srcLine}</span>`);
+    box.innerHTML = parts.join('<div style="margin-top:6px"></div>');
+  } catch (e) { if (e.name !== 'AbortError') box.textContent = 'Cross-check failed: ' + e.message; }
 }
 function flagSummary(pts) {
   const bad = pts.filter((p) => p.bad), counts = new Map(); let unexp = 0;
@@ -478,15 +512,20 @@ function renderCharts() {
   const ok = (v) => v != null && isFinite(v), nodata = pts.filter((p) => !ok(p.flux_mjy)).length;
   if (nodata) note.insertAdjacentText('beforeend', ` ${nodata} point${nodata > 1 ? 's have' : ' has'} no finite flux and cannot be plotted.`);
   const base = (p) => ({ id: p.id, y: p.flux_mjy, err: p.err_mjy, bad: p.bad, hidden: p.bad && !showBad, raw: p, epoch: store.byId.get(p.id)?.epoch ?? store.epochOf(p.mjd) });
+  const showSed = $('#ch-sed')?.checked ?? true;
   const sp = pts.filter((p) => ok(p.flux_mjy) && ok(p.wavelength_um)).map((p) => { const b = base(p); return { ...b, x: p.wavelength_um, xerr: (p.bandwidth_um || 0) / 2, color: epochColor(b.epoch) }; });
+  const sedPts = showSed ? (sedRef?.points || []).filter((p) => p.in_spherex && ok(p.flux_mjy)).map((p) => ({
+    id: `sed:${p.catalog}:${p.band}`, x: p.wavelength_um, xerr: (p.bandwidth_um || 0) / 2, y: p.flux_mjy, err: p.err_mjy,
+    color: p.catalog === '2MASS' ? '#5ce68a' : '#ffd23f', shape: 'diamond', sed: true, raw: p,
+  })) : [];
   const lc = pts.filter((p) => ok(p.flux_mjy)).map((p) => ({ ...base(p), x: p.mjd, color: DET_COLORS[p.detector] }));
-  specChart.setData(sp, BANDS.slice(1).map((b, i) => ({ x0: b.lo, x1: b.hi, label: 'D' + (i + 1) }))); lcChart.setData(lc);
-  $('#lg-epoch').innerHTML = [...new Set(sp.map((p) => p.epoch))].sort((a, b) => a - b).map((e) => `<span style="--c:${epochColor(e)}"><i></i>epoch ${e}</span>`).join('') + '<span class="muted">○ flagged</span>';
+  specChart.setData([...sp, ...sedPts], BANDS.slice(1).map((b, i) => ({ x0: b.lo, x1: b.hi, label: 'D' + (i + 1) }))); lcChart.setData(lc);
+  $('#lg-epoch').innerHTML = [...new Set(sp.map((p) => p.epoch))].sort((a, b) => a - b).map((e) => `<span style="--c:${epochColor(e)}"><i></i>epoch ${e}</span>`).join('') + (sedPts.length ? '<span style="--c:#5ce68a"><i></i>◆ 2MASS/WISE SED</span>' : '') + '<span class="muted">○ flagged</span>';
   $('#lg-det').innerHTML = [...new Set(pts.map((p) => p.detector))].sort().map((d) => `<span style="--c:${DET_COLORS[d]}"><i></i>D${d}</span>`).join('') + '<span class="muted">○ flagged</span>';
   $('#ch-csv').disabled = false;
   $('#ch-table').innerHTML = `<table><thead><tr><th>det</th><th>MJD</th><th>λ µm</th><th>flux mJy</th><th>err</th><th>S/N</th><th>flags</th></tr></thead><tbody>${pts.filter((p) => showBad || !p.bad).slice(0, 600).map((p) => `<tr><td>D${p.detector}</td><td>${p.mjd.toFixed(3)}</td><td>${p.wavelength_um?.toFixed(3) ?? '—'}</td><td>${fmtNum(p.flux_mjy)}</td><td>${fmtNum(p.err_mjy)}</td><td>${p.snr != null ? (+p.snr).toFixed(1) : ''}</td><td>${esc((p.flag_names || []).join(' '))}${p.bad ? ' ✗' : ''}</td></tr>`).join('')}</tbody></table>`;
 }
-const tipHtml = (p) => { const r = p.raw; return `<b>D${r.detector}</b> · MJD ${r.mjd.toFixed(2)} · epoch ${p.epoch}<br>λ ${r.wavelength_um?.toFixed(3)} µm · ${fmtNum(r.flux_mjy)} ± ${fmtNum(r.err_mjy)} mJy · S/N ${r.snr != null ? (+r.snr).toFixed(1) : '—'}${r.flag_names?.length ? '<br>flags: ' + esc(r.flag_names.join(', ')) : ''}${r.bad ? '<br>flagged bad' : ''}<br><span class="muted">click to jump to this frame</span>`; };
+const tipHtml = (p) => { const r = p.raw; if (p.sed) return `<b>${esc(r.catalog)} ${esc(r.band)}</b> (${esc(r.id)})<br>λ ${r.wavelength_um.toFixed(3)} µm · ${fmtNum(r.flux_mjy)}${r.err_mjy != null ? ' ± ' + fmtNum(r.err_mjy) : ''} mJy<br>${r.mag.toFixed(2)}${r.mag_err != null ? ' ± ' + r.mag_err.toFixed(2) : ''} mag · sep ${r.sep_arcsec}″<br><span class="muted">${esc(r.src)} (${esc(r.citation)})</span>`; return `<b>D${r.detector}</b> · MJD ${r.mjd.toFixed(2)} · epoch ${p.epoch}<br>λ ${r.wavelength_um?.toFixed(3)} µm · ${fmtNum(r.flux_mjy)} ± ${fmtNum(r.err_mjy)} mJy · S/N ${r.snr != null ? (+r.snr).toFixed(1) : '—'}${r.flag_names?.length ? '<br>flags: ' + esc(r.flag_names.join(', ')) : ''}${r.bad ? '<br>flagged bad' : ''}<br><span class="muted">click to jump to this frame</span>`; };
 const chartOpts = (xLabel, xFmt) => ({ xLabel, yLabel: 'Flux (mJy)', xFmt, tooltip: tipHtml, onHover: (p) => { hoverId = p ? p.id : null; specChart?.highlight(hoverId); lcChart?.highlight(hoverId); requestDraw(); drawTicks(); }, onClick: (p) => { const f = store.byId.get(p.id); if (!f) return; setPlaying(false); hoverId = null; set({ mode: 'frames', ...(S.det.includes(f.detector) ? {} : { det: [...S.det, f.detector].sort() }) }); rebuild(); const i = items.findIndex((x) => x.id === p.id); if (i >= 0) go(i); $('#viewer').scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } });
 function downloadCSV() {
   if (!measured) return;
@@ -516,11 +555,11 @@ function wire() {
   $('#modes').onclick = (e) => { const b = e.target.closest('button'); if (b) setMode(b.dataset.mode); };
   for (const [id, k, conv] of [['#d-stretch', 'stretch', (v) => v], ['#d-hi', 'hi', Number], ['#d-cmap', 'cmap', (v) => v], ['#d-interp', 'smooth', (v) => v === '1']]) $(id).onchange = (e) => { set({ [k]: conv(e.target.value) }); clearPaint(); requestDraw(); };
   for (const [id, k, inv] of [['#d-lock', 'lock'], ['#d-bg', 'bg', 1], ['#d-median', 'median', 1], ['#d-ignore', 'ignoreflag', 1], ['#d-flags', 'flags']]) $(id).onchange = (e) => { set({ [k]: e.target.checked }); inv ? invalidate() : (clearPaint(), requestDraw()); };
-  for (const [id, cat] of [['#o-gaia', 'gaia'], ['#o-catwise', 'catwise']]) $(id).onchange = (e) => { set({ [cat]: e.target.checked }); if (e.target.checked) ensureCatalog(cat); requestDraw(); };
+  for (const [id, cat, stateKey] of [['#o-gaia', 'gaia', 'gaia'], ['#o-catwise', 'catwise', 'catwise'], ['#o-2mass', '2mass', 'twomass']]) $(id).onchange = (e) => { set({ [stateKey]: e.target.checked }); if (e.target.checked) ensureCatalog(cat); requestDraw(); };
   $('#o-depth').onchange = (e) => { set({ catdepth: e.target.value }); requestDraw(); };
   for (const [id, fn] of [['#z-in', () => zoomBy(1.4)], ['#z-out', () => zoomBy(1 / 1.4)], ['#z-fit', () => { view = { zoom: 1, vx: wcs?.c ?? 0, vy: wcs?.c ?? 0 }; requestDraw(); }], ['#p-play', () => setPlaying(!playing)], ['#p-prev', () => { setPlaying(false); go(idx - 1); }], ['#p-next', () => { setPlaying(false); go(idx + 1); }], ['#copy-link', () => copyText(linkURL(false), 'Link')], ['#copy-embed', () => copyText(`<iframe src="${linkURL(true)}" width="760" height="780" style="border:0" loading="lazy" allowfullscreen title="SPHEREx sky blink"></iframe>`, 'Embed code')], ['#ch-target', () => measure(null, 'target')], ['#ch-csv', downloadCSV]]) $(id).onclick = fn;
   $('#scrub').oninput = (e) => { setPlaying(false); go(+e.target.value); }; $('#p-speed').onchange = (e) => set({ speed: +e.target.value }); $('#p-loop').onchange = (e) => set({ loop: e.target.value });
-  $('#status').addEventListener('click', (e) => { if (e.target.closest('.st-retry')) loadField(); }); $('#ch-bad').onchange = renderCharts;
+  $('#status').addEventListener('click', (e) => { if (e.target.closest('.st-retry')) loadField(); }); $('#ch-bad').onchange = renderCharts; $('#ch-sed').onchange = renderCharts; $('#v-run').onclick = runVerify;
   $('#c-survey').innerHTML = SURVEYS.map(([id, l]) => `<option value="${id}">${l}</option>`).join(''); $('#c-survey').onchange = (e) => { setSurvey(e.target.value); ctxShown = null; showContextPanel(); };
   specChart = new ScatterChart($('#ch-spec'), $('#tip-spec'), chartOpts('Wavelength (µm)', null)); lcChart = new ScatterChart($('#ch-lc'), $('#tip-lc'), chartOpts('Date (MJD)', (v) => v.toFixed(0)));
   specChart.setMessage('Not measured yet'); lcChart.setMessage('Not measured yet');

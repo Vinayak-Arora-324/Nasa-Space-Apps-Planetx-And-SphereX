@@ -10,7 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 
-from . import archive, cache, catalogs, config, hips, objects, processing, scene3d, search, system3d, weather
+from . import archive, cache, catalogs, config, hips, objects, processing, scene3d, search, system3d, verify, weather
 from .archive import Frame, UpstreamError
 from .geometry import Grid, mjd_to_jyear, npix_for, propagate, std_to_sky
 
@@ -308,11 +308,27 @@ async def spectrum(ra: float, dec: float, fov: float = 0.1, pos_ra: float | None
 @app.get("/api/catalog")
 async def catalog(cat: str, ra: float, dec: float, radius: float = 0.05):
     ra, dec = _check_pos(ra, dec)
-    if cat not in ("gaia", "catwise"): _bad("cat must be 'gaia' or 'catwise'")
+    if cat not in ("gaia", "catwise", "2mass"): _bad("cat must be 'gaia', 'catwise' or '2mass'")
     if not (radius > 0): _bad("radius must be > 0")
     if (rows := await catalogs.prior_catalog(cat, ra, dec, min(radius, config.CATALOG_RADIUS_MAX_DEG), wait=None, ignore_failures=True)) is None:
         raise UpstreamError(f"{cat} catalogue query was cancelled")
     return {"cat": cat, "sources": rows}
+
+@app.get("/api/sed")
+async def sed(ra: float, dec: float, radius_arcsec: float = 6.0):
+    ra, dec = _check_pos(ra, dec)
+    if not (math.isfinite(radius_arcsec) and 1.0 <= radius_arcsec <= 60.0):
+        _bad("radius_arcsec must be between 1 and 60")
+    return _clean(await verify.fetch_sed(ra, dec, radius_arcsec))
+
+@app.get("/api/verify")
+async def verify_pos(ra: float, dec: float, mjd: float | None = None, radius_arcsec: float = 15.0):
+    ra, dec = _check_pos(ra, dec)
+    if not (math.isfinite(radius_arcsec) and 1.0 <= radius_arcsec <= 120.0):
+        _bad("radius_arcsec must be between 1 and 120")
+    if mjd is not None and not (math.isfinite(mjd) and objects.MJD_MIN <= mjd <= objects.MJD_MAX):
+        _bad("mjd must be between 15020 (1900) and 88069 (2100)")
+    return _clean(await verify.verify_position(ra, dec, mjd, radius_arcsec))
 
 @app.get("/api/coverage")
 async def coverage():
@@ -338,6 +354,30 @@ async def get_objects(ra: float, dec: float, radius: float = 3.0, mjd: float | N
     kept = [k.strip() for k in (keep or "").split(",") if k.strip()]
     if len(kept) > 8 or any(len(k) > 120 for k in kept): _bad("keep takes at most 8 ids of at most 120 characters")
     return _clean(await objects.build_objects(ra, dec, radius, mjd, wanted, limit, keep=kept))
+
+@app.get("/api/hips/{survey}/properties")
+async def hips_properties(survey: str):
+    try: hips.validate_survey(survey)
+    except hips.BadTile as e: raise HTTPException(status_code=e.status, detail=e.detail)
+    if (tile := await hips.fetch_properties(survey)) is None:
+        return Response(status_code=503, headers={"X-Upstream": "unavailable", "Cache-Control": "no-store"})
+    return Response(tile.body, media_type=tile.content_type, headers={**hips.META_HEADERS, "X-Hips-Host": tile.host, "X-Hips-Fetched": tile.fetched})
+
+@app.get("/api/hips/{survey}/Moc.fits")
+async def hips_moc(survey: str):
+    try: hips.validate_survey(survey)
+    except hips.BadTile as e: raise HTTPException(status_code=e.status, detail=e.detail)
+    if (tile := await hips.fetch_moc(survey)) is None:
+        return Response(status_code=404, headers={"X-Upstream": "unavailable", "Cache-Control": "no-store"})
+    return Response(tile.body, media_type=tile.content_type, headers={**hips.META_HEADERS, "X-Hips-Host": tile.host, "X-Hips-Fetched": tile.fetched})
+
+@app.get("/api/hips/{survey}/Norder{norder}/Allsky.{ext}")
+async def hips_allsky(survey: str, norder: str, ext: str):
+    try: _spec, k = hips.validate_allsky(survey, norder, ext)
+    except hips.BadTile as e: raise HTTPException(status_code=e.status, detail=e.detail)
+    if (tile := await hips.fetch_allsky(survey, k)) is None:
+        return Response(status_code=204, headers={"X-Upstream": "unavailable", "Cache-Control": "no-store"})
+    return Response(tile.body, media_type=tile.content_type, headers={**hips.HEADERS, "X-Hips-Host": tile.host, "X-Hips-Fetched": tile.fetched})
 
 @app.get("/api/hips/{survey}/Norder{norder}/Dir{d}/Npix{npix}.{ext}")
 async def hips_tile(survey: str, norder: str, d: str, npix: str, ext: str):

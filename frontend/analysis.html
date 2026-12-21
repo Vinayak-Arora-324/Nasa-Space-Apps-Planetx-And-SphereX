@@ -78,7 +78,8 @@
         <div class="card-h"><h2>Overlays</h2></div>
         <label class="check"><input type="checkbox" id="o-gaia"> <span class="sw round" style="--c:#4dd0ff"></span> Gaia DR3 <span class="muted">(pm-propagated)</span></label>
         <label class="check"><input type="checkbox" id="o-catwise"> <span class="sw square" style="--c:#ff7ad9"></span> CatWISE2020 <span class="muted">(pm-propagated)</span></label>
-        <label class="inline">Show <select id="o-depth" aria-label="Catalogue brightness limit"><option value="bright">bright (G ≤ 15, W2 ≤ 13)</option><option value="mid">G ≤ 17, W2 ≤ 15</option><option value="faint">G ≤ 19, W2 ≤ 16</option><option value="all">all sources</option></select></label>
+        <label class="check"><input type="checkbox" id="o-2mass"> <span class="sw square" style="--c:#5ce68a;transform:rotate(45deg)"></span> 2MASS PSC <span class="muted">(J/H/Ks, ~2000)</span></label>
+        <label class="inline">Show <select id="o-depth" aria-label="Catalogue brightness limit"><option value="bright">bright (G ≤ 15, W2/K ≤ 13)</option><option value="mid">G ≤ 17, W2/K ≤ 15</option><option value="faint">G ≤ 19, W2/K ≤ 16</option><option value="all">all sources</option></select></label>
         <p class="hint">Fast movers (Gaia &gt; 100 mas/yr, CatWISE &gt; 1″/yr) are always shown. Click a marker for details.</p>
         <p id="o-status" class="hint"></p><div id="o-pick" class="pick" aria-live="polite"></div>
         <h3>Quality flags</h3><div id="flaglist" class="flaglist muted">Flag legend appears once data arrive.</div>
@@ -87,12 +88,16 @@
         <div class="card-h"><h2>Sky context</h2><select id="c-survey" aria-label="Survey"></select></div>
         <div id="aladin" class="aladin"><p class="muted pad">Context view loads on demand.</p></div><p class="hint">Orange outline: the field shown in the viewer.</p>
       </section>
+      <section class="card chrome" id="verify">
+        <div class="card-h"><h2>Cross-check &amp; limitations</h2><button type="button" id="v-run">Verify</button></div>
+        <div id="v-body" class="muted">Cross-check against SkyBoT/JPL SBIdent, AAVSO VSX, Gaia Variability, 2MASS, AllWISE &amp; Pan-STARRS.</div>
+      </section>
     </aside>
   </div>
   <section class="card" id="charts">
     <div class="card-h"><h2>Spectrum &amp; light curve</h2><span class="muted" id="ch-where">Click the image (or the button) to measure.</span></div>
     <div class="chart-bar">
-      <button id="ch-target" class="primary">Measure at target</button><label class="check"><input type="checkbox" id="ch-bad" checked> Show flagged points</label><button id="ch-csv" disabled>Download CSV</button>
+      <button id="ch-target" class="primary">Measure at target</button><label class="check"><input type="checkbox" id="ch-bad" checked> Show flagged points</label><label class="check"><input type="checkbox" id="ch-sed" checked> Show 2MASS / AllWISE SED</label><button id="ch-csv" disabled>Download CSV</button>
       <span class="hint">Quick-look aperture photometry (2 px radius, zodi-subtracted). Not calibrated science photometry.</span>
     </div>
     <div id="ch-note" class="ch-note" role="status"></div>
@@ -108,5 +113,5 @@
     <p>To separate real change from spectral shape, compare frames of the <strong>same detector</strong>: use <em>Epoch stacks</em> or <em>Difference</em>. Objects that <strong>move</strong> shift position between epochs (about six months apart); the yellow marker shows where a catalogue object should be given its proper motion. Orientation: north is up, east is left.</p>
   </section>
 </main>
-<footer class="chrome">Data: NASA/IPAC Infrared Science Archive (SPHEREx), Gaia DR3 (Credit: ESA/Gaia/DPAC, CC BY-NC 3.0 IGO), CatWISE2020, CDS (Sesame, Aladin Lite, HiPS surveys).</footer>
+<footer class="chrome">Data: NASA/IPAC Infrared Science Archive (SPHEREx, 2MASS, AllWISE, CatWISE2020), Gaia DR3 (Credit: ESA/Gaia/DPAC, CC BY-NC 3.0 IGO), JPL SSD (SBDB/Horizons/SBIdent), IMCCE SkyBoT, AAVSO VSX, Pan-STARRS, unWISE, DESI Legacy Surveys, CDS (Sesame, VizieR, Aladin Lite, HiPS).</footer>
 </body></html>

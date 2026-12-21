@@ -69,7 +69,9 @@ export class ScatterChart {
       const sx = X(p.x), sy = Y(p.y), dim = p.bad ? 0.5 : 1; p._sx = sx; p._sy = sy;
       if (p.err) { g.strokeStyle = p.color; g.lineWidth = 1; g.globalAlpha = dim * 0.55; g.beginPath(); g.moveTo(sx, Y(p.y - p.err)); g.lineTo(sx, Y(p.y + p.err)); g.stroke(); }
       if (p.xerr) { g.beginPath(); g.moveTo(X(p.x - p.xerr), sy); g.lineTo(X(p.x + p.xerr), sy); g.stroke(); }
-      g.globalAlpha = dim; g.beginPath(); g.arc(sx, sy, 3.6, 0, 6.2832);
+      g.globalAlpha = dim; g.beginPath();
+      if (p.shape === 'diamond') { const r = 5.2; g.moveTo(sx, sy - r); g.lineTo(sx + r, sy); g.lineTo(sx, sy + r); g.lineTo(sx - r, sy); g.closePath(); }
+      else g.arc(sx, sy, 3.6, 0, 6.2832);
       if (p.bad) { g.strokeStyle = p.color; g.lineWidth = 1.5; g.stroke(); } else { g.fillStyle = p.color; g.fill(); g.strokeStyle = bg; g.lineWidth = 1.5; g.stroke(); }
     }
     g.globalAlpha = 1;

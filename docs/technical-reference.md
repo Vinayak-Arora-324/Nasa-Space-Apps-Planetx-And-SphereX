@@ -53,15 +53,20 @@ All URLs and tunables are in `backend/spherex_app/config.py`. Most of them can b
 | `SPHEREX_LOG_LEVEL` | INFO | `DEBUG` shows every upstream retry |
 | `SPHEREX_IRSA_BASE` | `https://irsa.ipac.caltech.edu` | IRSA base URL (TAP and cutout service) |
 | `SPHEREX_S3_BASE` | `https://nasa-irsa-spherex.s3.amazonaws.com/` | public S3 mirror of the Level-2 files |
-| `SPHEREX_SESAME_URL` | CDS Sesame endpoint | object name resolver used by `/api/resolve` |
-| `SPHEREX_SESAME_MIRRORS` | Harvard (CfA) and IDIA (South Africa) Sesame, comma-separated | fallbacks tried in order when the one before fails upstream; empty disables them |
-| `SPHEREX_GAIA_TAP` | ESA Gaia TAP sync endpoint | Gaia DR3 catalogue queries |
+| `SPHEREX_SESAME_URL` | CDS Sesame endpoint (`-oxp/SNV`) | object name resolver used by `/api/resolve` (SIMBAD, NED, VizieR) |
+| `SPHEREX_SESAME_MIRRORS` | Harvard (CfA) and IDIA (South Africa) Sesame (`-oxp/SNV`), comma-separated | fallbacks tried in order when the one before fails upstream; empty disables them |
+| `SPHEREX_VIZIER_HOSTS` | `vizier.cfa.harvard.edu,vizier.idia.ac.za,vizier.cds.unistra.fr` | VizieR ASU-TSV mirror hosts tried as fallbacks for `/api/catalog` (`gaia`, `catwise`) |
+| `SPHEREX_GAIA_TAP` | ESA Gaia TAP sync endpoint | primary Gaia DR3 catalogue TAP (falls back to ARI, GAVO `gaia.dr3lite`, then VizieR `I/355/gaiadr3`) |
 | `SPHEREX_RETRY_BACKOFF` | 0.5 s | first delay between IRSA retries (capped exponential backoff) |
 | `SPHEREX_RESOLVE_TTL` | 86400 s | in-memory lifetime of a name resolution |
 | `SPHEREX_SEARCH_MISS_TTL` | 3600 s | a name Sesame did not know is not asked again for this long (the search box asks as you type) |
 | `SPHEREX_SEARCH_REMOTE_TIMEOUT` | 12 s | read timeout of the search box's Sesame, SsODNet and SkyBoT resolver requests (one attempt each) |
-| `SPHEREX_SSODNET_SEARCH_URL` | IMCCE SsODNet quaero search | asteroid, comet and dwarf-planet names for `/api/search/remote` |
-| `SPHEREX_SKYBOT_RESOLVER_URL` | IMCCE SkyBoT resolver | where a picked small body is, for `/api/search/place` |
+| `SPHEREX_SSODNET_SEARCH_URL` | IMCCE SsODNet quaero search | primary asteroid, comet and dwarf-planet name search for `/api/search/remote` (falls back to JPL SBDB) |
+| `SPHEREX_SKYBOT_RESOLVER_URL` | IMCCE SkyBoT resolver | primary small-body placement for `/api/search/place` (falls back to JPL Horizons) |
+| `SPHEREX_JPL_SBDB_URL` | JPL SBDB API | small-body name search fallback when SsODNet fails |
+| `SPHEREX_JPL_HORIZONS_URL` | JPL Horizons API | small-body placement fallback when SkyBoT resolver fails or has no coverage |
+| `SPHEREX_JPL_SBIDENT_URL` | JPL SBIdent API | small-body cone-search fallback when SkyBoT fails |
+| `SPHEREX_VERIFY_SOURCE_TIMEOUT` | 18 s | per-source timeout for `/api/sed`, `/api/verify`, and VizieR TIC fallback |
 | `SPHEREX_CATALOG_TTL` | 30 days | cache lifetime of catalogue overlays and priors |
 | `SPHEREX_CATALOG_READ_TIMEOUT` | 900 s | read timeout of a catalogue TAP query (uncached CatWISE queries can take more than 400 s) |
 | `SPHEREX_CATALOG_RETRY_ATTEMPTS` | 2 | attempts per catalogue TAP query |
@@ -69,7 +74,7 @@ All URLs and tunables are in `backend/spherex_app/config.py`. Most of them can b
 | `SPHEREX_PRIOR_WAIT` | 0 s | how long a model stream waits for a catalogue that is not cached yet before fitting without it |
 | `SPHEREX_FIT_CONCURRENCY` | = `SPHEREX_CPU_CONCURRENCY` | parallel source-model fits, limited separately from frame processing |
 | `SPHEREX_HIPS_CACHE_MB` | 256 | disk budget of the HiPS tile cache (`/api/hips`); least recently used tiles go first |
-| `SPHEREX_HIPS_HOSTS_DSS2_COLOR` | IRSA, ESA, MAST (S3), CASDA, CDS, CDS-bis | comma-separated HiPS base URLs for the DSS2 colour survey, tried in order; read at call time |
+| `SPHEREX_HIPS_HOSTS_<SURVEY>` | per-survey mirror lists (`DSS2_COLOR`, `2MASS_COLOR`, `ALLWISE`, `UNWISE`, `PANSTARRS_DR1`, `DECALS_DR10`) | comma-separated HiPS base URLs for a survey in `/api/hips/{survey}`, tried in order; read at call time |
 
 The cache is safe to delete at any time.
 
@@ -157,12 +162,14 @@ All angles are ICRS degrees and times are MJD. Proper motions are in mas/yr with
   - `model=progressive` sends raw pixels first and the model later; Space Maps uses it. The `start` record has `"model": "progressive"`, and each ok frame record goes out as soon as its pixels are ready, with image and flags only. Later, a `{"type": "model", "id": <frame id>, "model": {…}}` record carries the same model object, followed by the background and leftover planes. Progress and end records count the model records sent (`models`). Both model modes share one model cache.
   - Catalogue priors never delay frames. A cached model is used without any catalogue lookup. A fit uses the catalogues already cached (usually Gaia); a missing one is fetched in the background, one shared query per field, and saved to disk for later loads. A failed query is not retried for 10 minutes. The model cache key records the catalogues a fit used, so a field fitted with Gaia only is refitted once CatWISE is cached, and is otherwise reused.
 - `GET /api/spectrum?ra&dec&fov&pos_ra&pos_dec&…&aper=2` returns per-frame aperture photometry at a position, with the wavelength each frame saw there. That is a spectrum and light curve in one. It uses the same frame selection as `/api/stream` and so reuses its cached cutouts. The response also includes a `failed` count of frames that could not be fetched.
-- `GET /api/catalog?cat=gaia|catwise&ra&dec&radius` returns Gaia DR3 or CatWISE2020 sources for overlays, with proper motions in mas/yr and the epoch of each catalogue position.
+- `GET /api/catalog?cat=gaia|catwise|2mass&ra&dec&radius` returns Gaia DR3, CatWISE2020, or 2MASS PSC sources for overlays, with proper motions in mas/yr and the epoch of each catalogue position. Gaia fails over across ESA TAP → ARI Heidelberg TAP → GAVO (`gaia.dr3lite`) → VizieR (`I/355/gaiadr3`); CatWISE fails over across IRSA TAP → VizieR (`II/365/catwise`); 2MASS fails over across IRSA TAP (`fp_psc`) → VizieR (`II/246/out`).
+- `GET /api/sed?ra&dec&radius_arcsec=6` returns broadband reference SED points (2MASS J/H/Ks via Cohen et al. 2003 zero points and AllWISE W1–W4 via Jarrett et al. 2011 zero points) in mJy for flux cross-checking against SPHEREx spectra.
+- `GET /api/verify?ra&dec&mjd&radius_arcsec=15` runs an independent multi-archive cross-check (SkyBoT with JPL SBIdent fallback, AAVSO VSX, Gaia DR3 Variability, 2MASS PSC, AllWISE, and Pan-STARRS DR1 for Dec > −30°) and returns structured detections, SED points, source statuses, and explicit SPHEREx limitation notes (saturation, 6.15″ PSF blending, known variability, mover proximity, footprint limits).
 - `GET /api/coverage` returns the fields that already have cached frame lists, as `{"fields":[{"ra","dec","n_frames"}]}`. Those fields open instantly.
 
 Moving-object endpoints. They take the same parameters: `ra`, `dec`, `fov` (default 0.1), `scale` (default 6.15), `detectors` (default `1,2,3,4,5,6`), `mjd_min`, `mjd_max`, `max_frames` (default 400) and `per_visit`.
 
-- `GET /api/movers/known?…` returns known solar-system objects from IMCCE SkyBoT. Each object has a predicted grid position for every selected frame and a shift-and-stack measurement along its path. SkyBoT is queried for the geocentre.
+- `GET /api/movers/known?…` returns known solar-system objects from IMCCE SkyBoT, automatically failing over to JPL SBIdent when SkyBoT fails. Each object has a predicted grid position for every selected frame and a shift-and-stack measurement along its path (geocentric observer 500).
 - `GET /api/movers/linked?…` returns mover candidates made by linking per-frame fitted sources that have no static counterpart.
 - `GET /api/movers/search/start?…` starts the unknown-mover blind search (shift-and-stack over a velocity grid) as a background job. It returns `{"job","cached"}`. Results are cached on disk per field and parameters.
 - `GET /api/movers/search/status?job=` returns `state` (`running`, `done`, `error` or `cancelled`), `progress`, `tried`, `total` and the candidates found so far.
@@ -170,7 +177,7 @@ Moving-object endpoints. They take the same parameters: `ra`, `dec`, `fov` (defa
 
 3D fly-through endpoints (`frontend/scene3d.html`):
 
-- `GET /api/scene3d?ra&dec&radius=3&limit=20000` returns the Gaia star cone only: `{ra, dec, radius, stars}`. Positions are in parsecs from the Sun with Bailer-Jones distances, at epoch 2016.0; since Phase 6 each row also carries `pmra`, `pmdec` (mas/yr) and `rv` (km/s, null where Gaia DR3 has none), and the cone cache key is `scene3d-cone-3`. If every star source fails, the response is 502.
+- `GET /api/scene3d?ra&dec&radius=3&limit=20000` returns the Gaia star cone only: `{ra, dec, radius, stars}`. Positions are in parsecs from the Sun with Bailer-Jones distances, at epoch 2016.0; since Phase 6 each row also carries `pmra`, `pmdec` (mas/yr) and `rv` (km/s, null where Gaia DR3 has none), and the cone cache key is `scene3d-cone-3`. By default it queries GAVO, falling back to ARI Heidelberg and then tiled ESA queries. If every star source fails, the response is 502.
 - `GET /api/objects?ra&dec&radius=3&mjd&kinds&limit=2000` returns everything else in the 3D view as schema-versioned records (`space-maps.objects/1`). Today that is the Sun, planets and Moon from the built-in ephemeris, dwarf planets, asteroids and comets from SkyBoT, and the prebuilt datasets below: exoplanets with their host stars (`exoplanet`, `star`), star clusters (`cluster`), nebulae (`nebula`), black holes with their companion stars (`black_hole`, `star`), galaxies (`galaxy`, including the Milky Way) and supermassive black holes (`black_hole`).
   - A dataset's sky tile (`manifest.sky_tiles`) is sent with every request, whatever the cone; its records carry a truthful `in_cone`. The galaxies' context set, the supermassive black holes and Sgr A\* use it.
   - Responses of 1 kB and more are gzip-compressed when the client accepts it.
@@ -181,8 +188,8 @@ Moving-object endpoints. They take the same parameters: `ra`, `dec`, `fov` (defa
   - SkyBoT bodies carry `position.osc`, SkyBoT's heliocentric equatorial state vector at its reference epoch (a whole
     JD on a 10-day grid at or before the query), which the 3D view propagates as a two-body orbit (§20 of the framework
     doc). The disk cache key is `skybot-4`.
-- `GET /api/system/{source_id}` returns stellar parameters with tiers and sources for a Gaia DR3 star, or `sun`.
-- `GET /api/hips/{survey}/Norder{k}/Dir{d}/Npix{n}.{ext}` returns one HiPS tile, bytes unchanged (today only `dss2-color`, JPEG, orders 0–9). The hosts of `SPHEREX_HIPS_HOSTS_DSS2_COLOR` are tried in order; a host that fails is skipped for 5 minutes, and each attempt has an 8 s timeout. Tiles are kept in the disk cache (kind `hips`, `SPHEREX_HIPS_CACHE_MB`, least recently used first, pruned at most once a minute), with a small sidecar recording the host and the fetch date. Headers: `X-Hips-Host` (the host that answered, or `cache` for a tile cached without its sidecar) and `X-Hips-Fetched` (YYYY-MM-DD). A malformed path is a 4xx; when every host is down the answer is **204** with `X-Upstream: unavailable`, never a 5xx, and the page keeps the procedural look.
+- `GET /api/system/{source_id}` returns stellar parameters with tiers and sources for a Gaia DR3 star (ARI Heidelberg → ESA Gaia TAP → VizieR Gaia DR3 + TESS Input Catalog v8.2 fallback), or `sun`.
+- `GET /api/hips/{survey}/Norder{k}/Dir{d}/Npix{n}.{ext}` (plus `/properties`, `/Norder{k}/Allsky.{ext}` and `/Moc.fits` for Aladin Lite) proxies HiPS surveys (`dss2-color`, `2mass-color`, `allwise`, `unwise`, `panstarrs-dr1`, `decals-dr10`), bytes unchanged. Each survey's mirrors (`SPHEREX_HIPS_HOSTS_<SURVEY>`) are tried in order; a host that fails is skipped for 5 minutes, and each attempt has an 8 s timeout. Assets are kept in the disk cache (kind `hips`, `SPHEREX_HIPS_CACHE_MB`, least recently used first, pruned at most once a minute), with a small sidecar recording the host and the fetch date. Headers: `X-Hips-Host` (the host that answered, or `cache` for an asset cached without its sidecar) and `X-Hips-Fetched` (YYYY-MM-DD). A malformed path is a 4xx; when every host is down tiles and Allsky answer **204** (`properties` answers **503**, `Moc.fits` **404**) with `X-Upstream: unavailable`, never an unhandled 5xx.
 
 ## Frontend layout
 

@@ -265,8 +265,61 @@ def test_place_gives_the_objects_payload_id(monkeypatch):
 
 def test_place_of_an_unknown_body_is_not_found(monkeypatch):
     _stub_resolver(monkeypatch, "")
+
+    async def no_horizons(name, jd):
+        return None
+    monkeypatch.setattr(search, "_horizons_place", no_horizons)
     with pytest.raises(catalogs.NotFound):
         asyncio.run(search.place("Nonexistentium", MJD))
+
+
+def test_sbdb_parsing_and_ssodnet_fallback(index, monkeypatch):
+    single = json.dumps({"object": {"des": "1", "fullname": "1 Ceres (A801 AA)", "kind": "an"}})
+    (r,) = search.parse_sbdb(single)
+    assert (r["id"], r["kind"], r["source"], r["resolve"]) == ("mp:1", "dwarf_planet", "jpl-sbdb", "1")
+    multi = json.dumps({"code": "300", "list": [{"pdes": "2688", "name": "2688 Halley"}, {"pdes": "1P", "name": "1P/Halley"}]})
+    rows = search.parse_sbdb(multi)
+    assert [x["id"] for x in rows] == ["mp:2688", "comet:1P"]
+    assert search.parse_sbdb(json.dumps({"code": "200", "message": "specified object was not found"})) == []
+
+    async def none(q):
+        raise catalogs.NotFound("no")
+
+    async def sso_down(q):
+        raise UpstreamError("SsODNet down")
+
+    async def sbdb_ok(q):
+        return [r]
+
+    monkeypatch.setattr(search.catalogs, "lookup_name", none)
+    monkeypatch.setattr(search, "_ssodnet", sso_down)
+    monkeypatch.setattr(search, "_jpl_sbdb", sbdb_ok)
+    out = asyncio.run(search.lookup("ceres", MJD))
+    assert out["errors"] == {} and [x["id"] for x in out["results"]] == ["mp:1"] and out["results"][0]["source"] == "jpl-sbdb"
+
+
+def test_horizons_parsing_and_place_fallback(monkeypatch):
+    hor_body = json.dumps({"result": (
+        "Target body name: 1P/Halley {source: JPL#75}\n"
+        " Date__(UT)__HR:MN:SC.fff, , , R.A._(ICRF), DEC_(ICRF), T-mag, N-mag, delta, deldot,\n"
+        "$$SOE\n"
+        " 2025-Nov-21 00:00:00.000, , , 125.27966, 2.47005, 25.564, 29.074, 34.723, -27.07,\n"
+        "$$EOE\n"
+    )})
+    parsed = search.parse_horizons_ephem(hor_body)
+    assert parsed["name"] == "1P/Halley" and parsed["ra"] == pytest.approx(125.27966) and parsed["vmag"] == pytest.approx(25.564)
+    assert search.parse_horizons_ephem(json.dumps({"result": "No matches found."})) is None
+
+    async def fake_get_text(url, params=None, **kw):
+        if "skybot" in url:
+            raise UpstreamError("SkyBoT down")
+        return hor_body
+
+    monkeypatch.setattr(search, "get_text", fake_get_text)
+    monkeypatch.setattr(search, "_place_mem", search.cache.TTLCache(60, maxsize=4))
+    placed = asyncio.run(search.place("1P", MJD))
+    assert (placed["id"], placed["kind"], placed["source"]) == ("comet:1P", "comet", "jpl-horizons")
+    assert placed["ra"] == pytest.approx(125.27966) and placed["mag"] == pytest.approx(25.564)
 
 
 # --- endpoints ---------------------------------------------------------------------------------------

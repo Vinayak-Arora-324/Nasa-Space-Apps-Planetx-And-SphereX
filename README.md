@@ -1,5 +1,7 @@
 # SPHEREx Space Maps — Sky Viewer & Moving-Object Hunter
 
+You can visit the site at spacemaps.vinayakarora.com
+
 Built for the NASA Space Apps Challenge (Planet Nine / SPHEREx sky viewer).
 
 SPHEREx maps the entire sky across 102 infrared spectral channels over repeated visits. Comparing single FITS files by hand makes it hard to tell what changed between visits—especially faint asteroids, distant moving bodies, or high-proper-motion brown dwarfs. **Space Maps** lines up every SPHEREx exposure covering a spot on the sky onto one north-up grid and plays them back like a time-lapse clip, so anything that moves or varies jumps straight out against the background stars.

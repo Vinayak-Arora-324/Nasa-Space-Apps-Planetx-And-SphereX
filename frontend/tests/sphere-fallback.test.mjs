@@ -100,38 +100,32 @@ test('Sphere.setSurvey switches manually, cancels stale loads, and falls back on
   assert.deepEqual(sources, ['2mass']);
 });
 
-test('Sphere.soften only blurs SPHEREx and clears blur immediately on survey switch', () => {
-  const host = { clientWidth: 1440, style: { filter: '' } };
+test('Sphere.soften keeps all surveys sharp and clears any stale blur filter', () => {
+  const host = { clientWidth: 1440, style: { filter: 'blur(3px)' } };
   const s = new Sphere(host);
+  s._sd = 3;
   const pending = [];
   s.A = { imageHiPS: (url, opts) => ({ url, opts }) };
   s.al = { setBaseImageLayer: (layer) => pending.push(layer), gotoRaDec() {}, setFoV() {} };
 
-  // Zoomed in closely on SPHEREx -> blur applied
+  // Tight zoom clears stale blur and keeps SPHEREx + optical surveys crisp
   s.setCamera(266.4, -29.0, 1.0);
-  s.setSurvey('spherex');
-  pending.pop().opts.successCallback({ setCuts() {}, setFrequency() {} });
-  assert.match(host.style.filter, /^blur\(\d+(?:\.5)?px\)$/);
-  assert.ok(s._sd > 0);
-
-  // Switch to sharp optical DSS2 at the same tight FOV -> blur clears immediately
-  s.setSurvey('dss2');
-  pending.pop().opts.successCallback({});
   assert.equal(host.style.filter, '');
   assert.equal(s._sd, 0);
 
-  // Zooming further on DSS2 keeps it crisp
+  s.setSurvey('spherex');
+  pending.pop().opts.successCallback({ setCuts() {}, setFrequency() {} });
+  assert.equal(host.style.filter, '');
+  assert.equal(s._sd, 0);
+
+  s.setSurvey('dss2');
+  pending.pop().opts.successCallback({});
   s.setCamera(266.4, -29.0, 0.5);
   assert.equal(host.style.filter, '');
   assert.equal(s._sd, 0);
 
-  // Switching back to SPHEREx at tight FOV re-applies SPHEREx softening
-  s.setSurvey('spherex');
-  pending.pop().opts.successCallback({ setCuts() {}, setFrequency() {} });
-  assert.match(host.style.filter, /^blur\(\d+(?:\.5)?px\)$/);
-  assert.ok(s._sd > 0);
-
-  // If all surveys fail to load (source -> none), stale blur is cleared
+  // Full fallback chain clears any stale filter without throwing
+  s._sd = 2; host.style.filter = 'blur(2px)';
   s.setSurvey('panstarrs');
   while (pending.length) pending.shift().opts.errorCallback();
   assert.equal(s.source, 'none');

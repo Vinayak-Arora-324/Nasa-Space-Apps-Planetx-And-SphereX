@@ -10,7 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 
-from . import archive, cache, catalogs, config, hips, objects, processing, scene3d, search, system3d, verify
+from . import archive, cache, catalogs, config, hips, objects, processing, scene3d, search, system3d, verify, weather
 from .archive import Frame, UpstreamError
 from .geometry import Grid, mjd_to_jyear, npix_for, propagate, std_to_sky
 
@@ -25,7 +25,7 @@ async def lifespan(_app: FastAPI):
     warm = asyncio.get_running_loop().run_in_executor(None, search.get_index)
     yield
     warm.cancel()
-    for mod in (catalogs, archive, hips): await mod.close()
+    for mod in (catalogs, archive, hips, weather): await mod.close()
 
 app = FastAPI(title="SPHEREx sky viewer backend", version="0.1.0", lifespan=lifespan)
 app.add_middleware(GZipMiddleware, minimum_size=1000)
@@ -386,6 +386,17 @@ async def hips_tile(survey: str, norder: str, d: str, npix: str, ext: str):
     if (tile := await hips.fetch_tile(survey, k, n)) is None:
         return Response(status_code=204, headers={"X-Upstream": "unavailable", "Cache-Control": "no-store"})
     return Response(tile.body, media_type=tile.content_type, headers={**hips.HEADERS, "X-Hips-Host": tile.host, "X-Hips-Fetched": tile.fetched})
+
+@app.get("/api/weather")
+async def get_weather(lat: float, lon: float):
+    if not (math.isfinite(lat) and math.isfinite(lon) and -90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
+        _bad("lat must be in [-90, 90] and lon must be in [-180, 180]")
+    return await weather.get_weather(lat, lon)
+
+@app.get("/api/location")
+async def get_location(request: Request):
+    ip = weather.extract_client_ip(request.headers, request.client.host if request.client else None)
+    return await weather.get_ip_location(ip)
 
 @app.get("/api/system/{source_id}")
 async def get_system(source_id: str):

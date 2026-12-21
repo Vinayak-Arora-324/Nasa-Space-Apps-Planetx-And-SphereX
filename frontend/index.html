@@ -5,6 +5,8 @@
 <meta name="description" content="Fly through the SPHEREx sky and watch a patch of it change over time."><meta name="theme-color" content="#05070B">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%2305070B'/%3E%3Ccircle cx='16' cy='16' r='5' fill='%23F2B84B'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin><link rel="preconnect" href="https://irsa.ipac.caltech.edu" crossorigin>
+<link rel="preload" href="data/rewind-stars.json" as="fetch" crossorigin><link rel="preload" href="data/rewind-sky.json" as="fetch" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500&family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500;600&display=swap" rel="stylesheet"><link rel="stylesheet" href="css/blink.css">
 </head>
 <body>
@@ -21,6 +23,9 @@
   </div>
   <p id="rwh-live" class="visually-hidden" role="status" aria-live="polite"></p>
   <div id="veil" class="veil" aria-hidden="true"></div>
+  <canvas id="intro-canvas" class="layer intro-canvas" aria-hidden="true" hidden></canvas>
+  <div id="scene3d-host" class="layer scene3d-host" hidden></div>
+  <canvas id="transition-canvas" class="layer transition-canvas" aria-hidden="true" hidden></canvas>
   <div id="status" class="status" role="status" aria-live="polite" hidden>
     <p id="status-title" class="status-title"></p><p id="status-text" class="status-text"></p>
     <div id="status-bar" class="status-bar" hidden><span id="status-fill"></span></div>
@@ -29,7 +34,19 @@
   <div id="ui" class="ui">
     <div class="scrim"></div>
     <header class="header">
-      <h1 class="wordmark">Space Maps</h1>
+      <div class="brand">
+        <h1 class="wordmark">Space Maps</h1>
+        <div class="earth-vantage" id="earth-vantage" hidden>
+          <button type="button" class="vantage-btn" id="earth-place-btn" aria-expanded="false" aria-controls="panel-rewind">
+            <span class="vantage-dot" aria-hidden="true"></span>
+            <span id="earth-place-label"></span>
+            <span class="vantage-sep" aria-hidden="true">·</span>
+            <span id="earth-time-label"></span>
+            <span class="vantage-chev" aria-hidden="true">▾</span>
+          </button>
+          <p class="vantage-sky" id="earth-sky-label" hidden></p>
+        </div>
+      </div>
       <div class="readouts" id="readouts" tabindex="0" aria-label="Read-outs">
         <div id="ro-centre" class="ro"></div><div id="ro-mission" class="ro more"></div><div id="ro-cursor" class="ro dim"></div><div id="ro-layer" class="ro dim more"></div>
       </div>
@@ -68,9 +85,9 @@
           </details>
         </section>
         <section class="panel" id="panel-rewind" aria-labelledby="pr-title" hidden>
-          <div class="panel-head"><h2 class="label" id="pr-title">Turn back the sky</h2><button type="button" class="x" data-close aria-label="Close">×</button></div>
+          <div class="panel-head"><h2 class="label" id="pr-title">Time &amp; place</h2><button type="button" class="x" data-close aria-label="Close">×</button></div>
           <form id="rw-form" class="rewind" novalidate autocomplete="off">
-            <p class="note">See the sky over a place on any night between 15,000 BCE and 15,000 CE, worked out from Earth’s slow wobble and the measured motions of the stars.</p>
+            <p class="note">Change where on Earth you’re standing, switch to right now, or turn the sky to any night between 15,000 BCE and 15,000 CE.</p>
             <div class="rw-grid">
               <div class="field rw-span3"><label for="rw-place">Place</label><select id="rw-place"></select></div>
               <div class="field rw-span3"><label for="rw-year">Year</label><div class="rw-pair"><input id="rw-year" class="mono" type="text" inputmode="numeric" spellcheck="false"><select id="rw-era" aria-label="Era"><option>CE</option><option>BCE</option></select></div></div>
@@ -129,21 +146,20 @@
       </div>
       <aside id="rewind-card" class="rewind-card" role="dialog" aria-label="About the object" hidden></aside>
       <div id="sphere-dock" class="sphere-dock">
-        <p class="hint sphere-only" id="hint">Drag to look around · scroll to zoom · click a spot to fly into it in 3D</p>
-        <p id="bar-msg" class="error bar-msg sphere-only" role="alert"></p>
-        <div class="bar sphere-only">
+        <p class="hint" id="hint">Drag to look around · click a planet or nebula · double-click the sky for 3D</p>
+        <p id="bar-msg" class="error bar-msg" role="alert"></p>
+        <div class="bar home-bar">
           <form class="search" id="q-form" role="search" autocomplete="off"><input id="q" type="text" inputmode="search" placeholder="Find an object…" aria-label="Find an object by name" aria-controls="q-list" aria-expanded="false" spellcheck="false"><ul id="q-list" class="q-list" role="list" aria-label="Places to try" hidden></ul></form>
+          <div class="vantage-switch" role="group" aria-label="Sky perspective">
+            <button type="button" class="vantage-opt" id="btn-from-earth" aria-pressed="true">From Earth</button>
+            <button type="button" class="vantage-opt" id="btn-whole-sky" aria-pressed="false">Whole sky</button>
+          </div>
           <span class="bar-group full-only"><button type="button" class="round" id="btn-zoom-out" aria-label="Zoom out">−</button><button type="button" class="round" id="btn-zoom-in" aria-label="Zoom in">+</button></span>
           <button type="button" class="btn accent full-only" id="btn-open-centre">Fly into the centre</button>
           <select id="sphere-survey" class="btn quiet full-only survey-select" aria-label="All-sky survey"></select>
           <button type="button" class="btn quiet full-only" id="btn-find" aria-expanded="false" aria-controls="panel-find">Coordinates</button>
-          <button type="button" class="btn quiet" id="rw-open" aria-expanded="false" aria-controls="panel-rewind">Turn back the sky</button>
-          <button type="button" class="btn quiet more-btn" aria-expanded="false" aria-keyshortcuts="Escape"><span class="more-label">All controls</span><kbd>Esc</kbd></button>
-        </div>
-        <div class="bar rewind-only">
-          <button type="button" class="btn quiet full-only" id="rw-change" aria-expanded="false" aria-controls="panel-rewind">Change date or place</button>
-          <button type="button" class="btn quiet full-only" id="rw-today" hidden>Back to tonight</button>
-          <button type="button" class="btn accent" id="rw-exit">Back to the whole sky</button>
+          <button type="button" class="btn quiet" id="rw-open" aria-expanded="false" aria-controls="panel-rewind">Time &amp; place</button>
+          <button type="button" class="btn quiet" id="rw-today" hidden>Back to tonight</button>
           <button type="button" class="btn quiet more-btn" aria-expanded="false" aria-keyshortcuts="Escape"><span class="more-label">All controls</span><kbd>Esc</kbd></button>
         </div>
       </div>

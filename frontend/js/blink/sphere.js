@@ -25,8 +25,8 @@ export class Sphere {
     Object.assign(this.cam, cam);
     try {
       const A = (this.A = await loadAladin());
-      this.al = A.aladin(this.host, { survey: [], log: false, target: `${this.cam.ra} ${this.cam.dec}`, fov: this.cam.fov, cooFrame: 'ICRSd', projection: 'SIN', backgroundColor: 'rgb(5,7,11)', ...HIDE_UI });
-      try { this.al.setBackgroundColor?.('rgb(5,7,11)'); } catch (_) { /* optional */ }
+      this.al = A.aladin(this.host, { survey: [], log: false, target: `${this.cam.ra} ${this.cam.dec}`, fov: this.cam.fov, cooFrame: 'ICRSd', projection: 'SIN', backgroundColor: '#05070B', ...HIDE_UI });
+      try { this.al.setBackgroundColor?.('#05070B'); } catch (_) { /* optional */ }
       this._loadSurvey(this.wanted); return true;
     } catch (e) { this.al = null; this.source = 'none'; this.error = e; this.onSource('none'); return false; }
   }
@@ -69,11 +69,10 @@ export class Sphere {
     const fLo = C_LIGHT / CUBE.emMax, fHi = C_LIGHT / CUBE.emMin;
     try { this.cube.setFrequency({ value: fLo + (17 * (d - 1) + 8.5) / CUBE.depth * (fHi - fLo), unit: 'Hz' }); } catch (_) { /* not ready */ }
   }
-  soften(fov) {
-    if (!this.host?.style || !(fov > 0)) return;
-    const mag = this.source === 'spherex' ? (SKY_PIXEL_DEG * (this.host.clientWidth || 1440)) / fov : 0;
-    const sd = mag > 1.6 ? Math.min(16, Math.round(0.4 * (mag - 1) * 2) / 2) : 0;
-    if (sd !== this._sd) { this._sd = sd; this.host.style.filter = sd ? `blur(${sd}px)` : ''; }
+  soften() {
+    // Live CSS blur on the WebGL Aladin host forced full-viewport GPU re-rasterization
+    // during zooms; keep the host sharp and let SkyTransition handle smooth 3D dives.
+    if (this.host?.style && this._sd) { this._sd = 0; this.host.style.filter = ''; }
   }
   setCamera(ra, dec, fov) { this.cam = { ra, dec, fov }; this.soften(fov); if (this.al) try { this.al.gotoRaDec(ra, dec); this.al.setFoV(fov); } catch (_) { /* mid-load */ } }
   setCenter(ra, dec) { this.setCamera(ra, dec, this.cam.fov); }

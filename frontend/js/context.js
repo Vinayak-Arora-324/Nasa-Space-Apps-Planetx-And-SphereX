@@ -6,7 +6,9 @@ export const SURVEYS = [
   ['/api/hips/dss2-color', 'DSS2 colour (optical)'],
   ['/api/hips/2mass-color', '2MASS (near-IR)'],
   ['/api/hips/allwise', 'AllWISE (mid-IR)'],
+  ['/api/hips/unwise', 'unWISE (deep mid-IR)'],
   ['/api/hips/panstarrs-dr1', 'Pan-STARRS DR1 (optical, Dec > −30°)'],
+  ['/api/hips/decals-dr10', 'DESI Legacy DR10 (deep optical)'],
 ];
 let aladin = null, overlay = null, loading = null;
 

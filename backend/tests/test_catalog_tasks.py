@@ -226,3 +226,33 @@ def test_catwise_fails_over_irsa_to_vizier_and_scales_pm(monkeypatch):
     assert rows[0]["id"] == "J085508.34-071439.2"
     assert rows[0]["pmra"] == pytest.approx(-7950.43) and rows[0]["pmdec"] == pytest.approx(812.21)
     assert rows[0]["mag"] == pytest.approx(13.820) and rows[0]["epoch"] == pytest.approx(2015.2232, abs=1e-4)
+
+
+_VIZIER_2MASS = """# VizieR
+2MASS\tRAJ2000\tDEJ2000\tJmag\tHmag\tKmag\tJD
+\tdeg\tdeg\tmag\tmag\tmag\td
+----\t----\t----\t----\t----\t----\t----
+08551128-0715279\t133.797019\t-07.257765\t12.360\t12.077\t12.035\t2451175.8330
+"""
+
+
+def test_2mass_fails_over_irsa_to_vizier(monkeypatch):
+    seen = []
+
+    async def irsa_down(url, adql, *, irsa, what, **kw):
+        seen.append(("tap", url, adql))
+        raise UpstreamError("IRSA down")
+
+    async def vizier(url, params=None, **kw):
+        seen.append(("vizier", url, params))
+        return _VIZIER_2MASS
+
+    monkeypatch.setattr(catalogs, "tap_csv", irsa_down)
+    monkeypatch.setattr(catalogs, "get_text", vizier)
+    rows = asyncio.run(catalogs.catalog("2mass", *FIELD))
+    assert seen[0][1] == config.IRSA_TAP_SYNC and "fp_psc" in seen[0][2]
+    assert seen[1][2]["-source"] == "II/246/out"
+    assert len(rows) == 1
+    assert rows[0]["id"] == "08551128-0715279"
+    assert (rows[0]["j_mag"], rows[0]["h_mag"], rows[0]["k_mag"], rows[0]["mag"]) == (12.36, 12.077, 12.035, 12.035)
+    assert rows[0]["epoch"] == pytest.approx(1998.9893, abs=1e-3)

@@ -1,12 +1,12 @@
 // URL-backed view state for the analysis page.
 const NUM = new Set(['ra', 'dec', 'fov', 'pmra', 'pmdec', 'epoch', 'sdet', 'cap', 'hi', 'speed', 'mjd_min', 'mjd_max', 'frame']);
-const BOOL = new Set(['embed', 'lock', 'bg', 'marker', 'flags', 'gaia', 'catwise', 'smooth', 'ignoreflag', 'median', 'play']);
+const BOOL = new Set(['embed', 'lock', 'bg', 'marker', 'flags', 'gaia', 'catwise', 'twomass', 'smooth', 'ignoreflag', 'median', 'play']);
 const LIST = new Set(['det', 'flagbits']);
 
 export const DEFAULTS = {
   ra: null, dec: null, fov: 0.1, q: '', pmra: null, pmdec: null, epoch: null,
   det: [1, 2, 3, 4, 5, 6], sdet: null, mode: 'frames', stretch: 'asinh', cmap: 'gray',
-  embed: false, lock: true, bg: true, marker: true, flags: false, gaia: false, catwise: false,
+  embed: false, lock: true, bg: true, marker: true, flags: false, gaia: false, catwise: false, twomass: false,
   smooth: false, hi: 99.5, speed: 6, cap: 400, mjd_min: null, mjd_max: null,
   median: true, ignoreflag: false, ea: null, eb: null, frame: null, play: true, flagbits: null, loop: 'loop',
   rgb: '5,3,1', estack: 'all', catdepth: 'mid',

@@ -51,6 +51,8 @@
           <details class="advanced" id="advanced">
             <summary><span class="chev" aria-hidden="true"></span>Advanced options</summary>
             <div class="adv-body">
+              <h3 class="label">All-sky survey</h3><p class="note">Switch the whole-sky backdrop between SPHEREx infrared and archival optical/IR surveys (all proxied across multiple mirrors).</p>
+              <div class="chips layers" id="survey-chips" role="group" aria-label="All-sky survey"></div>
               <h3 class="label">Wavelength band</h3><p class="note">Which colour of light the picture is taken in. Different bands make different objects stand out.</p>
               <div class="chips" id="band-chips" role="group" aria-label="Wavelength band"></div>
               <h3 class="label">Display layer</h3><p class="note" id="layer-note"></p>
@@ -60,6 +62,7 @@
               <h3 class="label">Moving objects found <span id="mover-count" class="count"></span></h3>
               <p class="note">Things that change position between frames, such as asteroids. Each row shows how fast it moves and in which direction. Select one to keep it ringed.</p>
               <ul class="movers" id="mover-list"><li class="empty">Open a patch to see its moving objects.</li></ul>
+              <button type="button" id="btn-verify-mover" class="btn accent mover-verify" hidden>Cross-check selected mover</button>
               <a id="link-analysis" class="link" href="analysis.html" hidden>Open in analysis view</a>
             </div>
           </details>
@@ -112,6 +115,17 @@
             </details>
           </form>
         </section>
+        <section class="panel" id="panel-verify" aria-labelledby="pv-title" hidden>
+          <div class="panel-head"><h2 class="label" id="pv-title">Cross-check &amp; limitations</h2><button type="button" class="x" data-close aria-label="Close">×</button></div>
+          <div class="vf-head-row">
+            <span id="vf-target" class="note vf-target">Open a patch to cross-check a spot or mover.</span>
+            <div class="vf-actions">
+              <button type="button" class="pill" id="vf-switch" hidden>Check patch centre</button>
+              <button type="button" class="pill" id="vf-rerun">Re-run</button>
+            </div>
+          </div>
+          <div id="vf-body" class="vf-body" role="status" aria-live="polite"></div>
+        </section>
       </div>
       <aside id="rewind-card" class="rewind-card" role="dialog" aria-label="About the object" hidden></aside>
       <div id="sphere-dock" class="sphere-dock">
@@ -121,6 +135,7 @@
           <form class="search" id="q-form" role="search" autocomplete="off"><input id="q" type="text" inputmode="search" placeholder="Find an object…" aria-label="Find an object by name" aria-controls="q-list" aria-expanded="false" spellcheck="false"><ul id="q-list" class="q-list" role="list" aria-label="Places to try" hidden></ul></form>
           <span class="bar-group full-only"><button type="button" class="round" id="btn-zoom-out" aria-label="Zoom out">−</button><button type="button" class="round" id="btn-zoom-in" aria-label="Zoom in">+</button></span>
           <button type="button" class="btn accent full-only" id="btn-open-centre">Fly into the centre</button>
+          <select id="sphere-survey" class="btn quiet full-only survey-select" aria-label="All-sky survey"></select>
           <button type="button" class="btn quiet full-only" id="btn-find" aria-expanded="false" aria-controls="panel-find">Coordinates</button>
           <button type="button" class="btn quiet" id="rw-open" aria-expanded="false" aria-controls="panel-rewind">Turn back the sky</button>
           <button type="button" class="btn quiet more-btn" aria-expanded="false" aria-keyshortcuts="Escape"><span class="more-label">All controls</span><kbd>Esc</kbd></button>
@@ -145,6 +160,7 @@
         <div class="row wrapRow full-only"><div class="pills" id="mode-pills" role="group" aria-label="View mode"></div><div class="pills" id="speed-pills" role="group" aria-label="Speed"></div></div>
         <div class="row wrapRow full-only">
           <button type="button" class="pill toggle" id="btn-rings" aria-pressed="false">Ring the movers</button>
+          <button type="button" class="btn quiet" id="btn-verify" aria-expanded="false" aria-controls="panel-verify">Cross-check</button>
           <button type="button" class="btn quiet" id="btn-find-2" aria-expanded="false" aria-controls="panel-find">Coordinates &amp; options</button>
           <button type="button" class="btn" id="btn-back">Back to the whole sky</button><button type="button" class="btn" id="btn-3d">Fly into this patch in 3D</button>
           <span id="load-line" class="mono dim load-line"></span>

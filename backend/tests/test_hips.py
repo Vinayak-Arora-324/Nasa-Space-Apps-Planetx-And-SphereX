@@ -283,9 +283,10 @@ FITS_MOC = b"SIMPLE  =                    T" + b" " * 50
 
 
 def test_configured_surveys_and_non_irsa_first_for_2mass():
-    assert {"dss2-color", "2mass-color", "allwise", "panstarrs-dr1"} <= set(config.HIPS_SURVEYS)
+    assert {"dss2-color", "2mass-color", "allwise", "panstarrs-dr1", "unwise", "decals-dr10"} <= set(config.HIPS_SURVEYS)
     assert "irsa.ipac.caltech.edu" not in config.HIPS_SURVEYS["2mass-color"]["hosts"][0]
     assert config.HIPS_SURVEYS["panstarrs-dr1"]["whole_sky"] is False
+    assert config.HIPS_SURVEYS["decals-dr10"]["fmt"] == "png" and config.HIPS_SURVEYS["decals-dr10"]["whole_sky"] is False
 
 
 def test_properties_failover_cache_and_503_when_all_down(http, monkeypatch):

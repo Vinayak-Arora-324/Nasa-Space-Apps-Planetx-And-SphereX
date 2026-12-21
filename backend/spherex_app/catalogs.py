@@ -19,6 +19,7 @@ _failed: dict[str, float] = {}
 _VIZIER_SPEC = {
     "gaia": ("I/355/gaiadr3", "Source,RA_ICRS,DE_ICRS,pmRA,pmDE,Plx,Gmag", "Gmag"),
     "catwise": ("II/365/catwise", "Name,RA_ICRS,DE_ICRS,pmRA,pmDE,W1mproPM,W2mproPM,MJD", "W2mproPM"),
+    "2mass": ("II/246/out", "2MASS,RAJ2000,DEJ2000,Jmag,Hmag,Kmag,JD", "Kmag"),
 }
 
 class NotFound(LookupError): pass
@@ -129,6 +130,32 @@ def parse_vizier_tsv(text: str, what: str = "VizieR") -> list[dict]:
     cols = [c.strip() for c in lines[0].split("\t")]
     return [dict(zip(cols, (v.strip() for v in ln.split("\t")))) for ln in lines[dash + 1:]]
 
+async def vizier_query(table: str, cols: str, *, ra: float | None = None, dec: float | None = None,
+                       radius_deg: float | None = None, sort: str = "", max_rows: int = 50,
+                       extra_params: dict | None = None, timeout: float | None = None,
+                       attempts: int = 1, what: str | None = None) -> tuple[list[dict], str]:
+    """Query a VizieR table via ASU-TSV across config.VIZIER_HOSTS with automatic mirror failover."""
+    params: dict[str, str] = {"-source": table, "-out": cols, "-out.max": str(max_rows)}
+    if ra is not None and dec is not None and radius_deg is not None:
+        params["-c"] = f"{ra:.7f} {dec:+.7f}"
+        params["-c.rd"] = f"{radius_deg:.6f}"
+    if sort:
+        params["-sort"] = sort
+    if extra_params:
+        params.update({str(k): str(v) for k, v in extra_params.items()})
+    hosts = getattr(config, "VIZIER_HOSTS", ()) or ("vizier.cfa.harvard.edu",)
+    last: UpstreamError | None = None
+    for i, host in enumerate(hosts):
+        label = f"{what or table} ({host})"
+        try:
+            text = await get_text(f"https://{host}/viz-bin/asu-tsv", params, irsa=False, what=label,
+                                  timeout=timeout or config.CATALOG_READ_TIMEOUT_S, attempts=attempts)
+            return parse_vizier_tsv(text, what=label), host
+        except UpstreamError as e:
+            last = e
+            log.warning("%s failed (%s)%s", label, e, "; trying the next mirror" if i + 1 < len(hosts) else "")
+    raise last if last is not None else UpstreamError(f"{what or table}: no VizieR mirrors configured")
+
 def _catalog_mirrors(cat: str) -> list[tuple]:
     if cat == "gaia":
         mirrors: list[tuple] = [
@@ -138,10 +165,12 @@ def _catalog_mirrors(cat: str) -> list[tuple]:
         ]
     elif cat == "catwise":
         mirrors = [("tap", config.IRSA_TAP_SYNC, config.CATWISE_ADQL, True, None, "CatWISE TAP")]
+    elif cat == "2mass":
+        mirrors = [("tap", config.IRSA_TAP_SYNC, config.TWOMASS_ADQL, True, None, "2MASS TAP")]
     else:
-        raise ValueError("cat must be 'gaia' or 'catwise'")
+        raise ValueError("cat must be 'gaia', 'catwise', or '2mass'")
     table, cols, sort = _VIZIER_SPEC[cat]
-    label = "Gaia" if cat == "gaia" else "CatWISE"
+    label = {"gaia": "Gaia", "catwise": "CatWISE", "2mass": "2MASS"}[cat]
     for host in getattr(config, "VIZIER_HOSTS", ()):
         mirrors.append(("vizier", host, table, cols, sort, f"{label} VizieR ({host})"))
     return mirrors
@@ -156,7 +185,7 @@ def _parse_catalog_rows(cat: str, rows: list[dict]) -> list[dict]:
                 "plx": _num(r.get("parallax") if "parallax" in r else r.get("Plx")),
                 "mag": _num(r.get("phot_g_mean_mag") if "phot_g_mean_mag" in r else r.get("Gmag")),
                 "epoch": 2016.0} for r in rows]
-    else:
+    elif cat == "catwise":
         out = [{"id": (r.get("source_name") or r.get("Name") or "").strip(),
                 "ra": _num(r.get("ra") if "ra" in r else r.get("RA_ICRS")),
                 "dec": _num(r.get("dec") if "dec" in r else r.get("DE_ICRS")),
@@ -165,6 +194,16 @@ def _parse_catalog_rows(cat: str, rows: list[dict]) -> list[dict]:
                 "plx": None,
                 "mag": _num(r.get("w2mpro_pm") if "w2mpro_pm" in r else r.get("W2mproPM")),
                 "epoch": None if (m := _num(r.get("meanobsmjd") if "meanobsmjd" in r else r.get("MJD"))) is None else round(mjd_to_jyear(m), 4)} for r in rows]
+    else:
+        out = [{"id": (r.get("designation") or r.get("2MASS") or "").strip(),
+                "ra": _num(r.get("ra") if "ra" in r else r.get("RAJ2000")),
+                "dec": _num(r.get("dec") if "dec" in r else r.get("DEJ2000")),
+                "pmra": None, "pmdec": None, "plx": None,
+                "mag": _num(r.get("k_m") if "k_m" in r else r.get("Kmag")),
+                "j_mag": _num(r.get("j_m") if "j_m" in r else r.get("Jmag")),
+                "h_mag": _num(r.get("h_m") if "h_m" in r else r.get("Hmag")),
+                "k_mag": _num(r.get("k_m") if "k_m" in r else r.get("Kmag")),
+                "epoch": None if (jd := _num(r.get("jdate") if "jdate" in r else r.get("JD"))) is None else round(mjd_to_jyear(jd - 2400000.5), 4)} for r in rows]
     return [s for s in out if s["ra"] is not None and s["dec"] is not None]
 
 async def _fetch_mirror(mirror: tuple, ra: float, dec: float, radius: float) -> list[dict]:
@@ -238,5 +277,6 @@ async def close() -> None:
     await asyncio.gather(*tasks, return_exceptions=True)
     _inflight.clear(); _failed.clear()
 
-__all__ = ["resolve", "lookup_name", "catalog", "parse_coordinates", "parse_sesame", "NotFound", "UpstreamError",
+__all__ = ["resolve", "lookup_name", "catalog", "parse_coordinates", "parse_sesame", "parse_vizier_tsv",
+           "vizier_query", "NotFound", "UpstreamError",
            "cached_catalog", "recently_failed", "catalog_task", "prior_catalog", "close"]

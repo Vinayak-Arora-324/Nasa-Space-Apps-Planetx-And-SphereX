@@ -99,8 +99,8 @@ def test_bad_id_400(bad):
     assert client.get(f"/api/system/{bad}").status_code == 400
 
 
-def _patch(monkeypatch, ari=None, esa=None):
-    calls = {"ari": 0, "esa": 0}
+def _patch(monkeypatch, ari=None, esa=None, vizier=None):
+    calls = {"ari": 0, "esa": 0, "vizier": 0}
 
     async def a(sid):
         calls["ari"] += 1
@@ -113,8 +113,16 @@ def _patch(monkeypatch, ari=None, esa=None):
         if isinstance(esa, Exception):
             raise esa
         return esa
+
+    async def v(sid):
+        calls["vizier"] += 1
+        if isinstance(vizier, Exception):
+            raise vizier
+        return vizier
+
     monkeypatch.setattr(system3d, "_ari_row", a)
     monkeypatch.setattr(system3d, "_esa_row", e)
+    monkeypatch.setattr(system3d, "_vizier_fallback", v)
     return calls
 
 
@@ -135,11 +143,29 @@ def test_404_unknown(monkeypatch):
 def test_ari_failure_falls_back_to_esa(monkeypatch):
     calls = _patch(monkeypatch, ari=UpstreamError("ari down"), esa=[FULL])
     r = client.get(f"/api/system/{SID}")
-    assert r.status_code == 200 and calls == {"ari": 1, "esa": 1}
+    assert r.status_code == 200 and calls == {"ari": 1, "esa": 1, "vizier": 0}
+
+
+def test_ari_and_esa_failure_falls_back_to_vizier_tic(monkeypatch):
+    tic_payload = system3d.build_tic_payload(
+        SID,
+        {"Source": SID, "RA_ICRS": "262.1712", "DE_ICRS": "-0.5810", "Plx": "2.07", "e_Plx": "0.117",
+         "Gmag": "13.772", "BP-RP": "1.1748"},
+        {"TIC": "125470397", "GAIA": SID, "Teff": "5801.0", "s_Teff": "122.0", "Rad": "1.013", "s_Rad": "0.05",
+         "Mass": "1.040", "s_Mass": "0.10", "Lum": "1.0479", "logg": "4.4435", "d": "479.0", "s_d": "20.0"},
+    )
+    calls = _patch(monkeypatch, ari=UpstreamError("ari down"), esa=UpstreamError("esa down"), vizier=tic_payload)
+    r = client.get(f"/api/system/{SID}")
+    assert r.status_code == 200 and calls == {"ari": 1, "esa": 1, "vizier": 1}
+    j = r.json()
+    assert j["values"]["teff_k"]["v"] == 5801.0 and j["values"]["teff_k"]["src"] == system3d.SRC_TIC
+    assert j["values"]["mass_msun"]["v"] == 1.04 and j["values"]["dist_pc"]["src"] == system3d.SRC_PLX
+    assert any("TIC v8.2" in n for n in j["notes"])
 
 
 def test_total_failure_502_not_cached(monkeypatch):
-    calls = _patch(monkeypatch, ari=UpstreamError("ari down"), esa=UpstreamError("esa down"))
+    calls = _patch(monkeypatch, ari=UpstreamError("ari down"), esa=UpstreamError("esa down"),
+                   vizier=UpstreamError("vizier down"))
     assert client.get(f"/api/system/{SID}").status_code == 502
     _patch(monkeypatch, ari=[FULL])
     assert client.get(f"/api/system/{SID}").status_code == 200

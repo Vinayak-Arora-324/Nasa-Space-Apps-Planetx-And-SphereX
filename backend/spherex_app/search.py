@@ -476,10 +476,64 @@ async def _ssodnet(q: str) -> list[dict]:
     return out
 
 
+# --- JPL SBDB (fallback for SsODNet) ------------------------------------------------------------
+
+_sbdb_mem = cache.TTLCache(config.RESOLVE_TTL_S, maxsize=512)
+
+
+def _sbdb_row(des: str, fullname: str, is_comet: bool) -> dict | None:
+    des, label = str(des or "").strip(), str(fullname or "").strip() or str(des or "").strip()
+    if not des:
+        return None
+    if is_comet or objects_live._COMET_NAME.match(des) or objects_live._COMET_NAME.match(label):
+        cd = objects_live.comet_designation(des if objects_live._COMET_NAME.match(des) else label)
+        rid, kind, resolve_as = f"comet:{cd}", "comet", cd
+    elif re.fullmatch(r"\d+", des):
+        num = int(des)
+        kind = "dwarf_planet" if num in objects_live.DWARF_PLANET_NUMBERS else "asteroid"
+        rid, resolve_as = f"mp:{num}", str(num)
+    else:
+        rid, kind, resolve_as = f"mp:{des}", "asteroid", des
+    return {"id": rid, "kind": kind, "name": label, "ra": None, "dec": None, "dist_pc": None, "mag": None,
+            "source": "jpl-sbdb", "select": [rid], "resolve": resolve_as}
+
+
+def parse_sbdb(text: str) -> list[dict]:
+    """Parse JPL SBDB JSON (HTTP 200 single `object`, HTTP 300 multiple `list`, or not-found message)."""
+    data = json.loads(text)
+    if not isinstance(data, dict):
+        raise ValueError("JPL SBDB returned unexpected JSON")
+    if isinstance(obj := data.get("object"), dict):
+        kind_code = str(obj.get("kind") or "").lower()
+        row = _sbdb_row(obj.get("des") or "", obj.get("fullname") or "", kind_code.startswith("c"))
+        return [row] if row else []
+    if isinstance(lst := data.get("list"), list):
+        out = []
+        for item in lst[:6]:
+            if isinstance(item, dict) and (row := _sbdb_row(item.get("pdes") or "", item.get("name") or "", False)):
+                out.append(row)
+        return out
+    return []
+
+
+async def _jpl_sbdb(q: str) -> list[dict]:
+    key = norm(q)
+    if (hit := _sbdb_mem.get(key)) is not None:
+        return hit
+    text = await get_text(config.JPL_SBDB_URL, {"sstr": q.strip()},
+                          what="JPL SBDB", timeout=config.SEARCH_REMOTE_TIMEOUT_S, attempts=1)
+    try:
+        out = parse_sbdb(text)
+    except ValueError as e:
+        raise UpstreamError(f"JPL SBDB returned non-JSON: {text[:120]!r}") from e
+    _sbdb_mem.put(key, out)
+    return out
+
+
 # --- lookup and place ---------------------------------------------------------------------------
 
 async def lookup(q: str, mjd: float) -> dict:
-    """Sesame and SsODNet side by side; each failure is reported and the other's rows still come back."""
+    """Sesame and SsODNet (with JPL SBDB fallback) side by side; each failure is reported and the other's rows still come back."""
     q = q.strip()
 
     async def sesame():
@@ -489,7 +543,17 @@ async def lookup(q: str, mjd: float) -> dict:
             return []
         return [sesame_result(s, mjd)]
 
-    jobs = {"sesame": sesame(), "ssodnet": _ssodnet(q)}
+    async def sso_with_fallback():
+        try:
+            return await _ssodnet(q)
+        except (UpstreamError, OSError, ValueError, asyncio.TimeoutError) as e:
+            log.info("search: ssodnet failed for %r (%s); trying JPL SBDB", q, e)
+            try:
+                return await _jpl_sbdb(q)
+            except Exception:  # noqa: BLE001
+                raise e
+
+    jobs = {"sesame": sesame(), "ssodnet": sso_with_fallback()}
     res = await asyncio.gather(*jobs.values(), return_exceptions=True)
     results, errors = [], {}
     for name, r in zip(jobs, res):
@@ -547,24 +611,88 @@ def parse_resolver(text: str) -> list[dict]:
     return out
 
 
-async def place(name: str, mjd: float) -> dict:
-    """Where a small body is at `mjd`, seen from the geocentre (SkyBoT resolver). The id matches the
-    one /api/objects gives the same object's SkyBoT record. Raises NotFound or UpstreamError."""
-    jd = mjd + objects_live.SKYBOT_JD_OFFSET
-    key = (name.strip().lower(), round(jd, 3))
-    hit = _place_mem.get(key)
-    if hit is not None:
-        return hit
-    text = await get_text(config.SKYBOT_RESOLVER_URL,
-                          {"-ep": f"{jd:.5f}", "-name": name.strip(), "-mime": "json", "-observer": "500"},
-                          what="SkyBoT resolver", timeout=config.SEARCH_REMOTE_TIMEOUT_S, attempts=2)
+def _horizons_command(name: str) -> str:
+    s = name.strip()
+    if re.fullmatch(r"\d+", s):
+        return f"'{s};'"
+    if objects_live._COMET_NAME.match(s) or re.fullmatch(r"\d+[PDI]", s):
+        desig = objects_live.comet_designation(s) if "/" in s else s
+        return f"'DES={desig};CAP;'"
+    return f"'DES={s};'"
+
+
+def parse_horizons_ephem(text: str) -> dict | None:
+    """Parse JPL Horizons observer CSV JSON for one epoch (QUANTITIES='1,9,20', ANG_FORMAT='DEG')."""
+    text = (text or "").strip()
+    if not text:
+        return None
+    data = json.loads(text)
+    if not isinstance(data, dict):
+        raise ValueError("JPL Horizons returned unexpected JSON")
+    res = str(data.get("result") or "")
+    if not res or "No matches found" in res or "Multiple major-bodies" in res or "Matching small-bodies" in res:
+        return None
+    label = ""
+    if (m := re.search(r"Target body name:\s*(.+?)(?:\s+\{source:|\r?\n)", res)):
+        label = m.group(1).strip()
+    header, row_line, in_soe = None, None, False
+    for ln in res.splitlines():
+        if "$$SOE" in ln:
+            in_soe = True; continue
+        if "$$EOE" in ln:
+            break
+        if in_soe and ln.strip():
+            row_line = ln; break
+        if "Date__(UT)" in ln and "R.A._(ICRF)" in ln:
+            header = [c.strip() for c in ln.split(",")]
+    if not header or not row_line:
+        return None
+    vals = [c.strip() for c in row_line.split(",")]
+    cols = dict(zip(header, vals))
     try:
-        objs = parse_resolver(text)
+        ra, dec = float(cols["R.A._(ICRF)"]), float(cols["DEC_(ICRF)"])
+    except (KeyError, ValueError):
+        return None
+    if not (math.isfinite(ra) and math.isfinite(dec)):
+        return None
+    vmag = None
+    for k in ("APmag", "T-mag"):
+        if k in cols:
+            try:
+                v = float(cols[k])
+                if math.isfinite(v):
+                    vmag = v; break
+            except ValueError:
+                pass
+    dg = None
+    if "delta" in cols:
+        try:
+            d = float(cols["delta"])
+            if math.isfinite(d) and d > 0:
+                dg = d
+        except ValueError:
+            pass
+    num, body_name = None, label
+    if not objects_live._COMET_NAME.match(label) and (m := re.match(r"^(\d+)\s+(.+?)(?:\s+\([^)]*\))?$", label)):
+        num, body_name = int(m.group(1)), m.group(2).strip()
+    return {"number": num, "name": body_name, "class": "Comet" if objects_live._COMET_NAME.match(label) else None,
+            "ra": ra % 360.0, "dec": dec, "vmag": vmag, "dg_au": dg}
+
+
+async def _horizons_place(name: str, jd: float) -> dict | None:
+    text = await get_text(
+        config.JPL_HORIZONS_URL,
+        {"format": "json", "COMMAND": _horizons_command(name), "OBJ_DATA": "NO", "MAKE_EPHEM": "YES",
+         "EPHEM_TYPE": "OBSERVER", "CENTER": "'500@399'", "TLIST": f"'{jd:.6f}'",
+         "QUANTITIES": "'1,9,20'", "ANG_FORMAT": "'DEG'", "CSV_FORMAT": "YES"},
+        what="JPL Horizons", timeout=config.SEARCH_REMOTE_TIMEOUT_S, attempts=1)
+    try:
+        return parse_horizons_ephem(text)
     except ValueError as e:
         raise UpstreamError(str(e)) from e
-    if not objs:
-        raise catalogs.NotFound(f"could not place '{name}'")
-    o = objs[0]
+
+
+def _placed_result(o: dict, mjd: float, source: str) -> dict:
     kind = objects_live.classify(o)
     number, raw = o.get("number"), (o.get("name") or "").strip()
     if kind == "comet" and raw:
@@ -574,10 +702,45 @@ async def place(name: str, mjd: float) -> dict:
     else:
         rid, label = f"mp:{raw}", raw
     vmag = o.get("vmag")
-    out = {"id": rid, "kind": kind, "name": label, "ra": o["ra"], "dec": o["dec"], "dist_pc": None,
-           "mag": None if (kind == "comet" and vmag == 0.0) else vmag, "source": "skybot", "select": [rid], "mjd": mjd}
-    _place_mem.put(key, out)
-    return out
+    return {"id": rid, "kind": kind, "name": label, "ra": o["ra"], "dec": o["dec"], "dist_pc": None,
+            "mag": None if (kind == "comet" and vmag == 0.0) else vmag, "source": source, "select": [rid], "mjd": mjd}
+
+
+async def place(name: str, mjd: float) -> dict:
+    """Where a small body is at `mjd`, seen from the geocentre (SkyBoT resolver, falling back to JPL Horizons).
+    The id matches the one /api/objects gives the same object's SkyBoT record. Raises NotFound or UpstreamError."""
+    jd = mjd + objects_live.SKYBOT_JD_OFFSET
+    key = (name.strip().lower(), round(jd, 3))
+    hit = _place_mem.get(key)
+    if hit is not None:
+        return hit
+    skybot_err: Exception | None = None
+    objs: list[dict] = []
+    try:
+        text = await get_text(config.SKYBOT_RESOLVER_URL,
+                              {"-ep": f"{jd:.5f}", "-name": name.strip(), "-mime": "json", "-observer": "500"},
+                              what="SkyBoT resolver", timeout=config.SEARCH_REMOTE_TIMEOUT_S, attempts=2)
+        objs = parse_resolver(text)
+    except (UpstreamError, ValueError, OSError, asyncio.TimeoutError) as e:
+        skybot_err = e if isinstance(e, UpstreamError) else UpstreamError(str(e))
+        log.info("search: SkyBoT resolver failed for %r (%s); trying JPL Horizons", name, e)
+    if objs:
+        out = _placed_result(objs[0], mjd, "skybot")
+        _place_mem.put(key, out)
+        return out
+    try:
+        hor = await _horizons_place(name, jd)
+    except (UpstreamError, OSError, asyncio.TimeoutError) as e:
+        if skybot_err is not None:
+            raise skybot_err from e
+        raise
+    if hor is not None:
+        out = _placed_result(hor, mjd, "jpl-horizons")
+        _place_mem.put(key, out)
+        return out
+    if skybot_err is not None:
+        raise skybot_err
+    raise catalogs.NotFound(f"could not place '{name}'")
 
 
 __all__ = ["Entry", "NameIndex", "entries_from_records", "get_index", "lookup", "norm", "parse_resolver", "place",

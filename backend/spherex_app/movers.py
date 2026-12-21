@@ -1,7 +1,7 @@
 """Moving-object detection on resampled SPHEREx frames: SkyBoT known objects, track linking, blind search."""
 from __future__ import annotations
 
-import asyncio, collections, json, logging, math, threading, time, uuid
+import asyncio, collections, datetime as dt, json, logging, math, re, threading, time, uuid
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -90,7 +90,8 @@ def _get_sources():
     except Exception as e: log.info("movers: sources module unavailable (%s)", e); return None  # noqa: BLE001
 
 def _sexa(s: str, hours: bool) -> float:
-    vals = [abs(float(x)) for x in s.replace(":", " ").split()] + [0.0, 0.0]
+    cleaned = s.replace(":", " ").replace("'", " ").replace('"', " ")
+    vals = [abs(float(x)) for x in cleaned.split()] + [0.0, 0.0]
     v = (vals[0] + vals[1] / 60.0 + vals[2] / 3600.0) * (15.0 if hours else 1.0)
     return -v if s.strip().startswith("-") else v
 
@@ -130,12 +131,92 @@ async def _skybot_fetch(ra: float, dec: float, radius: float, jd: float) -> str:
     return await archive.get_text(SKYBOT_URL, {"-ra": f"{ra:.5f}", "-dec": f"{dec:.5f}", "-rd": f"{radius:.4f}",
                                                "-ep": f"{jd:.4f}", "-mime": "json", "-output": "all", "-observer": "500"}, what="SkyBoT")
 
+_SBIDENT_NUM_RE = re.compile(r"^(\d+)\s+(.+)$")
+_COMET_PREFIX_RE = re.compile(r"^\d+[PDI](/|$)|^[CPDXI]/")
+
+def _jd_to_iso_utc(jd: float) -> str:
+    unix = (jd - 2440587.5) * 86400.0
+    return dt.datetime.fromtimestamp(unix, tz=dt.timezone.utc).strftime("%Y-%m-%d_%H:%M:%S")
+
+def _deg_to_hms_hyphen(ra_deg: float) -> str:
+    h_tot = (ra_deg % 360.0) / 15.0
+    h = int(h_tot); m_tot = (h_tot - h) * 60.0; m = int(m_tot); s = (m_tot - m) * 60.0
+    return f"{h:02d}-{m:02d}-{s:04.1f}"
+
+def _deg_to_dms_hyphen(dec_deg: float) -> str:
+    sign = "-" if dec_deg < 0 else "+"
+    a = abs(dec_deg); d = int(a); m_tot = (a - d) * 60.0; m = int(m_tot); s = (m_tot - m) * 60.0
+    return f"{sign}{d:02d}-{m:02d}-{s:04.1f}"
+
+def parse_sbident(text: str) -> list[dict]:
+    if not (text := (text or "").strip()): return []
+    try: data = json.loads(text)
+    except ValueError as e: raise ValueError(f"JPL SBIdent returned non-JSON: {text[:160]!r}") from e
+    if not isinstance(data, dict): raise ValueError("JPL SBIdent returned unexpected JSON")
+    if (msg := data.get("message")) and str(data.get("code", "")).startswith(("4", "5")):
+        raise ValueError(f"JPL SBIdent error: {msg}")
+    fields = data.get("fields_second") or data.get("fields_first") or []
+    rows = data.get("data_second_pass") if "data_second_pass" in data else (data.get("data_first_pass") or [])
+    if not fields or not rows: return []
+    idx = {f: i for i, f in enumerate(fields)}
+    def col(row, *names):
+        for n in names:
+            if (j := idx.get(n)) is not None and j < len(row): return row[j]
+        return None
+    out = []
+    for row in rows:
+        raw_name = str(col(row, "Object name") or "").strip()
+        ra_s, dec_s = col(row, "Astrometric RA (hh:mm:ss)"), col(row, "Astrometric Dec (dd mm'ss\")")
+        if not raw_name or not ra_s or not dec_s: continue
+        try: ra, dec = _sexa(str(ra_s), True), _sexa(str(dec_s), False)
+        except (ValueError, IndexError): continue
+        num, name = None, raw_name
+        if not _COMET_PREFIX_RE.match(raw_name) and (m := _SBIDENT_NUM_RE.match(raw_name)):
+            num, name = int(m.group(1)), m.group(2).strip()
+        dra_deg_s = finite_float(col(row, "RA rate (deg/s)"))
+        ddec_deg_s = finite_float(col(row, "Dec rate (deg/s)"))
+        # deg/s -> arcsec/h (3600 arcsec/deg * 3600 s/h)
+        dra = 0.0 if dra_deg_s is None else dra_deg_s * 12_960_000.0
+        ddec = 0.0 if ddec_deg_s is None else ddec_deg_s * 12_960_000.0
+        out.append({"number": num, "name": name, "class": "Comet" if _COMET_PREFIX_RE.match(raw_name) else None,
+                    "vmag": finite_float(col(row, "Visual magnitude (V)")), "ra": ra % 360.0, "dec": dec,
+                    "dra": dra, "ddec": ddec, "err_arcsec": None, "dg_au": None, "dh_au": None,
+                    "pos_au": None, "vel_au_d": None, "ref_epoch_jd": None})
+    return out
+
+async def _sbident_fetch(ra: float, dec: float, radius: float, jd: float) -> str:
+    hw = f"{min(max(radius, 0.01), 5.0):.4f}"
+    return await archive.get_text(
+        config.JPL_SBIDENT_URL,
+        {"mpc-code": "500", "obs-time": _jd_to_iso_utc(jd),
+         "fov-ra-center": _deg_to_hms_hyphen(ra), "fov-dec-center": _deg_to_dms_hyphen(dec),
+         "fov-ra-hwidth": hw, "fov-dec-hwidth": hw, "vmag-lim": "23",
+         "two-pass": "true", "suppress-first-pass": "true", "req-elem": "false"},
+        what="JPL SBIdent", timeout=config.JPL_SBIDENT_TIMEOUT_S, attempts=1)
+
+async def sbident_cone(ra: float, dec: float, radius: float, jd: float) -> list[dict]:
+    key = cache.key_hash("sbident-1", f"{ra:.4f}", f"{dec:.4f}", f"{radius:.3f}", f"{jd:.3f}")
+    if (hit := cache.get_json("sbident", key, ttl=SKYBOT_TTL_S)) is not None: return hit
+    objs = parse_sbident(await _sbident_fetch(ra, dec, radius, jd))
+    cache.put_json("sbident", key, objs)
+    return objs
+
 async def skybot_cone(ra: float, dec: float, radius: float, jd: float) -> list[dict]:
     key = cache.key_hash("skybot-4", f"{ra:.4f}", f"{dec:.4f}", f"{radius:.3f}", f"{jd:.3f}")
     if (hit := cache.get_json("skybot", key, ttl=SKYBOT_TTL_S)) is not None: return hit
     objs = parse_skybot(await _skybot_fetch(ra, dec, radius, jd))
     cache.put_json("skybot", key, objs)
     return objs
+
+async def known_cone_with_fallback(ra: float, dec: float, radius: float, jd: float) -> tuple[list[dict], str]:
+    try:
+        return await skybot_cone(ra, dec, radius, jd), "skybot"
+    except Exception as e:  # noqa: BLE001
+        log.warning("movers: SkyBoT failed (%s); falling back to JPL SBIdent", e)
+        try:
+            return await sbident_cone(ra, dec, radius, jd), "jpl-sbident"
+        except Exception as e2:  # noqa: BLE001
+            raise archive.UpstreamError(f"{e}; fallback {e2}") from e2
 
 def epoch_chunks(mjds: list[float], max_span: float = 2.0) -> list[list[int]]:
     chunks: list[list[int]] = []
@@ -222,15 +303,20 @@ async def known_objects(p: Params, sel: list, loader=None, max_objects: int = 15
     base = {"source": "skybot", "observer": "geocentre (500)"}
     if not sel: return {"objects": [], **base}
     fr = [(f.id, _mid_mjd(f)) for f in sel]
-    chunks, half_diag, sem, errors = epoch_chunks([m for _, m in fr]), p.fov * math.sqrt(2.0) / 2.0, asyncio.Semaphore(3), []
+    chunks, half_diag, sem, errors, used_sources = epoch_chunks([m for _, m in fr]), p.fov * math.sqrt(2.0) / 2.0, asyncio.Semaphore(3), [], set()
     async def query(idx: list[int]):
         mjds = [fr[i][1] for i in idx]; epoch = 0.5 * (min(mjds) + max(mjds))
         margin = min(max(80.0 * 0.5 * (max(mjds) - min(mjds)) * 24.0 / 3600.0, 0.02), 0.6)
         try:
-            async with sem: return epoch, await skybot_cone(p.ra, p.dec, half_diag + margin, epoch + 2400000.5)
+            async with sem:
+                rows, src = await known_cone_with_fallback(p.ra, p.dec, half_diag + margin, epoch + 2400000.5)
+                used_sources.add(src)
+                return epoch, rows
         except Exception as e: errors.append(str(e)[:200]); return None  # noqa: BLE001
     ok = [(c, r) for c, r in zip(chunks, await asyncio.gather(*(query(c) for c in chunks))) if r is not None]
     if not ok: return {"objects": [], **base, "error": errors[0] if errors else "no response"}
+    if used_sources == {"jpl-sbident"}: base["source"] = "jpl-sbident"
+    elif len(used_sources) > 1: base["source"] = "+".join(sorted(used_sources))
     objects = build_known([r for _, r in ok], [[fr[i] for i in c] for c, _ in ok], p.grid())
     truncated, objects, frames, stack_error = len(objects) > max_objects, objects[:max_objects], {}, None
     if objects:
@@ -245,7 +331,7 @@ async def known_objects(p: Params, sel: list, loader=None, max_objects: int = 15
     keys = ("name", "number", "class", "vmag", "rate_arcsec_h", "pa_deg", "err_arcsec", "positions", "stack")
     res = {"objects": [{k: o[k] for k in keys} for o in objects], **base}
     if truncated: res["note"] = f"showing the {max_objects} brightest objects"
-    if errors: res["warning"] = f"{len(errors)} SkyBoT epoch(s) failed: {errors[0]}"
+    if errors: res["warning"] = f"{len(errors)} known-object epoch(s) failed: {errors[0]}"
     if stack_error: res["stack_error"] = stack_error
     return res
 

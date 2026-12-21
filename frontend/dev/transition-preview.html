@@ -1,0 +1,476 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Space Maps · Sky Transition Preview (Warp vs Aperture)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500&family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root {
+  --ground: #05070B;
+  --text: #E9E6DF;
+  --text-2: rgba(233, 230, 223, 0.76);
+  --label: rgba(233, 230, 223, 0.56);
+  --ctl-border: rgba(233, 230, 223, 0.18);
+  --accent: #F2B84B;
+  --glass: rgba(8, 10, 16, 0.72);
+  --serif: 'Cormorant Garamond', Georgia, serif;
+  --sans: 'Inter', system-ui, -apple-system, sans-serif;
+  --mono: 'IBM Plex Mono', ui-monospace, Menlo, monospace;
+  --shadow: 0 1px 10px rgba(5, 7, 11, 0.85), 0 0 2px rgba(5, 7, 11, 0.9);
+}
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--ground); color: var(--text); font: 400 13.5px/1.45 var(--sans); overflow: hidden; -webkit-font-smoothing: antialiased; }
+button { font: inherit; color: inherit; }
+.root { position: fixed; inset: 0; overflow: hidden; background: var(--ground); }
+.layer { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+#sky-canvas { z-index: 0; cursor: crosshair; }
+#scene3d-canvas { z-index: 1; opacity: 0; pointer-events: none; transition: opacity 0.08s linear; }
+#scene3d-canvas.active { opacity: 1; pointer-events: auto; cursor: grab; }
+#transition-canvas { z-index: 10; pointer-events: none; }
+
+.header {
+  position: absolute; z-index: 14; top: 0; left: 0; right: 0;
+  display: flex; justify-content: space-between; align-items: flex-start; gap: 16px;
+  padding: clamp(14px, 2vw, 24px) clamp(16px, 3vw, 32px) 0;
+  pointer-events: none; text-shadow: var(--shadow);
+}
+.brand h1 { margin: 0; font: 500 28px/1 var(--serif); letter-spacing: 0.01em; }
+.brand p { margin: 4px 0 0; font: 400 12px/1.3 var(--mono); color: var(--text-2); }
+.phase-pill {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 6px 12px; border-radius: 999px;
+  background: var(--glass); border: 1px solid rgba(233, 230, 223, 0.14);
+  backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+  font: 400 11.5px/1 var(--mono); color: var(--text-2);
+}
+.phase-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 8px rgba(242, 184, 75, 0.7); }
+
+/* Left back button when in simulated 3D view */
+.rail {
+  position: absolute; z-index: 15; left: 14px; top: 50%; transform: translateY(-50%);
+  display: flex; flex-direction: column; gap: 6px; padding: 5px;
+  border-radius: 14px; background: var(--glass); border: 1px solid rgba(233, 230, 223, 0.14);
+  backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.45);
+}
+.rail[hidden] { display: none; }
+.rail-btn {
+  display: inline-flex; align-items: center; gap: 8px;
+  height: 38px; padding: 0 13px; border-radius: 9px;
+  border: 1px solid rgba(242, 184, 75, 0.4); background: rgba(242, 184, 75, 0.1);
+  color: var(--accent); cursor: pointer; font-weight: 500; font-size: 13px;
+  transition: background 0.14s, border-color 0.14s;
+}
+.rail-btn:hover { background: rgba(242, 184, 75, 0.2); border-color: var(--accent); }
+.rail-btn svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+/* Bottom preview dock */
+.dock {
+  position: absolute; z-index: 16; left: 16px; right: 16px; bottom: 18px;
+  display: flex; flex-direction: column; align-items: center; gap: 8px;
+  pointer-events: none;
+}
+.hint {
+  margin: 0; padding: 4px 12px; border-radius: 999px;
+  font-size: 12px; color: var(--text-2); text-shadow: var(--shadow);
+  text-align: center;
+}
+.bar {
+  pointer-events: auto;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 12px;
+  padding: 8px 12px; border-radius: 14px; max-width: min(920px, 100%);
+  background: var(--glass); border: 1px solid rgba(233, 230, 223, 0.13);
+  backdrop-filter: blur(14px) saturate(1.1); -webkit-backdrop-filter: blur(14px) saturate(1.1);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+}
+.seg {
+  display: inline-flex; align-items: center; padding: 3px; gap: 2px;
+  border-radius: 999px; background: rgba(233, 230, 223, 0.06);
+  border: 1px solid rgba(233, 230, 223, 0.12);
+}
+.seg button {
+  height: 30px; padding: 0 12px; border: 0; border-radius: 999px;
+  background: transparent; color: var(--text-2); font-size: 12.5px; font-weight: 500;
+  cursor: pointer; white-space: nowrap; transition: background 0.15s, color 0.15s;
+}
+.seg button:hover { color: var(--text); }
+.seg button[aria-pressed="true"] {
+  background: rgba(233, 230, 223, 0.15); color: var(--text);
+  box-shadow: inset 0 0 0 1px rgba(242, 184, 75, 0.45);
+}
+.seg kbd {
+  margin-left: 5px; font: 500 10px/1 var(--mono); opacity: 0.65;
+  padding: 1px 4px; border: 1px solid rgba(233, 230, 223, 0.22); border-radius: 3px;
+}
+.group-label {
+  font: 600 10px/1 var(--sans); letter-spacing: 0.1em; text-transform: uppercase;
+  color: var(--label); padding-left: 4px;
+}
+.btn {
+  height: 34px; padding: 0 12px; border-radius: 8px;
+  border: 1px solid var(--ctl-border); background: rgba(5, 7, 11, 0.42);
+  color: var(--text); cursor: pointer; font-size: 12.5px; font-weight: 500;
+  transition: border-color 0.15s, background 0.15s;
+}
+.btn:hover { border-color: rgba(233, 230, 223, 0.5); background: rgba(233, 230, 223, 0.08); }
+.btn.accent { border-color: rgba(242, 184, 75, 0.55); color: var(--accent); }
+.btn.accent:hover { background: rgba(242, 184, 75, 0.14); border-color: var(--accent); }
+.chk {
+  display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-2);
+  cursor: pointer; user-select: none; padding: 0 4px;
+}
+.chk input { accent-color: var(--accent); cursor: pointer; }
+.sep { width: 1px; height: 22px; background: rgba(233, 230, 223, 0.14); }
+</style>
+</head>
+<body>
+<div class="root">
+  <canvas id="sky-canvas" class="layer"></canvas>
+  <canvas id="scene3d-canvas" class="layer"></canvas>
+  <canvas id="transition-canvas" class="layer" hidden></canvas>
+
+  <header class="header">
+    <div class="brand">
+      <h1 id="view-title">Space Maps · Whole sky</h1>
+      <p id="view-sub">Click anywhere on the sky to enter 3D from that spot</p>
+    </div>
+    <div class="phase-pill">
+      <span class="phase-dot" id="phase-dot"></span>
+      <span id="phase-text">Whole sky · idle</span>
+    </div>
+  </header>
+
+  <nav id="rail" class="rail" hidden>
+    <button type="button" class="rail-btn" id="btn-back">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5"/><path d="m12 19-7-7 7-7"/></svg>
+      <span>Back to the whole sky</span>
+    </button>
+  </nav>
+
+  <div class="dock">
+    <p class="hint" id="hint">Click any star or preset to test entering 3D · Press 1 for Warp, 2 for Aperture, Backspace to return</p>
+    <div class="bar">
+      <span class="group-label">Style</span>
+      <div class="seg" role="group" aria-label="Transition style">
+        <button type="button" data-mode="warp" aria-pressed="true">Starlight Warp<kbd>1</kbd></button>
+        <button type="button" data-mode="aperture" aria-pressed="false">Aperture Focus Pull<kbd>2</kbd></button>
+      </div>
+
+      <span class="sep" aria-hidden="true"></span>
+      <span class="group-label">3D Load</span>
+      <div class="seg" role="group" aria-label="Simulated 3D load latency">
+        <button type="button" data-load="200" aria-pressed="false">Cached 0.2s</button>
+        <button type="button" data-load="1100" aria-pressed="true">Normal 1.1s</button>
+        <button type="button" data-load="3200" aria-pressed="false">Cold Gaia 3.2s</button>
+      </div>
+
+      <span class="sep" aria-hidden="true"></span>
+      <button type="button" class="btn accent" id="btn-orion">Orion Nebula</button>
+      <button type="button" class="btn" id="btn-gc">Galactic Centre</button>
+      <label class="chk"><input type="checkbox" id="chk-reduced">Reduced motion</label>
+    </div>
+  </div>
+</div>
+
+<script type="module">
+import { SkyTransition, bvToRgb } from '../js/blink/sky-transition.js';
+
+const $ = (id) => document.getElementById(id);
+const skyCanvas = $('sky-canvas');
+const s3dCanvas = $('scene3d-canvas');
+const trCanvas = $('transition-canvas');
+const skyCtx = skyCanvas.getContext('2d');
+const s3dCtx = s3dCanvas.getContext('2d');
+
+let mode = 'warp';
+let loadMs = 1100;
+let in3D = false;
+let busy = false;
+let lastTarget = { name: 'Orion Nebula', ra: '05h 35m 17s', dec: '−05° 23′ 28″', x: 0.34, y: 0.56 };
+let loadTimer = 0;
+
+const transition = new SkyTransition(trCanvas, {
+  reducedMotion: () => $('chk-reduced').checked,
+});
+
+// ---- Realistic Whole Sky canvas (Milky Way + real XHIP bright stars + presets) ----
+const mwImg = new Image();
+mwImg.src = '../data/milkyway.webp';
+let mwReady = false;
+mwImg.onload = () => { mwReady = true; };
+
+let catalogStars = [];
+fetch('../data/rewind-stars.json')
+  .then((r) => r.json())
+  .then((d) => {
+    catalogStars = Array.isArray(d?.stars) ? d.stars : [];
+    transition.seedCatalog(catalogStars);
+  })
+  .catch(() => {});
+
+const PRESETS = [
+  { name: 'Orion Nebula', ra: '05h 35m 17s', dec: '−05° 23′ 28″', x: 0.34, y: 0.56 },
+  { name: 'Galactic Centre', ra: '17h 45m 40s', dec: '−29° 00′ 28″', x: 0.68, y: 0.47 },
+  { name: 'North Ecliptic Pole', ra: '18h 00m 00s', dec: '+66° 33′ 36″', x: 0.52, y: 0.23 },
+  { name: "Barnard's Star", ra: '17h 57m 48s', dec: '+04° 41′ 36″', x: 0.76, y: 0.33 },
+];
+
+// Simulated 3D starfield (gentle floating parallax field representing scene3d.html)
+const stars3d = Array.from({ length: 420 }, (_, i) => {
+  const s = (i * 9301 + 49297) % 233280;
+  const r1 = s / 233280;
+  const r2 = ((s * 7 + 13) % 233280) / 233280;
+  const r3 = ((s * 17 + 71) % 233280) / 233280;
+  const col = bvToRgb(-0.2 + r3 * 1.7);
+  return {
+    x: (r1 - 0.5) * 2.2,
+    y: (r2 - 0.5) * 2.2,
+    z: 0.15 + r3 * 1.4,
+    size: 0.7 + Math.pow(1 - r3, 2.2) * 2.6,
+    col,
+  };
+});
+
+function resizeAll() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const w = Math.round(window.innerWidth * dpr);
+  const h = Math.round(window.innerHeight * dpr);
+  for (const c of [skyCanvas, s3dCanvas]) {
+    if (c.width !== w) c.width = w;
+    if (c.height !== h) c.height = h;
+  }
+}
+resizeAll();
+window.addEventListener('resize', resizeAll);
+
+function drawWholeSky(t) {
+  const c = skyCtx, w = skyCanvas.width, h = skyCanvas.height;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  c.fillStyle = '#05070B';
+  c.fillRect(0, 0, w, h);
+
+  if (mwReady) {
+    c.save();
+    c.globalAlpha = 0.78;
+    const scale = Math.max(w / mwImg.width, h / mwImg.height) * 1.06;
+    const dw = mwImg.width * scale, dh = mwImg.height * scale;
+    const ox = Math.sin(t * 0.04) * 18 * dpr;
+    c.drawImage(mwImg, (w - dw) * 0.5 + ox, (h - dh) * 0.5, dw, dh);
+    c.restore();
+  }
+
+  // Project a slice of real XHIP bright stars
+  if (catalogStars.length) {
+    for (let i = 0; i < Math.min(catalogStars.length, 900); i++) {
+      const row = catalogStars[i];
+      const ra = row[1], dec = row[2], vmag = row[7], bv = row[8];
+      const x = ((ra / 360 + 0.22 + Math.sin(t * 0.04) * 0.004) % 1) * w;
+      const y = (0.5 - dec / 180) * h;
+      const b = Math.max(0.15, Math.min(1, (5.2 - vmag) / 5.5));
+      const [r, g, bl] = bvToRgb(bv);
+      c.fillStyle = `rgba(${r},${g},${bl},${(0.35 + b * 0.65).toFixed(2)})`;
+      c.beginPath();
+      c.arc(x, y, (0.65 + b * 1.85) * dpr, 0, Math.PI * 2);
+      c.fill();
+    }
+  }
+
+  // Draw preset markers matching Space Maps style
+  c.save();
+  c.font = `500 ${Math.round(12 * dpr)}px Inter, system-ui, sans-serif`;
+  c.textBaseline = 'middle';
+  for (const p of PRESETS) {
+    const px = p.x * w, py = p.y * h;
+    c.strokeStyle = 'rgba(242,184,75,0.45)';
+    c.lineWidth = 1.4 * dpr;
+    c.beginPath();
+    c.arc(px, py, 7 * dpr, 0, Math.PI * 2);
+    c.stroke();
+    c.fillStyle = '#F2B84B';
+    c.beginPath();
+    c.arc(px, py, 2.5 * dpr, 0, Math.PI * 2);
+    c.fill();
+    c.shadowColor = 'rgba(5,7,11,0.95)';
+    c.shadowBlur = 6 * dpr;
+    c.fillStyle = '#E9E6DF';
+    c.fillText(p.name, px + 13 * dpr, py + 1);
+    c.shadowBlur = 0;
+  }
+  c.restore();
+}
+
+function draw3DScene(t) {
+  const c = s3dCtx, w = s3dCanvas.width, h = s3dCanvas.height;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  c.fillStyle = '#05070B';
+  c.fillRect(0, 0, w, h);
+
+  // Subtle 3D nebula glow
+  const rg = c.createRadialGradient(w * 0.5, h * 0.48, 0, w * 0.5, h * 0.48, Math.min(w, h) * 0.46);
+  rg.addColorStop(0, 'rgba(242, 184, 75, 0.08)');
+  rg.addColorStop(0.35, 'rgba(92, 134, 210, 0.09)');
+  rg.addColorStop(1, 'rgba(5, 7, 11, 0)');
+  c.fillStyle = rg;
+  c.fillRect(0, 0, w, h);
+
+  // Gentle 3D cone boundary circle (matching scene3d.js)
+  c.save();
+  c.strokeStyle = 'rgba(233,230,223,0.12)';
+  c.lineWidth = 1.2 * dpr;
+  c.setLineDash([5 * dpr, 7 * dpr]);
+  c.beginPath();
+  c.arc(w * 0.5, h * 0.5, Math.min(w, h) * 0.34, 0, Math.PI * 2);
+  c.stroke();
+  c.restore();
+
+  const swayX = Math.sin(t * 0.32) * 0.06;
+  const swayY = Math.cos(t * 0.24) * 0.04;
+  const focal = Math.min(w, h) * 0.52;
+
+  for (const s of stars3d) {
+    const px = w * 0.5 + ((s.x + swayX) / s.z) * focal;
+    const py = h * 0.5 + ((s.y + swayY) / s.z) * focal;
+    if (px < -10 || px > w + 10 || py < -10 || py > h + 10) continue;
+    const rad = Math.max(0.7, (s.size / s.z) * 0.65) * dpr;
+    const alpha = Math.min(1, 0.3 + 0.7 / (0.4 + s.z));
+    c.fillStyle = `rgba(${s.col[0]},${s.col[1]},${s.col[2]},${alpha.toFixed(2)})`;
+    c.beginPath();
+    c.arc(px, py, rad, 0, Math.PI * 2);
+    c.fill();
+  }
+}
+
+function updateChrome() {
+  $('view-title').textContent = in3D ? `Inside the patch · ${lastTarget.name}` : 'Space Maps · Whole sky';
+  $('view-sub').textContent = in3D
+    ? `${lastTarget.ra} · ${lastTarget.dec} · 3D Gaia cone (Whole sky stays cached underneath)`
+    : 'Click anywhere on the sky to enter 3D from that spot';
+  $('rail').hidden = !in3D;
+  s3dCanvas.classList.toggle('active', in3D);
+}
+
+function enter3D(originX, originY, target) {
+  if (busy || in3D) return;
+  busy = true;
+  clearTimeout(loadTimer);
+  lastTarget = { ...target, x: originX, y: originY };
+
+  transition.start({
+    mode,
+    direction: 'enter',
+    originX,
+    originY,
+    label: target.name || 'Entering 3D view',
+    sublabel: `${target.ra}  ${target.dec}  ·  loading Gaia cone`,
+    onCovered: () => {
+      // Underlying swap happens while transition canvas has 100% opaque coverage
+      loadTimer = setTimeout(() => {
+        in3D = true;
+        updateChrome();
+        transition.markReady();
+      }, loadMs);
+    },
+    onDone: () => {
+      busy = false;
+      updateChrome();
+    },
+  });
+}
+
+function leaveToWholeSky() {
+  if (busy || !in3D) return;
+  busy = true;
+  clearTimeout(loadTimer);
+
+  transition.start({
+    mode,
+    direction: 'leave',
+    originX: 0.5,
+    originY: 0.5,
+    label: 'Whole sky',
+    sublabel: 'Returning to cached sky',
+    onCovered: () => {
+      // Option 1: Whole Sky is ALREADY warm in memory — instant ready!
+      in3D = false;
+      updateChrome();
+      transition.markReady();
+    },
+    onDone: () => {
+      busy = false;
+      updateChrome();
+    },
+  });
+}
+
+// Click anywhere on Whole Sky to dive into 3D from that exact screen point
+skyCanvas.addEventListener('click', (e) => {
+  if (in3D || busy) return;
+  const r = skyCanvas.getBoundingClientRect();
+  const ox = (e.clientX - r.left) / r.width;
+  const oy = (e.clientY - r.top) / r.height;
+  // Snap to nearby preset if close
+  let hit = null;
+  for (const p of PRESETS) {
+    if (Math.hypot((p.x - ox) * r.width, (p.y - oy) * r.height) < 34) { hit = p; break; }
+  }
+  const raDeg = ((ox * 360) % 360).toFixed(2);
+  const decDeg = ((0.5 - oy) * 140).toFixed(2);
+  const target = hit || { name: 'Selected sky patch', ra: `RA ${raDeg}°`, dec: `Dec ${decDeg >= 0 ? '+' : ''}${decDeg}°` };
+  enter3D(ox, oy, target);
+});
+
+$('btn-back').addEventListener('click', leaveToWholeSky);
+$('btn-orion').addEventListener('click', () => {
+  const p = PRESETS[0];
+  if (in3D) leaveToWholeSky();
+  else enter3D(p.x, p.y, p);
+});
+$('btn-gc').addEventListener('click', () => {
+  const p = PRESETS[1];
+  if (in3D) leaveToWholeSky();
+  else enter3D(p.x, p.y, p);
+});
+
+function setMode(m) {
+  mode = m;
+  for (const b of document.querySelectorAll('[data-mode]')) {
+    b.setAttribute('aria-pressed', String(b.dataset.mode === m));
+  }
+}
+for (const b of document.querySelectorAll('[data-mode]')) {
+  b.addEventListener('click', () => setMode(b.dataset.mode));
+}
+for (const b of document.querySelectorAll('[data-load]')) {
+  b.addEventListener('click', () => {
+    loadMs = Number(b.dataset.load);
+    for (const o of document.querySelectorAll('[data-load]')) {
+      o.setAttribute('aria-pressed', String(o === b));
+    }
+  });
+}
+
+window.addEventListener('keydown', (e) => {
+  if (e.key === '1') setMode('warp');
+  else if (e.key === '2') setMode('aperture');
+  else if ((e.key === 'Backspace' || e.key === 'Escape') && in3D) leaveToWholeSky();
+});
+
+function loop(now) {
+  const t = now / 1000;
+  if (!in3D) drawWholeSky(t);
+  else draw3DScene(t);
+
+  const st = transition.active ? transition.state : null;
+  $('phase-text').textContent = st
+    ? `${st.mode} · ${st.direction} · ${st.phase} (${Math.round(st.cover * 100)}%)`
+    : `${in3D ? '3D view' : 'Whole sky'} · ${mode}`;
+  requestAnimationFrame(loop);
+}
+updateChrome();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

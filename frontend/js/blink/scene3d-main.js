@@ -12,6 +12,7 @@ import { layers as layerList, kinds as kindList, kindSpec, beyondKinds, imageCre
 import { kindsPhrase, countPhrase, capNotes, creditItems, datasetCounts, starCreditItem } from './scene3d-objects.js';
 import { fmtDistPc, fmtSpeedPc } from './scene3d-format.js';
 import { fmtRA, fmtDec, fmtDeg, separation } from './util.js';
+import { MSG_READY, MSG_BACK, MSG_PATCH, isEmbeddedWindow, postToParent } from './scene3d-bridge.js';
 
 const $ = (id) => document.getElementById(id), HELP_KEY = 'scene3d-help-seen', HUD_KEY = 'scene3d-hud-open', SNAP_KEY = 'scene3d-enter-snap';
 const LEAVE_FOV = 4, INTRO_WAIT_MS = 1500, SNAP_MAX_AGE_MS = 30000, HINT_IDLE_MS = 6000, MJD0 = 2400000.5, REF_EPOCH = 2026.0;
@@ -31,8 +32,15 @@ const width = Number.isFinite(num('width')) && num('width') > 0 && num('width') 
 let selIds = q.getAll('sel').map((s) => s.trim()).filter((s) => s && s.length <= 120).slice(0, 8), keep = selIds.length ? selIds.join(',') : undefined;
 let name = (q.get('name') || '').trim().slice(0, 80), plx = name && num('plx') > 0 ? num('plx') : null;
 const enter = num('enter') > 0 && num('enter') <= 60 ? num('enter') : null;
+const embedded = isEmbeddedWindow(window, location.search);
 const reduceMotion = () => !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 if (q.has('enter')) { q.delete('enter'); try { history.replaceState(null, '', `${location.pathname}?${q}`); } catch (_) {} }
+let parentNotified = false;
+function notifyParentReady(hasGaia = false, error = false) {
+  if (!embedded || parentNotified) return;
+  parentNotified = true;
+  postToParent({ type: MSG_READY, hasGaia: !!hasGaia, error: !!error });
+}
 
 let snap = null;
 if (enter) {
@@ -170,6 +178,7 @@ try {
 } catch (e) {
   showStatus(`The 3D view needs WebGL2. This browser could not start it: ${e.message} Try a current Chrome, Edge, Firefox or Safari.`, { error: true });
   $('gl').hidden = true; for (const id of ['btn-stars', 'btn-solar', 'btn-reset', 'btn-evidence', 'btn-layers']) $(id).disabled = true;
+  notifyParentReady(false, true);
 }
 
 const requerier = new Requerier({
@@ -323,7 +332,10 @@ function loadScene({ retarget = false } = {}) {
   if (ws) gaiaState = 'loading'; if (wl) localObjectsState = 'loading'; if (wm) smallObjectsState = 'loading';
   refreshStatus();
   if (!timer) timer = setInterval(refreshStatus, 1000);
-  if (ws) loadStars(gen, signal); if (wl) loadLocalObjects(gen, signal, retarget); if (wm) loadSmallObjects(gen, signal, retarget);
+  const sp = ws ? loadStars(gen, signal) : Promise.resolve();
+  const lp = wl ? loadLocalObjects(gen, signal, retarget) : Promise.resolve();
+  const mp = wm ? loadSmallObjects(gen, signal, retarget) : Promise.resolve();
+  return { stars: sp, local: lp, small: mp };
 }
 
 const searchPanel = $('search-panel'), searchBtn = $('btn-search'), searchIn = $('s3-q'), searchList = $('s3-q-list'), searchMsg = $('s3-q-msg'), searchClear = $('s3-q-clear');
@@ -523,7 +535,7 @@ const setHelpOpen = (open) => { help.hidden = !open; helpBtn.setAttribute('aria-
 try { hud.open = localStorage.getItem(HUD_KEY) === '1'; } catch (_) {}
 hud.addEventListener('toggle', () => { try { localStorage.setItem(HUD_KEY, hud.open ? '1' : '0'); } catch (_) {} });
 let seen = false; try { seen = localStorage.getItem(HELP_KEY) === '1'; } catch (_) {}
-const entering = document.documentElement.classList.contains('entering'); setHelpOpen(!(seen || !!(entering && enter && scene)));
+const entering = !embedded && document.documentElement.classList.contains('entering'); setHelpOpen(!(seen || embedded || !!(entering && enter && scene)));
 
 for (const [id, fn] of [
   ['btn-stars', () => scene?.setScene('stars')], ['btn-solar', () => scene?.setScene('solar')], ['btn-evidence', () => scene?.toggleEvidence()], ['btn-reset', () => scene?.resetView()],
@@ -558,12 +570,22 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyL' && !e.repeat) togglePanel('layers');
 });
 
-async function handOff(href) {
+async function handOff(href, kind = 'back') {
   if (leaving) return; leaving = true;
+  if (embedded) {
+    if (document.pointerLockElement) try { document.exitPointerLock?.(); } catch (_) {}
+    if (kind === 'patch') {
+      postToParent({ type: MSG_PATCH, ra, dec, name, plx, width, band });
+    } else {
+      postToParent({ type: MSG_BACK, ra, dec });
+    }
+    return;
+  }
   if (!scene || reduceMotion()) { location.href = href; return; }
   await scene.flatten(LEAVE_FOV); veil.classList.remove('lift', 'quick'); veil.classList.add('out'); setTimeout(() => { location.href = href; }, 350);
 }
-for (const a of [$('btn-frames'), $('btn-back')]) a.addEventListener('click', (e) => { if (e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) { e.preventDefault(); handOff(a.href); } });
+$('btn-back').addEventListener('click', (e) => { if (e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) { e.preventDefault(); handOff(e.currentTarget.href, 'back'); } });
+$('btn-frames').addEventListener('click', (e) => { if (e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) { e.preventDefault(); handOff(e.currentTarget.href, 'patch'); } });
 window.addEventListener('pageshow', (e) => { if (!e.persisted || !leaving) return; leaving = false; scene?.endFlatten(); veil.classList.remove('out'); veil.classList.add('lift', 'quick'); });
 
 const snapEl = $('enter-snap');
@@ -578,5 +600,17 @@ if (scene) {
     const helpLater = () => { if (scene.introActive || scene.ap || selState === 'pending') setTimeout(helpLater, 250); else if (!seen) setHelpOpen(true); };
     setTimeout(helpLater, INTRO_WAIT_MS);
   }
-  scene.start(); buildLayers(); loadContext(); loadScene();
+  scene.start(); buildLayers();
+  const ctxP = loadContext();
+  const { stars: starsP } = loadScene();
+  if (embedded) {
+    const delay = (ms) => new Promise((r) => setTimeout(r, ms));
+    Promise.all([
+      Promise.race([ctxP, delay(600)]),
+      Promise.race([starsP, delay(350)]),
+    ]).then(() => requestAnimationFrame(() => requestAnimationFrame(() => {
+      notifyParentReady(gaiaState === 'ok', false);
+      if (!seen) setTimeout(() => { if (!seen && !scene.userMoved && !scene.ap) setHelpOpen(true); }, 700);
+    })));
+  }
 }

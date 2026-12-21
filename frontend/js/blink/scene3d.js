@@ -36,7 +36,7 @@ const GROUP_RGB = [1, 0.92, 0.75], GROUP_PX_SIZE = 8, HOME_PX = 12, BB_GLOW_K = 
 const IMG_BLACK = 0.03, IMG_GAIN = 0.9, IMG_DARKEN = 0.95, IMG_VERTEX_FLOATS = 11, IMG_MASK_MAX = 64, IMG_MASK_REF_ORDER = 5;
 const IMG_MESH_GRID = 8, IMG_MESH_MARGIN = 4, IMG_MESH_INDICES = (IMG_MESH_GRID + 2 * IMG_MESH_MARGIN) ** 2 * 6, IMG_MESH_INNER = IMG_MESH_GRID ** 2 * 6;
 const NEB_K = 0.45, NEB_MAX = 0.9, NEB_DARK = 1.6, NEB_QUAD = 1.3, NEB_PX_MAX = 2e5, LOOK_TURN_S = 0.8, GAL_K = 3 * NEB_K, GAL_MAX = 3 * NEB_MAX, FLY_POINT_STOP_PC = 1, LENS_PX_MAX = 2e4;
-const WORLD_TRIPS = new Set(['star', 'galaxy', 'point']), NEB_MODE = { emission: 0, reflection: 1, planetary: 2, snr: 3, dark: 4 };
+const WORLD_TRIPS = new Set(['star', 'galaxy', 'point', 'world-object']), NEB_MODE = { emission: 0, reflection: 1, planetary: 2, snr: 3, dark: 4 };
 // the spacetime-curvature grid (spacetime.js): its saved on/off, colour, and the compact kinds whose card offers it
 const CURVE_KEY = 'blink.scene3d.curvature', CURVE_RGB = [0.45, 0.78, 1.0], CURVE_ALPHA = 0.5;
 const CURVE_KINDS = new Set(['star', 'sun', 'planet', 'moon', 'dwarf_planet', 'asteroid', 'comet', 'exoplanet', 'black_hole']);
@@ -232,6 +232,15 @@ export class Scene3D {
     if (this._planetTex) { for (const ent of this._planetTex.values()) { if (ent.tex && !this.lost) this.gl.deleteTexture(ent.tex); ent.img?.close?.(); } this._planetTex.clear(); }
   }
 
+  retargetCone(ra, dec, radius = this.target.radius) {
+    this.target = { ra, dec, radius };
+    const cone = linesToBuf(M.coneLines(ra, dec, radius, CONE_DIST), [1, 0.82, 0.55, 0.4]);
+    this._put('lineStars', cone.data, cone.n);
+    const cb = this._earthLive ? linesToBuf(M.coneLines(ra, dec, radius, 8), [1, 0.82, 0.55, 0.4]) : { data: new Float32Array(0), n: 0 };
+    this._put('coneSolar', cb.data, cb.n);
+    this._dirty();
+  }
+  lookAtRadec(ra, dec) { this._lookAt(M.radecToXyz(ra, dec, 1), null); }
   setContext(list) { this.ctx = list || []; this._rebuildStars(); }
   setGaia(payload) {
     if (!Array.isArray(payload?.rows)) return;
@@ -240,18 +249,20 @@ export class Scene3D {
     this.gaia = { rows: payload.rows, I, match: (c) => { const cu = M.radecToXyz(c.ra, c.dec, 1), r = payload.rows.find((row) => { const d = Math.hypot(row[I.x], row[I.y], row[I.z]) || 1; return (row[I.x] * cu[0] + row[I.y] * cu[1] + row[I.z] * cu[2]) / d >= cos2 && Math.abs(M.apparentMag(row[I.abs_g], d) - c.vmag) < 1.5; }); return r ? 'gdr3:' + r[I.id] : null; } };
     this._rebuildStars();
   }
-  setObjects(payload, { requery = false } = {}) {
-    const r = this.store.ingest(payload); this._dirty();
+  setObjects(payload, { requery = false, merge = false, retarget = false } = {}) {
+    const r = this.store.ingest(payload, { merge }); this._dirty();
     if (r.ok) {
-      const m = Number.isFinite(this.store.query?.mjd) ? this.store.query.mjd : null;
-      this.payloadMjd = m; this._movRecs = this.store.recs.filter((x) => x.mover); this._greySnap = Uint8Array.from(this._movRecs, (x) => +x.greyed);
+      const m = Number.isFinite(payload?.query?.mjd) ? payload.query.mjd : (Number.isFinite(this.store.query?.mjd) ? this.store.query.mjd : null);
+      const hasSmall = !!(payload?.kinds && ('asteroid' in payload.kinds || 'comet' in payload.kinds || 'dwarf_planet' in payload.kinds));
+      if (!merge || hasSmall || this.payloadMjd === null) this.payloadMjd = m;
+      this._movRecs = this.store.recs.filter((x) => x.mover); this._greySnap = Uint8Array.from(this._movRecs, (x) => +x.greyed);
       this._earthLive = this.store.placement('ss:earth')?.sysAu || null;
-      if (!requery && !this._objectsLoaded && m !== null) this.clock.setJd(m + 2400000.5, { source: 'query' });
+      if (!requery && !retarget && !this._objectsLoaded && m !== null) this.clock.setJd(m + 2400000.5, { source: 'query' });
       this._objectsLoaded = true; this._applyTime(true);
     }
     const { ra, dec, radius } = this.target, cb = this._earthLive ? linesToBuf(M.coneLines(ra, dec, radius, 8), [1, 0.82, 0.55, 0.4]) : { data: new Float32Array(0), n: 0 };
     this._put('coneSolar', cb.data, cb.n);
-    if (this.scene === 'solar' && !requery) this.cam = this._startCam('solar');
+    if (this.scene === 'solar' && !requery && !merge && !retarget) this.cam = this._startCam('solar');
     if (starSignature(this.store.stars) !== this._starSig) this._rebuildStars(); else this._refreshObjectBuffers();
     this._cardSig = ''; return r;
   }
@@ -296,6 +307,7 @@ export class Scene3D {
   get scene() { return this._inSun() ? 'solar' : 'stars'; }
   get fovDeg() { return this.fov; }
   get userMoved() { return this._userMoved; }
+  resetUserMoved() { this._userMoved = false; }
   setLayer(id, on) {
     if (!(id in this.layers)) return;
     this.layers[id] = !!on; saveLayers(this.layers); this._dirty(true);
@@ -425,6 +437,7 @@ export class Scene3D {
   _key(e, down) {
     const code = e.code; if (!down) { this.keys.delete(code); return; }
     if (e.metaKey || e.ctrlKey || e.altKey || this._outro) return;
+    if (e.target?.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName || '')) return;
     this._takeOver();
     if ((code === 'Space' || code === 'Enter') && e.target?.closest?.('[data-own-keys]')) return;
     if (MOVE_KEYS.has(code)) { this._userMoved = true; this.keys.add(code); this.ap = null; e.preventDefault(); return; }
@@ -438,22 +451,24 @@ export class Scene3D {
   _lock() { try { this.canvas.requestPointerLock?.()?.catch?.(() => {}); } catch {} }
   _lockChange() { this.locked = document.pointerLockElement === this.canvas; this.canvas.classList.toggle('locked', this.locked); this.hover = null; }
   _pdown(e) {
-    if (this._outro) return; this._takeOver(); this._userMoved = true;
+    if (this._outro) return;
     if (e.pointerType === 'touch') { const p = this._rel(e); this.touch.set(e.pointerId, { x: p.x, y: p.y, moved: 0 }); this.pinch = null; try { this.canvas.setPointerCapture(e.pointerId); } catch {} return; }
     if (e.button !== 0 || this.locked) return;
+    this._takeOver(); this._userMoved = true;
     const p = this._rel(e), hit = this._pickAt(p.x, p.y, PICK_PX); if (hit) this._select(hit); else this._lock();
   }
   _pmove(e) {
     if (e.pointerType !== 'touch') { if (!this.locked) this.hover = this._rel(e); return; }
     const t = this.touch.get(e.pointerId); if (!t) return;
     const p = this._rel(e), dx = p.x - t.x, dy = p.y - t.y; t.x = p.x; t.y = p.y; t.moved += Math.hypot(dx, dy);
+    if (t.moved >= 8 || this.touch.size >= 2) { this._takeOver(); this._userMoved = true; }
     if (this.touch.size === 1) this._look(dx, dy);
     else if (this.touch.size === 2) { const [a, b] = [...this.touch.values()], d = Math.hypot(a.x - b.x, a.y - b.y); if (this.pinch !== null) this._dolly((d - this.pinch) * 0.02); this.pinch = d; }
   }
   _pup(e) {
     if (e.pointerType !== 'touch') return;
     const t = this.touch.get(e.pointerId); this.touch.delete(e.pointerId); this.pinch = null;
-    if (t && t.moved < 8 && this.touch.size === 0) { const hit = this._pickAt(t.x, t.y, PICK_PX); if (hit) this._select(hit); else { this.sel = null; this._cardSig = ''; } }
+    if (t && t.moved < 8 && this.touch.size === 0) { const hit = this._pickAt(t.x, t.y, PICK_PX); if (hit) { this._takeOver(); this._userMoved = true; this._select(hit); } else { this.sel = null; this._cardSig = ''; } }
   }
   _look(dx, dy) { const c = this.cam; if (!c || this.ap) return; const s = this.fov * D2R * 0.008; c.yaw -= dx * s; c.pitch = clamp(c.pitch - dy * s, -1.5, 1.5); }
   _dolly(a) { const c = this.cam, f = M.dirFromYawPitch(c.yaw, c.pitch), s = a * this._cruise(); for (let i = 0; i < 3; i++) c.pos[i] += f[i] * s; }
@@ -543,6 +558,13 @@ export class Scene3D {
   }
   _goStar(sel, then) { const t = this._resolve(sel); if (t?.type === 'star') this._startAp('star', F.worldPc(this.cam), t.pc, arrivalDistance(t.rAu) / AU_PER_PC, { sel, then }); }
   _flyTo(sel) { const t = this._resolve(sel); if (t?.type === 'object' && this._inHost(t.host)) this._startAp('object', this.cam.pos.slice(), t.pos, arrivalDistance(t.rAu), { sel, host: t.host, unitsPerPc: AU_PER_PC }); }
+  _flyWorldSolar(sel) {
+    const t = this._resolve(sel);
+    if (t?.type !== 'object' || t.host !== SUN_HOST.key) return false;
+    this.cam.disarm = null;
+    this._startAp('world-object', F.worldPc(this.cam), [t.pos[0] / AU_PER_PC, t.pos[1] / AU_PER_PC, t.pos[2] / AU_PER_PC], arrivalDistance(t.rAu) / AU_PER_PC, { sel, host: SUN_HOST.key });
+    return true;
+  }
   _lookAt(dir, sel) {
     this._takeOver();
     const cam = this.cam, to = M.yawPitchFromDir(dir), instant = !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -555,7 +577,9 @@ export class Scene3D {
     const ap = this.ap, cam = this.cam; if (!ap) return; if (ap.type === 'look') { this._stepLook(dt); return; }
     const world = WORLD_TRIPS.has(ap.type); if (!world && !this._inHost(ap.host)) { this.ap = null; return; }
     const t = ap.type === 'point' ? { type: 'galaxy', stopPc: len3(sub3(ap.plan.pc, ap.plan.lookAtPc)) } : this._resolve(ap.sel); if (!t) { this.ap = null; return; }
-    if (ap.type === 'galaxy') ap.obj.retarget(t.pc); else if (ap.type !== 'star' && ap.type !== 'point') ap.obj.retarget(t.pos);
+    if (ap.type === 'galaxy') ap.obj.retarget(t.pc);
+    else if (ap.type === 'world-object') { if (t.type !== 'object' || t.host !== SUN_HOST.key) { this.ap = null; return; } ap.obj.retarget([t.pos[0] / AU_PER_PC, t.pos[1] / AU_PER_PC, t.pos[2] / AU_PER_PC]); }
+    else if (ap.type !== 'star' && ap.type !== 'point') ap.obj.retarget(t.pos);
     const r = ap.obj.step(dt);
     if (ap.type === 'point') { const to = sub3(ap.plan.lookAtPc, r.pos), L = len3(to); if (L > 0) r.dir = slerp(r.dir, [to[0] / L, to[1] / L, to[2] / L], ease(ap.obj.s)); }
     cam.pos = world ? (cam.frame === 'system' ? F.toSystemPos(r.pos, cam.host.pc) : r.pos.map((v) => v * F.unitsPerPc(cam))) : r.pos.slice();
@@ -1125,29 +1149,59 @@ export class Scene3D {
    * where it is drawn. A record not drawn in this frame (an exoplanet, a black hole in a binary) selects its host star, whose card lists it.
    * Returns what was selected ('star' | 'object' | 'solar' | 'host'), or null when none of the ids is loaded yet.
    */
-  selectTarget(ids, { go = true, waitSolar = false } = {}) {
-    const fly = (sel) => { if (go && !this._userMoved) this._go(sel); };
+  /** Non-mutating check: whether one of `ids` is loaded and selectable (used to offer a Go button after user takeover). */
+  hasTarget(ids, { waitSolar = false } = {}) {
+    for (const id of ids || []) {
+      const key = this._alias.get(id) || (this._keyIdx.has(id) ? id : null);
+      if (key === SUN_HOST.key || this.store.get(id)?.kind === 'sun') return this.hasSolar || !waitSolar;
+      if (key && this._starIdx(key) >= 0) return true;
+      const o = this.store.get(id);
+      if (!o) continue;
+      const spec = kindSpec(o.kind), layerOff = !!(spec?.layer && this.layers[spec.layer] === false);
+      if (o.host === SUN_HOST.key) { if (this.hasSolar && !layerOff) return true; continue; }
+      if (!layerOff) return true;
+      const hk = o.host ? this.store.resolveHost(o.host) : null;
+      if (hk && this._starIdx(hk) >= 0) return true;
+    }
+    return false;
+  }
+  selectTarget(ids, { go = true, waitSolar = false, force = false, flyThrough = false } = {}) {
+    const canGo = go && (force || !this._userMoved);
+    const fly = (sel) => { if (canGo) this._go(sel); };
+    const farFromSun = () => !this._inSun() && len3(F.worldPc(this.cam)) > F.ENTER_PC;
     for (const id of ids || []) {
       const key = this._alias.get(id) || (this._keyIdx.has(id) ? id : null);
       if (key === SUN_HOST.key || this.store.get(id)?.kind === 'sun') {
         if (this.hasSolar) {
+          if (this._inSun() || (flyThrough && canGo && farFromSun())) {
+            this.cam.disarm = null; this._select(this._starSel(0)); fly(this.sel); return 'solar';
+          }
           this._setScene('solar');
           if (this.scene === 'solar') { this._select(this._starSel(0)); fly(this.sel); return 'solar'; }
         }
         if (waitSolar) return null;
-        this._select(this._starSel(0)); return 'star';
+        this._select(this._starSel(0)); if (flyThrough) fly(this.sel); return 'star';
       }
       if (key) { const i = this._starIdx(key); if (i >= 0) { this._select(this._starSel(i)); fly(this.sel); return 'star'; } }
       const o = this.store.get(id);
       if (!o) continue;
-      const sel = { kind: o.kind, id };
-      if (this._planFor(sel).type === 'solar-scene') {
+      const sel = { kind: o.kind, id }, spec = kindSpec(o.kind), layerOff = !!(spec?.layer && this.layers[spec.layer] === false);
+      const plan = this._planFor(sel);
+      if (plan.type === 'solar-scene') {
+        if (!this.hasSolar || layerOff) continue;
+        if (flyThrough && canGo && farFromSun()) {
+          if (this._flyWorldSolar(sel)) { this._select(sel); return 'solar'; }
+        }
         this._setScene('solar');
         if (this.scene !== 'solar') continue;
         this._refreshVisible();
         if (this._valid(sel)) { this._select(sel); fly(sel); return 'solar'; }
         continue;
       }
+      if (flyThrough && canGo && !layerOff && (plan.type === 'fly-galaxy' || plan.type === 'fly-point' || plan.type === 'look' || (plan.type === 'via-host' && this._starIdx(plan.hostId) >= 0))) {
+        this._select(sel); this._go(sel); return 'object';
+      }
+      if (force && !flyThrough && this.scene === 'solar' && o.host !== SUN_HOST.key) this._setScene('stars');
       this._visSig = ''; this._refreshVisible();
       if (this._valid(sel)) { this._select(sel); fly(sel); return 'object'; }
       const hk = o.host ? this.store.resolveHost(o.host) : null, hi = hk ? this._starIdx(hk) : -1;

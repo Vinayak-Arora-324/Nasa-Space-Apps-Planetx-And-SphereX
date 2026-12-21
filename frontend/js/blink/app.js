@@ -6,6 +6,8 @@ import { SearchJob, loadCoverage } from './movers.js';
 import { Rewind, RewindPanel, defaultEarthPlace, defaultEarthWhen } from './rewind.js';
 import { MONTHS } from './skytime.js';
 import { WindowIntro, shouldRunIntro } from './window-intro.js';
+import { SkyTransition, readStoredMode, normalizeMode, STORAGE_KEY as TRANSITION_KEY } from './sky-transition.js';
+import { MSG_READY, MSG_BACK, MSG_PATCH, buildScene3dUrl, parseBridgeMessage, safeReturnFov } from './scene3d-bridge.js';
 import { TimeSlider, fmtTaken, fmtAgo, fmtSpan, fmtVisit } from './timeslider.js';
 import { resolve, searchLocal, searchRemote, searchPlace } from '../api.js';
 import { SearchController, resultSub, selectParams } from './search-box.js';
@@ -15,7 +17,7 @@ import { clamp, smooth, wrap360, separation, parseRA, parseDec, fmtRA, fmtDec, f
 
 const $ = (id) => document.getElementById(id), DEFAULTS = { width: 0.5, band: 2, layer: 'model', mode: 'video' };
 const START = { ra: 285, dec: -8, fov: window.innerHeight > window.innerWidth * 1.2 ? 55 : 85 };
-const IGNORE_MS = 1500, DRIFT_DEG_S = 1.1, MIN_FOV = 4, LOOK_FOV = 12, DRAG_PX = 6, VEIL_OUT_MS = 350, SNAP_KEY = 'scene3d-enter-snap', SKY_WAIT_MS = 3000, SKY_SHOWN = 0.85, WIDE_NOTE = 1, REF_EPOCH = 2026.0;
+const IGNORE_MS = 1500, DRIFT_DEG_S = 1.1, MIN_FOV = 4, LOOK_FOV = 45, DRAG_PX = 6, WIDE_NOTE = 1, REF_EPOCH = 2026.0;
 const HINT = 'Drag to look around · scroll to zoom · click a spot to fly into it in 3D', HINT_MIN = 'As close as the all-sky map goes · click a spot to fly into it in 3D';
 const HINT_EARTH = 'Drag to look around · click a planet or nebula · double-click the sky for 3D', HINT_ERA = 'Drag to look around · click an object for its card · scroll to zoom';
 const PRESETS = [
@@ -41,8 +43,12 @@ function rawNote(list, total) {
   const t = parts.join(', '); return `${LAYER_RO.model} · ${t.length > 32 ? `${list.length} of ${total} frames` : `${list.length === 1 ? 'frame' : 'frames'} ${t} of ${total}`} still raw`;
 }
 
-const S = { view: 'sphere', ...DEFAULTS, target: null, pending: null, uiVisible: false, uiReady: false, full: false, panelAtDown: false, drifting: false, flyMix: 0, fading: false, readyFade: 0, readyTarget: 0, readyDur: 0.8, committed: true, cursor: null, hoverPos: null, dragging: false, hips: 'none', coverage: [], job: null, to3d: false };
-const root = $('root'), hintEl = $('hint'), ui = $('ui'), stage = $('stage'), overlay = $('overlay'), patchCanvas = $('patch'), aladinEl = $('aladin'), octx = overlay.getContext('2d'), sphere = new Sphere(aladinEl);
+const S = { view: 'sphere', ...DEFAULTS, target: null, pending: null, uiVisible: false, uiReady: false, full: false, panelAtDown: false, drifting: false, flyMix: 0, fading: false, readyFade: 0, readyTarget: 0, readyDur: 0.8, committed: true, cursor: null, hoverPos: null, dragging: false, hips: 'none', coverage: [], job: null, to3d: false, in3d: false, leaving3d: false, ready3d: false, pushed3d: false, suppressPop: false, last3d: null };
+const root = $('root'), hintEl = $('hint'), ui = $('ui'), stage = $('stage'), overlay = $('overlay'), patchCanvas = $('patch'), aladinEl = $('aladin'), scene3dHost = $('scene3d-host'), octx = overlay.getContext('2d'), sphere = new Sphere(aladinEl);
+let scene3dFrame = null;
+const transition = new SkyTransition($('transition-canvas'), { reducedMotion: reduceMotion });
+let transitionMode = readStoredMode(location.search, typeof localStorage !== 'undefined' ? localStorage : null);
+const setTransition = (m) => { transitionMode = normalizeMode(m); try { localStorage.setItem(TRANSITION_KEY, transitionMode); } catch (_) { /* storage */ } return transitionMode; };
 const patch = new PatchView(patchCanvas, $('hover'), { onUpdate: onSessionUpdate, onFrameIndex, onFramesChanged: () => scheduleStrip(), onCursor: (sky) => { S.cursor = sky; }, onRecentre: (ra, dec) => openFade(ra, dec), onLeave: () => leaveToSphere(), onPickMover: (k) => pickMover(k), uiVisible: () => S.uiVisible, clickAllowed: () => !S.panelAtDown, onMovers: () => renderMovers() });
 const fly = new FlyController((st) => { sphere.setCamera(st.ra, st.dec, st.fov); if (st.rot !== undefined) sphere.setRotation(st.rot); if (!S.to3d) S.flyMix = st.kind === 'leave' ? st.oldMix : st.kind === 'fly' ? (S.committed ? st.newMix : st.oldMix) : S.flyMix; });
 let rwPanel = null, loadStart = performance.now(), openPanel = null, nameDirty = false, tap = null, down = null, markersCache = null, lastAria = '', statusMode = '';
@@ -139,6 +145,7 @@ const endTap = (e) => { const t = tap; tap = null; if (t && e.pointerId === t.id
 window.addEventListener('pointerup', endTap, true); window.addEventListener('pointercancel', endTap, true);
 window.addEventListener('wheel', (e) => { if (!onControls(e.target)) lookingAround(); }, { capture: true, passive: true });
 window.addEventListener('keydown', (e) => {
+  if (S.in3d || S.to3d || S.leaving3d) return;
   if (e.key !== 'Escape' || e.metaKey || e.ctrlKey || e.altKey) return;
   e.preventDefault(); e.stopPropagation();
   if (!qList.hidden) { closeSuggest(); qIn.focus(); return; }
@@ -171,10 +178,11 @@ aladinEl.addEventListener('pointermove', (e) => { const r = aladinEl.getBounding
 aladinEl.addEventListener('pointerleave', () => { S.hoverPos = null; aladinEl.style.cursor = ''; });
 window.addEventListener('pointerup', (e) => {
   S.dragging = false; const d = down; down = null;
-  if (!d || d.hidden || S.view !== 'sphere' || fly.active || rewind.active || (e.target !== aladinEl && !aladinEl.contains(e.target)) || Math.hypot(e.clientX - d.x, e.clientY - d.y) >= 6) return;
+  if (!d || d.hidden || S.view !== 'sphere' || fly.active || rewind.active || S.in3d || S.to3d || S.leaving3d || (e.target !== aladinEl && !aladinEl.contains(e.target)) || Math.hypot(e.clientX - d.x, e.clientY - d.y) >= 6) return;
   const r = aladinEl.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, w = sphere.screen2world(x, y);
+  const origin = { x: r.width > 0 ? x / r.width : 0.5, y: r.height > 0 ? y / r.height : 0.5 };
   let hit = null, bd = 22; for (const m of allMarkers()) { const q = sphere.world2screen(m.ra, m.dec); if (q) { const dd = Math.hypot(q.x - x, q.y - y); if (dd < bd) { bd = dd; hit = m; } } }
-  if (hit) flyTo3D(hit.ra, hit.dec, hit.label, namedOf(hit)); else if (w) flyTo3D(w.ra, w.dec);
+  if (hit) flyTo3D(hit.ra, hit.dec, hit.label, namedOf(hit), [], origin); else if (w) flyTo3D(w.ra, w.dec, '', null, [], origin);
 }, true);
 window.addEventListener('pointercancel', () => { S.dragging = false; down = null; }, true);
 
@@ -218,33 +226,149 @@ function drawMarkers(ctx, W, H) {
 
 const setView = (v) => { S.view = v; root.classList.toggle('in-patch', v === 'patch'); $('sphere-dock').hidden = v !== 'sphere'; $('play-dock').hidden = $('link-analysis').hidden = v !== 'patch'; updateReadouts(true); urlSync(); };
 const fillCoords = (ra, dec, name) => { $('in-ra').value = fmtDeg(ra); $('in-dec').value = fmtDeg(dec); $('in-name').value = name || ''; nameDirty = false; $('in-ra').removeAttribute('aria-invalid'); $('in-dec').removeAttribute('aria-invalid'); $('coord-error').textContent = ''; };
-function scene3dUrl(ra, dec, named, sel = []) {
-  const p = new URLSearchParams({ ra: fmtDeg(ra), dec: fmtDeg(dec) });
-  if (S.width !== DEFAULTS.width) p.set('width', String(S.width)); if (S.band !== DEFAULTS.band) p.set('band', String(S.band));
-  if (named?.name) { p.set('name', named.name); if (named.plx) p.set('plx', String(named.plx)); }
-  for (const id of sel) p.append('sel', id);   // a searched object: the 3D page selects the first of these it has (section 24.5)
-  return `scene3d.html?${p}`;
+function scene3dUrl(ra, dec, named, sel = [], { embedded = false } = {}) {
+  return buildScene3dUrl(
+    { ra, dec, width: S.width, band: S.band, defaultWidth: DEFAULTS.width, defaultBand: DEFAULTS.band, named, sel },
+    { embedded },
+  );
 }
-async function skyShown(maxMs) { const t0 = performance.now(); for (;;) { if (await sphere.loaded() >= SKY_SHOWN) return true; if (performance.now() - t0 > maxMs) return false; await new Promise((r) => setTimeout(r, 200)); } }
-function enter3D(url, fov, snap = false) {
-  if (reduceMotion() || !(fov > 0)) { location.href = url; return; }
-  const veil = $('veil'); veil.classList.remove('lift', 'quick'); veil.classList.add('out');
-  Promise.all([snap ? Promise.race([sphere.snapshot(), new Promise((r) => setTimeout(r, 900))]) : null, new Promise((r) => setTimeout(r, VEIL_OUT_MS))]).then(([s]) => {
-    try { if (s?.img) sessionStorage.setItem(SNAP_KEY, JSON.stringify({ ...s, fov, t: Date.now() })); else sessionStorage.removeItem(SNAP_KEY); } catch (_) { /* storage */ }
-    location.href = `${url}&enter=${+fov.toFixed(4)}`;
+function originForSky(ra, dec, origin) {
+  if (origin && Number.isFinite(origin.x) && Number.isFinite(origin.y)) return origin;
+  const q = sphere.ok ? sphere.world2screen(ra, dec) : null;
+  const cw = aladinEl.clientWidth || window.innerWidth || 1, ch = aladinEl.clientHeight || window.innerHeight || 1;
+  if (q && q.x >= 0 && q.x <= cw && q.y >= 0 && q.y <= ch) return { x: q.x / cw, y: q.y / ch };
+  return { x: 0.5, y: 0.5 };
+}
+async function flyTo3D(ra, dec, name, named = null, sel = [], origin = null) {
+  if (S.to3d || S.in3d || S.leaving3d) return;
+  if (intro.active) intro.finish();
+  const to = { ra: wrap360(ra), dec: clamp(dec, -89.99, 89.99) };
+  const fromCam = rewind.active && rewind.centreRaDec()
+    ? { ...rewind.centreRaDec(), fov: sphere.readCamera().fov }
+    : sphere.readCamera();
+  const pt = originForSky(to.ra, to.dec, origin);
+  setFull(false); closeSuggest(); S.drifting = false; S.to3d = true; S.ready3d = false;
+  root.classList.add('flying'); syncVantage();
+
+  const namedObj = named || (name ? { name } : null);
+  const embedUrl = scene3dUrl(to.ra, to.dec, namedObj, sel, { embedded: true });
+  const publicUrl = scene3dUrl(to.ra, to.dec, namedObj, sel, { embedded: false });
+  S.last3d = { ra: to.ra, dec: to.dec, prevFov: fromCam.fov, prevHref: location.href };
+
+  // Mount a fresh iframe (avoids session-history pollution from mutating .src)
+  // in parallel with the Starlight Warp animation, keeping Aladin alive underneath.
+  if (scene3dFrame) { scene3dFrame.remove(); scene3dFrame = null; }
+  const frame = document.createElement('iframe');
+  frame.id = 'scene3d-frame';
+  frame.className = 'layer scene3d-frame';
+  frame.title = '3D sky fly-through';
+  frame.allow = 'fullscreen';
+  frame.src = embedUrl;
+  frame.addEventListener('error', () => { S.ready3d = true; if (S.in3d) transition.markReady(); });
+  scene3dFrame = frame;
+  scene3dHost.hidden = false;
+  scene3dHost.replaceChildren(frame);
+
+  await transition.start({
+    mode: transitionMode,
+    direction: 'enter',
+    originX: pt.x,
+    originY: pt.y,
+    label: name || 'Entering 3D view',
+    sublabel: `${fmtRA(to.ra)}  ${fmtDec(to.dec)}`,
+    onCovered: () => {
+      S.in3d = true;
+      root.classList.add('in-3d');
+      try { history.pushState({ spaceMaps3d: true, ra: to.ra, dec: to.dec }, '', publicUrl); S.pushed3d = true; } catch (_) { S.pushed3d = false; }
+      if (S.ready3d) transition.markReady();
+    },
+    onDone: () => {
+      S.to3d = false;
+      root.classList.remove('flying');
+      syncVantage();
+      try { scene3dFrame?.contentWindow?.focus(); } catch (_) { /* ignore */ }
+    },
   });
 }
-async function flyTo3D(ra, dec, name, named = null, sel = []) {
-  if (S.to3d) return;
-  const from = rewind.active && rewind.centreRaDec()
-    ? { ...rewind.centreRaDec(), inPatch: false }
-    : { ...sphere.readCamera(), rot: sphere.rot || 0, inPatch: false };
-  if (rewind.active) { rewind.exitNow(); if (from.rot) sphere.setRotation(from.rot); }
-  setFull(false); closeSuggest(); S.drifting = false; S.to3d = true; root.classList.add('flying'); syncVantage();
-  const to = { ra: wrap360(ra), dec: clamp(dec, -89.99, 89.99), width: MIN_FOV };
-  if (await fly.fly(from, to)) return enter3D(scene3dUrl(to.ra, to.dec, named || (name ? { name } : null), sel), to.width, await skyShown(SKY_WAIT_MS));
-  S.to3d = false; root.classList.remove('flying'); syncVantage();
+async function close3D({ ra = null, dec = null, openPatch = null, fromPopstate = false } = {}) {
+  if (!S.in3d || S.leaving3d) return;
+  S.leaving3d = true; S.to3d = false;
+  root.classList.add('flying'); syncVantage();
+
+  const targetRa = ra !== null ? wrap360(ra) : (S.last3d?.ra ?? sphere.cam.ra);
+  const targetDec = dec !== null ? clamp(dec, -89.99, 89.99) : (S.last3d?.dec ?? sphere.cam.dec);
+  const label = openPatch ? (openPatch.name || 'Opening patch') : 'Whole sky';
+  const sublabel = `${fmtRA(targetRa)}  ${fmtDec(targetDec)}`;
+
+  await transition.start({
+    mode: transitionMode,
+    direction: 'leave',
+    originX: 0.5,
+    originY: 0.5,
+    label,
+    sublabel,
+    onCovered: () => {
+      // Remove the 3D iframe node cleanly to free WebGL2 + Gaia memory with zero history side-effects.
+      if (scene3dFrame) { scene3dFrame.remove(); scene3dFrame = null; }
+      scene3dHost.hidden = true;
+      S.in3d = false; S.ready3d = false;
+      root.classList.remove('in-3d');
+
+      if (!fromPopstate && S.pushed3d) {
+        S.pushed3d = false;
+        if (openPatch) {
+          try { history.replaceState(null, '', S.last3d?.prevHref || './'); } catch (_) { /* ignore */ }
+        } else {
+          S.suppressPop = true;
+          try { history.back(); } catch (_) { S.suppressPop = false; }
+        }
+      } else {
+        S.pushed3d = false;
+      }
+
+      if (openPatch) {
+        if (openPatch.width !== null) { S.width = openPatch.width; $('in-width').value = String(S.width); $('width-note').hidden = S.width < WIDE_NOTE; }
+        if (openPatch.band !== null) { S.band = openPatch.band; sphere.setBand(S.band); }
+        syncChips();
+        if (rewind.active) rewind.exitNow();
+        openFade(openPatch.ra, openPatch.dec, openPatch.name, { named: openPatch.plx ? { name: openPatch.name, plx: openPatch.plx } : null });
+      } else {
+        if (rewind.active) rewind.exitNow();
+        if (S.view === 'patch') { S.pending?.abort(); S.pending = null; patch.deactivate(); S.flyMix = 0; S.target = null; setView('sphere'); }
+        // Keep Aladin at a wide cached FoV so returning never stalls on high-order grey tiles.
+        const retFov = safeReturnFov(S.last3d?.prevFov, START.fov);
+        sphere.setRotation(0);
+        sphere.setCamera(targetRa, targetDec, retFov);
+        syncVantage(); updateReadouts(true);
+      }
+
+      // Aladin is already mounted & warm — release the transition immediately!
+      transition.markReady();
+    },
+    onDone: () => {
+      S.leaving3d = false;
+      root.classList.remove('flying');
+      syncVantage();
+      try { window.focus(); } catch (_) { /* ignore */ }
+    },
+  });
 }
+window.addEventListener('message', (e) => {
+  const msg = parseBridgeMessage(e, location.origin, scene3dFrame?.contentWindow);
+  if (!msg) return;
+  if (msg.type === MSG_READY) {
+    S.ready3d = true;
+    if (S.in3d) transition.markReady();
+  } else if (msg.type === MSG_BACK) {
+    close3D({ ra: msg.ra, dec: msg.dec, fromPopstate: false });
+  } else if (msg.type === MSG_PATCH) {
+    close3D({ ra: msg.ra, dec: msg.dec, openPatch: msg, fromPopstate: false });
+  }
+});
+window.addEventListener('popstate', () => {
+  if (S.suppressPop) { S.suppressPop = false; return; }
+  if (S.in3d) close3D({ ra: S.last3d?.ra, dec: S.last3d?.dec, fromPopstate: true });
+});
 window.addEventListener('pageshow', (e) => { if (!e.persisted) return; if (S.to3d) { S.to3d = false; root.classList.remove('flying'); } const v = $('veil'); if (v.classList.contains('out')) { v.classList.remove('out'); v.classList.add('lift', 'quick'); } });
 
 async function flyTo(ra, dec, name, named = null) {
@@ -321,7 +445,7 @@ function syncChips() {
 }
 for (const [id, fn] of [
   ['btn-rings', () => { patch.rings = !patch.rings; patch.dirty = true; $('btn-rings').setAttribute('aria-pressed', String(patch.rings)); $('btn-rings').textContent = patch.rings ? 'Movers ringed' : 'Ring the movers'; }],
-  ['btn-back', leaveToSphere], ['btn-3d', () => { const t = S.target; if (t && S.view === 'patch') enter3D(scene3dUrl(t.ra, t.dec, t.named), patch.fieldDeg() || t.width); }],
+  ['btn-back', leaveToSphere], ['btn-3d', () => { const t = S.target; if (t && S.view === 'patch') flyTo3D(t.ra, t.dec, t.named?.name || '', t.named, [], { x: 0.5, y: 0.5 }); }],
   ['btn-zoom-in', () => zoomButton(0.55)], ['btn-zoom-out', () => zoomButton(1.8)], ['btn-open-centre', () => { if (!fly.active && !rewind.busy) { const c = rewind.active ? rewind.centreRaDec() : sphere.readCamera(); if (c) flyTo3D(c.ra, c.dec); } }],
   ['btn-play', () => { patch.setPlaying(!patch.playing); syncPlay(); }],
 ]) $(id).addEventListener('click', fn);
@@ -478,6 +602,7 @@ function updateReadouts(force) {
   if (force) updateTimeLabels();
 }
 function urlSync() {
+  if (S.in3d) return;
   const o = {}; if (S.view === 'patch' && S.target) { o.ra = S.target.ra; o.dec = S.target.dec; if (S.target.named) { o.name = S.target.named.name; o.plx = S.target.named.plx; } }
   for (const k of ['width', 'band', 'layer', 'mode']) if (S[k] !== DEFAULTS[k]) o[k] = S[k];
   writeUrlState(o);
@@ -487,7 +612,9 @@ let last = performance.now(), W = 1, H = 1, dpr = 1, tick5 = 0, tickStatus = 0;
 const sizeOverlay = () => { dpr = window.devicePixelRatio || 1; W = overlay.clientWidth; H = overlay.clientHeight; overlay.width = Math.round(W * dpr); overlay.height = Math.round(H * dpr); patch.resize(); };
 window.addEventListener('resize', sizeOverlay);
 function loop(now) {
-  const dt = Math.min(0.1, (now - last) / 1000); last = now; syncUi();
+  const dt = Math.min(0.1, (now - last) / 1000); last = now;
+  if (S.in3d) { requestAnimationFrame(loop); return; }
+  syncUi();
   if (S.view === 'sphere' && !fly.active && !rewind.active && !S.to3d) {
     if (S.drifting) { const c = sphere.cam; sphere.setCamera(wrap360(c.ra + DRIFT_DEG_S * dt), c.dec, c.fov); }
     else { const c = sphere.readCamera(), hint = c.fov <= MIN_FOV * 1.02 ? HINT_MIN : HINT; if (c.fov < MIN_FOV) { S.drifting = false; sphere.setCamera(c.ra, c.dec, MIN_FOV); } else if (c.fov > 100) sphere.setCamera(c.ra, c.dec, 100); if (hintEl.textContent !== hint) hintEl.textContent = hint; }
@@ -507,12 +634,17 @@ function loop(now) {
   if (now - tickStatus > 500) { tickStatus = now; renderStatus(); }
   requestAnimationFrame(loop);
 }
-async function zoomOutFromSpot(sphereReady) {
-  await Promise.race([sphereReady, new Promise((r) => setTimeout(r, 2500))]); await skyShown(SKY_WAIT_MS);
-  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-  $('veil').classList.add('lift', 'quick'); stage.classList.add('entered', 'arrived'); await new Promise((r) => setTimeout(r, 700));
-  if (S.view !== 'sphere' || fly.active || rewind.active || S.to3d) return;
-  root.classList.add('flying'); await fly.zoom(sphere.readCamera(), START.fov, 2.6); root.classList.remove('flying');
+async function zoomOutFromSpot(sphereReady, reveal) {
+  await Promise.race([sphereReady, new Promise((r) => setTimeout(r, 2500))]);
+  // Give Aladin a brief beat to paint low-order wide-field tiles behind the veil (no getViewDataURL stalls).
+  await new Promise((r) => setTimeout(r, 450));
+  reveal();
+  await new Promise((r) => setTimeout(r, 500));
+  if (S.view !== 'sphere' || fly.active || rewind.active || S.to3d || S.in3d) return;
+  const cur = sphere.readCamera();
+  if (cur.fov < START.fov - 1) {
+    root.classList.add('flying'); await fly.zoom(cur, START.fov, 1.8); root.classList.remove('flying');
+  }
 }
 async function start() {
   const url = readUrlState();
@@ -522,7 +654,7 @@ async function start() {
   const from3d = new URLSearchParams(location.search).get('from') === '3d' && !reduceMotion();
   const earthDefault = url.ra === undefined && !url.look;
   const useIntro = earthDefault && shouldRunIntro(location.search, reduceMotion());
-  const cam0 = url.ra !== undefined ? { ra: url.ra, dec: url.dec, fov: Math.max(S.width, MIN_FOV) } : url.look ? { ...url.look, fov: from3d ? MIN_FOV : LOOK_FOV } : START;
+  const cam0 = url.ra !== undefined ? { ra: url.ra, dec: url.dec, fov: Math.max(S.width, MIN_FOV) } : url.look ? { ...url.look, fov: from3d ? LOOK_FOV : safeReturnFov(LOOK_FOV, START.fov) } : START;
   sphere.onSource = (src) => {
     S.hips = src;
     const note = $('sphere-note');
@@ -530,11 +662,13 @@ async function start() {
     if (src === 'none') {
       note.textContent = 'The all-sky map could not be loaded (are you offline?). You can still type coordinates or pick a place to open a patch.';
       if (intro.active) intro.setReady({ tilesReady: true });
+    } else if (intro.active) {
+      setTimeout(() => { if (intro.active) intro.setReady({ tilesReady: true }); }, 600);
     }
     updateReadouts(true);
   };
   sphere.band = S.band;
-  const starsPreload = earthDefault ? rewind.loadStars().catch(() => {}) : null;
+  const starsPreload = rewind.loadStars().then(() => { if (rewind.stars) transition.seedCatalog(rewind.stars); }).catch(() => {});
   const coveragePreload = loadCoverage().then((f) => { S.coverage = f; buildMarkers(); });
   const sphereReady = sphere.init(cam0);
   let revealed = false;
@@ -548,7 +682,9 @@ async function start() {
   if (url.ra !== undefined) {
     reveal(); S.drifting = false; sphere.setCamera(url.ra, url.dec, Math.max(S.width * 6, 4)); S.flyMix = 1; S.readyDur = 1.1; openFade(url.ra, url.dec, url.name, { named: url.plx ? { name: url.name, plx: url.plx } : null }); S.readyFade = 0;
   } else if (url.look) {
-    reveal(); S.drifting = false; setView('sphere'); syncVantage(); if (from3d) zoomOutFromSpot(sphereReady);
+    S.drifting = false; setView('sphere'); syncVantage();
+    if (from3d) zoomOutFromSpot(sphereReady, reveal);
+    else Promise.race([sphereReady, new Promise((r) => setTimeout(r, 2000))]).then(reveal);
   } else {
     S.drifting = false; setView('sphere'); syncVantage();
     const initPlace = defaultEarthPlace(), initWhen = defaultEarthWhen(initPlace);
@@ -557,19 +693,13 @@ async function start() {
       $('veil').style.display = 'none';
       root.classList.add('intro-active');
       intro.start();
-      const pollTiles = async () => {
-        while (intro.active && !intro.tilesReady) {
-          if (sphere.ok && (await sphere.loaded()) >= 0.45) { intro.setReady({ tilesReady: true }); break; }
-          await new Promise((r) => setTimeout(r, 260));
-        }
-      };
       Promise.all([sphereReady, starsPreload]).then(async () => {
-        if (sphere.ok && S.view === 'sphere' && !S.to3d && !fly.active && !rewind.active) {
+        if (sphere.ok && S.view === 'sphere' && !S.to3d && !S.in3d && !fly.active && !rewind.active) {
           try { await rewind.enterHome(initPlace, initWhen, { instant: true }); } catch (_) { /* fallback to sphere */ }
         }
         const dayK = rewind.b1 ? clamp((rewind.b1.light.h + 8) / 14, 0, 1) : 0;
-        intro.setReady({ ready: true, dayK, ...(sphere.ok ? {} : { tilesReady: true }) });
-        pollTiles();
+        intro.setReady({ ready: true, dayK, ...(sphere.ok && S.hips === 'none' ? {} : { tilesReady: true }) });
+        if (intro.active && !intro.tilesReady) setTimeout(() => { if (intro.active) intro.setReady({ tilesReady: true }); }, 900);
       });
     } else {
       const fallbackTimer = setTimeout(reveal, 2500);
@@ -586,4 +716,4 @@ async function start() {
   void coveragePreload;
 }
 start();
-window.__blink = { S, sphere, patch, fly, flyTo, leaveToSphere, rewind, rwPanel, intro, SPHEREX_HIPS };
+window.__blink = { S, sphere, patch, fly, flyTo, flyTo3D, close3D, leaveToSphere, rewind, rwPanel, intro, transition, setTransition, SPHEREX_HIPS };

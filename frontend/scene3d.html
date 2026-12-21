@@ -41,6 +41,10 @@
     <p id="note" class="note" hidden></p>
   </details>
   <p id="ev-chip" class="ev-chip" hidden>Evidence view · only measured and catalogue values drawn</p>
+  <div id="target-pill" class="target-pill" data-own-keys hidden>
+    <button type="button" id="target-go" class="btn accent">Go to target</button>
+    <button type="button" id="target-dismiss" class="pop-close" aria-label="Dismiss">×</button>
+  </div>
   <div id="status" class="status" role="status" aria-live="polite" hidden>
     <p id="status-text" class="status-text"></p>
     <button type="button" id="status-retry" class="btn" hidden>Try again</button>
@@ -51,6 +55,7 @@
       <p class="help-line">Click empty sky to fly · WASD move · mouse look · wheel throttle · T auto/manual speed · Shift boost · G autopilot to the target · Esc release</p>
       <ul class="help-list">
         <li>G flies to the selected star, or the one under the crosshair. Esc cancels the autopilot or releases the mouse.</li>
+        <li>/ opens Go to object to search and fly straight through 3D space to any planet, star, nebula, cluster, galaxy, black hole, exoplanet or small body.</li>
         <li>L opens the layers: the Milky Way glow, the cone outline, star names, and each kind of solar-system object. In the Stars scene the Sun, the planets and the Moon are marked across the whole sky, and dwarf planets, asteroids and comets inside the cone; picking one offers to show it in the Solar system. Under Beyond the Solar system, exoplanets, star clusters, nebulae and black holes: a star with planets is marked by its name, and picking it lists them. A nebula with no known distance is drawn on the sky as seen from the Sun; its card has Turn to it, and G does the same.</li>
         <li>I shows or hides the read-outs at the top left. Tab jumps to the Sun's system. E switches the evidence view, which hides everything illustrative. H returns to the start view. [ and ] change the magnitude limit.</li>
         <li>Auto speed (on by default) makes your speed a fraction of the distance to the nearest star or planet, so you slow down as you arrive and cannot fly into one. The wheel sets that fraction; T switches to a fixed speed. Shift goes ten times faster. R and Space go up, F goes down.</li>
@@ -76,6 +81,10 @@
       <span class="rail-tip">Solar system<kbd>Tab</kbd></span>
     </button>
     <div class="rail-sep" aria-hidden="true"></div>
+    <button type="button" class="rail-btn" id="btn-search" aria-expanded="false" aria-controls="search-panel" aria-label="Search objects">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <span class="rail-tip">Go to object<kbd>/</kbd></span>
+    </button>
     <button type="button" class="rail-btn" id="btn-layers" aria-expanded="false" aria-controls="layers" aria-label="Layers">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 3 8l9 5 9-5-9-5Z"/><path d="m3 13 9 5 9-5"/><path d="m3 18 9 5 9-5"/></svg>
       <span class="rail-tip">Layers<kbd>L</kbd></span>
@@ -99,6 +108,18 @@
       <span class="rail-tip">Controls &amp; shortcuts<kbd>?</kbd></span>
     </button>
   </nav>
+  <section id="search-panel" class="rail-popover search-panel" data-own-keys aria-label="Go to object" hidden>
+    <div class="pop-head">
+      <h2 class="pop-title">Go to object</h2>
+      <button type="button" id="search-close" class="pop-close" aria-label="Close search">×</button>
+    </div>
+    <form id="s3-search-form" class="s3-search-form" role="search" autocomplete="off">
+      <input id="s3-q" class="s3-q" type="text" inputmode="search" placeholder="Planet, star, nebula, galaxy…" aria-label="Find an object by name" aria-controls="s3-q-list" aria-expanded="false" spellcheck="false">
+      <button type="button" id="s3-q-clear" class="s3-q-clear" aria-label="Clear search" hidden>×</button>
+    </form>
+    <p id="s3-q-msg" class="s3-q-msg" role="status" aria-live="polite"></p>
+    <ul id="s3-q-list" class="s3-q-list" role="list" aria-label="Search results" hidden></ul>
+  </section>
   <section id="layers" class="layers-panel" data-own-keys aria-label="Layers" hidden>
     <div class="layers-head"><h2 class="layers-title">Layers</h2><button type="button" id="layers-close" class="btn quiet" aria-label="Close layers">Close</button></div>
     <div id="layers-body"></div>

@@ -1644,3 +1644,55 @@ test('lensingItems: in the Evidence view Sgr A* close in is a real lens even tho
   const normal = lensingItems(visibleObjects(store([s]), gctx({ cam })), cam, { pxPerRad: 1000, items: [{ id: 'gal:milky_way', inside: true }] });
   assert.equal(normal[0].mode, 'real'); assert.ok(Math.abs(normal[0].thetaEPx - ev[0].thetaEPx) < 1e-9);
 });
+
+test('ObjectStore.ingest merge: two-wave loading preserves earlier kinds, replaces only incoming kinds, and survives reverse order', () => {
+  const mkPayload = (objs, kinds, mjd = 61000) => ({
+    schema: 'space-maps.objects/1',
+    query: { ra: 83.82, dec: -5.39, radius: 3, mjd, kinds: Object.keys(kinds) },
+    objects: objs, kinds, sources: [],
+  });
+  const ceres = { id: 'mp:1', kind: 'dwarf_planet', name: '1 Ceres', designations: ['1'], host: 'ss:sun', parent: 'ss:sun',
+    position: { model: 'state', mjd: 61000, xyz_au: [2.7, 0.3, 0.1], geo: { ra: 10, dec: 2, dist_au: 2 }, method: 'orbit-propagation', src: 'skybot', tier: 'catalogue' },
+    in_cone: true, size: null, props: {}, provenance: { source: 'skybot' }, evidence: 'measured', render: { mag: 7 } };
+  const vesta = { ...ceres, id: 'mp:4', kind: 'asteroid', name: '4 Vesta', position: { ...ceres.position, xyz_au: [2.3, -0.5, 0.2] } };
+  const localWave = mkPayload([earth, neb('ongc:NGC1976')], { planet: { status: 'ok', count: 1 }, nebula: { status: 'ok', count: 1 } }, 61000);
+  const smallWave = mkPayload([ceres, vesta], { dwarf_planet: { status: 'ok', count: 1 }, asteroid: { status: 'ok', count: 1 }, comet: { status: 'ok', count: 0 } }, 61000);
+
+  // Wave 1 (local) -> Wave 2 (small bodies)
+  const s = new ObjectStore();
+  assert.equal(s.ingest(localWave).ok, true);
+  assert.equal(s.hasSolar, true);
+  assert.equal(s.get('ongc:NGC1976')?.name, 'ongc:NGC1976');
+  const nebGalBefore = s.placement('ongc:NGC1976').galPc.slice();
+  assert.equal(s.ingest(smallWave, { merge: true }).ok, true);
+  assert.equal(s.hasSolar, true);
+  assert.equal(s.get('ongc:NGC1976')?.name, 'ongc:NGC1976');
+  assert.deepEqual(s.placement('ongc:NGC1976').galPc, nebGalBefore, 'existing records are not double-spread');
+  assert.equal(s.get('mp:1')?.name, '1 Ceres');
+  assert.equal(s.get('mp:4')?.name, '4 Vesta');
+  assert.equal(s.kindStatus.planet.status, 'ok');
+  assert.equal(s.kindStatus.asteroid.status, 'ok');
+  assert.ok(s.query.kinds.includes('planet') && s.query.kinds.includes('asteroid'));
+
+  // Re-merging small bodies replaces only small bodies, leaving planets & nebulae intact
+  const smallWave2 = mkPayload([ceres], { dwarf_planet: { status: 'ok', count: 1 }, asteroid: { status: 'ok', count: 0 }, comet: { status: 'ok', count: 0 } }, 61010);
+  assert.equal(s.ingest(smallWave2, { merge: true }).ok, true);
+  assert.equal(s.get('mp:1')?.name, '1 Ceres');
+  assert.equal(s.get('mp:4'), null);
+  assert.equal(s.get('ss:earth')?.name, 'Earth');
+  assert.equal(s.get('ongc:NGC1976')?.name, 'ongc:NGC1976');
+
+  // Bad schema during merge fails without wiping existing data
+  assert.equal(s.ingest({ schema: 'space-maps.objects/2', objects: [] }, { merge: true }).ok, false);
+  assert.equal(s.get('ss:earth')?.name, 'Earth');
+
+  // Reverse order: Wave 2 arrives before Wave 1, then Wave 1 updates Earth and Sun-hosted galPc
+  const s2 = new ObjectStore();
+  assert.equal(s2.ingest(smallWave).ok, true);
+  assert.equal(s2.hasSolar, false);
+  assert.equal(s2.ingest(localWave, { merge: true }).ok, true);
+  assert.equal(s2.hasSolar, true);
+  assert.equal(s2.get('mp:1')?.name, '1 Ceres');
+  const eAu = earth.position.xyz_au;
+  assert.ok(Math.abs(s2.placement('mp:1').galPc[0] - (2.7 - eAu[0]) / F.AU_PER_PC) < 1e-12);
+});

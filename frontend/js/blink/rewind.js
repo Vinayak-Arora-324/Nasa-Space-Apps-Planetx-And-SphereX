@@ -15,32 +15,52 @@ const TRAIL_V = 3.6, LABEL_V = 1.6, MOVER_MIN_DEG = 0.25, MOVER_MAX = 140, ALWAY
 const HOME_PLACE_KEY = 'spacemaps.home.place';
 const TZ_PLACES = {
   'Asia/Kolkata': 'delhi', 'Asia/Calcutta': 'delhi', 'Asia/Karachi': 'lahore', 'Asia/Dhaka': 'dhaka',
-  'Asia/Shanghai': 'shanghai', 'Asia/Chongqing': 'xian', 'Asia/Tokyo': 'shanghai', 'Asia/Ulaanbaatar': 'ulaanbaatar',
+  'Asia/Colombo': 'chennai', 'Asia/Kathmandu': 'varanasi', 'Asia/Dubai': 'dubai', 'Asia/Muscat': 'dubai',
+  'Asia/Shanghai': 'shanghai', 'Asia/Chongqing': 'xian', 'Asia/Hong_Kong': 'hongkong', 'Asia/Taipei': 'taipei',
+  'Asia/Tokyo': 'tokyo', 'Asia/Seoul': 'seoul', 'Asia/Singapore': 'singapore', 'Asia/Bangkok': 'bangkok',
+  'Asia/Jakarta': 'jakarta', 'Asia/Manila': 'manila', 'Asia/Ho_Chi_Minh': 'bangkok', 'Asia/Ulaanbaatar': 'ulaanbaatar',
   'Asia/Jerusalem': 'jerusalem', 'Asia/Tel_Aviv': 'jerusalem', 'Asia/Gaza': 'gaza', 'Asia/Beirut': 'beirut',
   'Asia/Damascus': 'damascus', 'Asia/Amman': 'petra', 'Asia/Riyadh': 'mecca', 'Asia/Baghdad': 'baghdad',
   'Asia/Tehran': 'tehran', 'Asia/Tashkent': 'samarkand', 'Asia/Samarkand': 'samarkand',
   'Europe/Istanbul': 'istanbul', 'Europe/Athens': 'athens', 'Europe/Rome': 'rome', 'Europe/Madrid': 'barcelona',
-  'Europe/London': 'london', 'Europe/Kyiv': 'kyiv', 'Europe/Kiev': 'kyiv', 'Europe/Moscow': 'moscow',
-  'Europe/Tirane': 'tirana', 'Africa/Cairo': 'giza', 'Africa/Tunis': 'carthage', 'Africa/Addis_Ababa': 'aksum',
-  'America/New_York': 'newyork', 'America/Anchorage': 'alaska', 'America/Havana': 'havana', 'America/Cancun': 'cancun',
-  'America/Mexico_City': 'teotihuacan', 'America/Lima': 'cusco', 'America/Sao_Paulo': 'rio',
-  'Pacific/Honolulu': 'maunakea', 'Pacific/Easter': 'easterisland', 'Australia/Sydney': 'sydney', 'Antarctica/McMurdo': 'mcmurdo',
+  'Europe/Paris': 'paris', 'Europe/Berlin': 'berlin', 'Europe/Amsterdam': 'amsterdam', 'Europe/Brussels': 'amsterdam',
+  'Europe/Zurich': 'berlin', 'Europe/Vienna': 'berlin', 'Europe/Prague': 'berlin', 'Europe/Warsaw': 'berlin',
+  'Europe/Stockholm': 'stockholm', 'Europe/Oslo': 'stockholm', 'Europe/Copenhagen': 'stockholm', 'Europe/Helsinki': 'stpetersburg',
+  'Europe/Lisbon': 'lisbon', 'Europe/Dublin': 'london', 'Europe/London': 'london',
+  'Europe/Kyiv': 'kyiv', 'Europe/Kiev': 'kyiv', 'Europe/Moscow': 'moscow', 'Europe/Tirane': 'tirana',
+  'Africa/Cairo': 'giza', 'Africa/Tunis': 'carthage', 'Africa/Addis_Ababa': 'aksum',
+  'Africa/Johannesburg': 'johannesburg', 'Africa/Nairobi': 'nairobi', 'Africa/Lagos': 'lagos', 'Africa/Casablanca': 'casablanca',
+  'America/New_York': 'newyork', 'America/Toronto': 'toronto', 'America/Detroit': 'newyork',
+  'America/Chicago': 'chicago', 'America/Winnipeg': 'chicago', 'America/Denver': 'denver', 'America/Phoenix': 'denver',
+  'America/Los_Angeles': 'losangeles', 'America/Vancouver': 'vancouver', 'America/Anchorage': 'alaska',
+  'America/Havana': 'havana', 'America/Cancun': 'cancun', 'America/Mexico_City': 'teotihuacan',
+  'America/Bogota': 'bogota', 'America/Lima': 'cusco', 'America/Santiago': 'santiago',
+  'America/Argentina/Buenos_Aires': 'buenosaires', 'America/Sao_Paulo': 'rio',
+  'Pacific/Honolulu': 'maunakea', 'Pacific/Easter': 'easterisland', 'Pacific/Auckland': 'auckland',
+  'Australia/Sydney': 'sydney', 'Australia/Melbourne': 'melbourne', 'Australia/Brisbane': 'sydney', 'Australia/Perth': 'perth',
+  'Antarctica/McMurdo': 'mcmurdo',
 };
 export const MAP_EPOCH = 2025.5, YEAR_MIN = -14999, YEAR_MAX = 15000;
 
 const RAW_PLACES = [
-  ['Africa', [['giza', 'Giza, Egypt', 29.9792, 31.1342], ['karnak', 'Karnak, Luxor', 25.7188, 32.6573], ['alexandria', 'Alexandria, Egypt', 31.2001, 29.9187], ['carthage', 'Carthage, Tunisia', 36.8528, 10.3233], ['aksum', 'Aksum, Ethiopia', 14.1306, 38.7189]]],
+  ['Africa', [['giza', 'Giza, Egypt', 29.9792, 31.1342], ['karnak', 'Karnak, Luxor', 25.7188, 32.6573], ['alexandria', 'Alexandria, Egypt', 31.2001, 29.9187], ['carthage', 'Carthage, Tunisia', 36.8528, 10.3233], ['casablanca', 'Casablanca', 33.5731, -7.5898], ['aksum', 'Aksum, Ethiopia', 14.1306, 38.7189], ['nairobi', 'Nairobi', -1.2921, 36.8219], ['lagos', 'Lagos', 6.5244, 3.3792], ['johannesburg', 'Johannesburg', -26.2041, 28.0473]]],
   ['Levant', [['gaza', 'Gaza City', 31.5017, 34.4668], ['jerusalem', 'Jerusalem', 31.778, 35.2354], ['bethlehem', 'Bethlehem', 31.7043, 35.2077], ['nazareth', 'Nazareth', 32.7022, 35.2978], ['jericho', 'Jericho', 31.871, 35.444], ['ramla', 'Ramla', 31.9275, 34.8625], ['ramallah', 'Ramallah', 31.9038, 35.2034], ['beirut', 'Beirut', 33.8938, 35.5018], ['tyre', 'Tyre', 33.2705, 35.2038], ['damascus', 'Damascus', 33.5116, 36.3066], ['aleppo', 'Aleppo', 36.1993, 37.1625], ['palmyra', 'Palmyra', 34.551, 38.269], ['antioch', 'Antioch (Antakya)', 36.2025, 36.1606], ['petra', 'Petra, Jordan', 30.3285, 35.4444]]],
   ['Anatolia', [['istanbul', 'Istanbul (Constantinople)', 41.0086, 28.9802], ['nicaea', 'Nicaea (İznik)', 40.4292, 29.7211], ['troy', 'Troy', 39.9575, 26.2389], ['ephesus', 'Ephesus', 37.9411, 27.3419], ['tarsus', 'Tarsus', 36.9177, 34.8928], ['gobeklitepe', 'Göbekli Tepe', 37.2231, 38.9225]]],
-  ['Middle East', [['mecca', 'Mecca', 21.4225, 39.8262], ['babylon', 'Babylon', 32.5422, 44.4209], ['ur', 'Ur', 30.9626, 46.1031], ['nineveh', 'Nineveh (Mosul)', 36.3594, 43.1528], ['baghdad', 'Baghdad', 33.3152, 44.3661], ['persepolis', 'Persepolis', 29.9355, 52.8916], ['tehran', 'Tehran', 35.6892, 51.389], ['samarkand', 'Samarkand (Ulugh Beg Observatory)', 39.6747, 67.0057]]],
+  ['Middle East', [['mecca', 'Mecca', 21.4225, 39.8262], ['dubai', 'Dubai', 25.2048, 55.2708], ['babylon', 'Babylon', 32.5422, 44.4209], ['ur', 'Ur', 30.9626, 46.1031], ['nineveh', 'Nineveh (Mosul)', 36.3594, 43.1528], ['baghdad', 'Baghdad', 33.3152, 44.3661], ['persepolis', 'Persepolis', 29.9355, 52.8916], ['tehran', 'Tehran', 35.6892, 51.389], ['samarkand', 'Samarkand (Ulugh Beg Observatory)', 39.6747, 67.0057]]],
   ['South Asia', [['delhi', 'Delhi', 28.6139, 77.209], ['ujjain', 'Ujjain', 23.1765, 75.7885], ['varanasi', 'Varanasi', 25.3176, 82.9739], ['lahore', 'Lahore', 31.5204, 74.3587], ['amritsar', 'Amritsar', 31.62, 74.8765], ['hyderabad', 'Hyderabad, India', 17.385, 78.4867], ['chennai', 'Chennai', 13.0827, 80.2707], ['dhaka', 'Dhaka', 23.8103, 90.4125]]],
-  ['East Asia', [['beijing', 'Beijing', 39.9163, 116.3972], ['xian', "Xi'an (Chang'an)", 34.3416, 108.9398], ['shanghai', 'Shanghai', 31.2304, 121.4737], ['ulaanbaatar', 'Ulaanbaatar', 47.8864, 106.9057]]],
-  ['Europe', [['athens', 'Athens', 37.9715, 23.7257], ['sparta', 'Sparta', 37.0755, 22.4303], ['corinth', 'Corinth', 37.9058, 22.8786], ['delphi', 'Delphi', 38.4824, 22.501], ['knossos', 'Knossos, Crete', 35.2981, 25.1631], ['rome', 'Rome', 41.8902, 12.4922], ['pompeii', 'Pompeii', 40.7489, 14.4848], ['sicily', 'Syracuse, Sicily', 37.0755, 15.2866], ['tirana', 'Tirana', 41.3275, 19.8187], ['barcelona', 'Barcelona', 41.3874, 2.1686], ['london', 'London (Greenwich)', 51.4779, -0.0015], ['stonehenge', 'Stonehenge', 51.1789, -1.8262], ['kyiv', 'Kyiv', 50.4501, 30.5234], ['moscow', 'Moscow', 55.7539, 37.6208], ['stpetersburg', 'St Petersburg', 59.9343, 30.3351]]],
-  ['Americas', [['newyork', 'New York', 40.7128, -74.006], ['alaska', 'Fairbanks, Alaska', 64.8378, -147.7164], ['havana', 'Havana, Cuba', 23.1136, -82.3666], ['cancun', 'Cancún', 21.1619, -86.8515], ['chichen', 'Chichén Itzá', 20.6843, -88.5678], ['teotihuacan', 'Teotihuacan', 19.6925, -98.8438], ['cusco', 'Cusco', -13.532, -71.9675], ['rio', 'Rio de Janeiro', -22.9068, -43.1729]]],
-  ['Pacific', [['maunakea', 'Maunakea, Hawaiʻi', 19.8207, -155.4681], ['honolulu', 'Honolulu, Hawaiʻi', 21.3069, -157.8583], ['easterisland', 'Easter Island (Rapa Nui)', -27.1127, -109.3497], ['sydney', 'Sydney', -33.8568, 151.2153]]],
+  ['East Asia', [['beijing', 'Beijing', 39.9163, 116.3972], ['xian', "Xi'an (Chang'an)", 34.3416, 108.9398], ['shanghai', 'Shanghai', 31.2304, 121.4737], ['hongkong', 'Hong Kong', 22.3193, 114.1694], ['taipei', 'Taipei', 25.033, 121.5654], ['tokyo', 'Tokyo', 35.6762, 139.6503], ['seoul', 'Seoul', 37.5665, 126.978], ['singapore', 'Singapore', 1.3521, 103.8198], ['bangkok', 'Bangkok', 13.7563, 100.5018], ['jakarta', 'Jakarta', -6.2088, 106.8456], ['manila', 'Manila', 14.5995, 120.9842], ['ulaanbaatar', 'Ulaanbaatar', 47.8864, 106.9057]]],
+  ['Europe', [['athens', 'Athens', 37.9715, 23.7257], ['sparta', 'Sparta', 37.0755, 22.4303], ['corinth', 'Corinth', 37.9058, 22.8786], ['delphi', 'Delphi', 38.4824, 22.501], ['knossos', 'Knossos, Crete', 35.2981, 25.1631], ['rome', 'Rome', 41.8902, 12.4922], ['pompeii', 'Pompeii', 40.7489, 14.4848], ['sicily', 'Syracuse, Sicily', 37.0755, 15.2866], ['tirana', 'Tirana', 41.3275, 19.8187], ['barcelona', 'Barcelona', 41.3874, 2.1686], ['lisbon', 'Lisbon', 38.7223, -9.1393], ['paris', 'Paris', 48.8566, 2.3522], ['amsterdam', 'Amsterdam', 52.3676, 4.9041], ['berlin', 'Berlin', 52.52, 13.405], ['stockholm', 'Stockholm', 59.3293, 18.0686], ['london', 'London (Greenwich)', 51.4779, -0.0015], ['stonehenge', 'Stonehenge', 51.1789, -1.8262], ['kyiv', 'Kyiv', 50.4501, 30.5234], ['moscow', 'Moscow', 55.7539, 37.6208], ['stpetersburg', 'St Petersburg', 59.9343, 30.3351]]],
+  ['Americas', [['newyork', 'New York', 40.7128, -74.006], ['toronto', 'Toronto', 43.6532, -79.3832], ['chicago', 'Chicago', 41.8781, -87.6298], ['denver', 'Denver', 39.7392, -104.9903], ['losangeles', 'Los Angeles', 34.0522, -118.2437], ['vancouver', 'Vancouver', 49.2827, -123.1207], ['alaska', 'Fairbanks, Alaska', 64.8378, -147.7164], ['havana', 'Havana, Cuba', 23.1136, -82.3666], ['cancun', 'Cancún', 21.1619, -86.8515], ['chichen', 'Chichén Itzá', 20.6843, -88.5678], ['teotihuacan', 'Teotihuacan', 19.6925, -98.8438], ['bogota', 'Bogotá', 4.711, -74.0721], ['cusco', 'Cusco', -13.532, -71.9675], ['santiago', 'Santiago', -33.4489, -70.6693], ['buenosaires', 'Buenos Aires', -34.6037, -58.3816], ['rio', 'Rio de Janeiro', -22.9068, -43.1729]]],
+  ['Pacific', [['maunakea', 'Maunakea, Hawaiʻi', 19.8207, -155.4681], ['honolulu', 'Honolulu, Hawaiʻi', 21.3069, -157.8583], ['easterisland', 'Easter Island (Rapa Nui)', -27.1127, -109.3497], ['sydney', 'Sydney', -33.8568, 151.2153], ['melbourne', 'Melbourne', -37.8136, 144.9631], ['perth', 'Perth', -31.9505, 115.8605], ['auckland', 'Auckland', -36.8485, 174.7633]]],
   ['Antarctica', [['mcmurdo', 'McMurdo Station, Antarctica', -77.8463, 166.6682]]],
 ];
 export const PLACES = [...RAW_PLACES.flatMap(([region, list]) => list.map(([id, label, lat, lon]) => ({ id, region, label, lat, lon }))), { id: 'custom', label: 'Somewhere else…' }];
+export function hasSavedHomePlace() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(HOME_PLACE_KEY) || 'null');
+    return !!(saved && Number.isFinite(saved.lat) && Number.isFinite(saved.lon) && saved.label);
+  } catch (_) { return false; }
+}
 export function saveHomePlace(place) {
   if (!place || !Number.isFinite(place.lat) || !Number.isFinite(place.lon)) return;
   try { localStorage.setItem(HOME_PLACE_KEY, JSON.stringify({ id: place.id, label: place.label, lat: place.lat, lon: place.lon })); } catch (_) { /* blocked */ }
@@ -69,11 +89,27 @@ export function tonightWhen(place, date = new Date()) {
   const n = nowWhen(place, date);
   return n.hour < 4 ? { ...n, hour: n.hour, minute: n.minute, liveNow: false } : { year: n.year, month: n.month, day: n.day, hour: 22, minute: 0, liveNow: false };
 }
-export function defaultEarthWhen(place, date = new Date()) {
-  const n = nowWhen(place, date), jd = jdFromLocal(n, place.lon), s = T.skyState(jd, place.lon);
+export function solarPositionAt(place, whenOrDate = new Date()) {
+  const w = whenOrDate instanceof Date ? nowWhen(place, whenOrDate) : whenOrDate;
+  const jd = jdFromLocal(w, place.lon), s = T.skyState(jd, place.lon);
   const M = T.horizonMatrix(s.prec, s.theta, place.lat), ss = E.solarSystem(s.jdTt);
-  const sunAlt = T.altAzFromVec(T.mxv(M, ss.sun.v)).alt;
-  return sunAlt < -10 ? n : tonightWhen(place, date);
+  const sun = T.altAzFromVec(T.mxv(M, ss.sun.v));
+  const moon = E.moonTopocentric(ss.moon.p, ss.sun.p, T.mtxv(M, [0, 0, 1]));
+  const moonH = T.altAzFromVec(T.mxv(M, moon.v));
+  return { alt: sun.alt, az: sun.az, lon: ss.sun.lon, moonAlt: moonH.alt, moonAz: moonH.az, moonK: moon.k };
+}
+export function overheadSkyAt(place, whenOrDate = new Date(), { alt = 68, az = null, fov = 85 } = {}) {
+  const w = whenOrDate instanceof Date ? nowWhen(place, whenOrDate) : whenOrDate;
+  const jd = jdFromLocal(w, place.lon), s = T.skyState(jd, place.lon);
+  const M = T.horizonMatrix(s.prec, s.theta, place.lat);
+  const lookAz = Number.isFinite(az) ? az : (place.lat >= 0 ? 180 : 0);
+  const v = T.mtxv(M, T.vecFromAltAz(lookAz, clamp(alt, 0, 89.5)));
+  const { ra, dec } = T.raDecFromVec(v);
+  return { ra, dec, fov };
+}
+export function defaultEarthWhen(place, date = new Date()) {
+  const n = nowWhen(place, date);
+  return solarPositionAt(place, n).alt < -10 ? n : tonightWhen(place, date);
 }
 const ASTERISMS = [[[67301, 65378, 62956, 59774, 58001, 53910, 54061, 59774]], [[11767, 85822, 82080, 77055, 72607, 75097, 79822, 77055]], [[27989, 25336, 25930, 26311, 26727, 27989], [26727, 27366], [25930, 24436]], [[746, 3179, 4427, 6686, 8886]], [[60718, 61084], [62434, 59747]]];
 const CARDINALS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'], SEASONS = ['March equinox', 'June solstice', 'September equinox', 'December solstice'];
@@ -119,7 +155,7 @@ export class Rewind {
       trail: document.createElement('canvas'), circle: null, _todayPole: null, _precArcEpj: NaN, _precArc: null,
       _hudText: '', _labelWidths: new Map(), layers: S.loadLayers(), sky: null, b0: null, b1: null, _pos: { epj: NaN, map: new Map() },
       target: null, targetT: 0, aimPending: false, aim: null, _index: null,   // "Find in the sky"
-      home: false, skipSpin: false, liveNow: false, fromGroundA: 0,
+      home: false, skipSpin: false, liveNow: false, fromGroundA: 0, _ascent: null, _lastApplied: null,
     });
     this.tctx = this.trail.getContext('2d'); this._bindInput();
   }
@@ -278,11 +314,23 @@ export class Rewind {
     return n0 !== null && e0 !== null && n1 !== null && Math.abs(Math.abs(wrap180(n1 - n0)) - 40) <= 5 && !!(this.conv = { s: Math.sign(wrap180(n1 - n0)), h: Math.sign(wrap180(n0 - e0)), n0 });
   }
   _horizonView(M, cam) { const c = T.mtxv(M, T.vecFromAltAz(cam.az, cam.alt)), { s, h, n0 } = this.conv || { s: 1, h: 1, n0: 0 }; return { c, rot: wrap180(s * (h * T.positionAngle(c, T.mtxv(M, [0, 0, 1])) - n0)), fov: cam.fov }; }
-  _apply(view) { const { ra, dec } = T.raDecFromVec(view.c); this.sphere.setCamera(ra, dec, view.fov); this.sphere.setRotation(view.rot); }
+  _apply(view) {
+    const { ra, dec } = T.raDecFromVec(view.c), prev = this._lastApplied;
+    if (prev && Math.abs(prev.ra - ra) < 1e-6 && Math.abs(prev.dec - dec) < 1e-6 && Math.abs(prev.fov - view.fov) < 1e-6 && Math.abs(prev.rot - view.rot) < 1e-6) return;
+    this._lastApplied = { ra, dec, fov: view.fov, rot: view.rot };
+    this.sphere.setCamera(ra, dec, view.fov); this.sphere.setRotation(view.rot);
+  }
   _defaultCam(lat, W, H) { const fov = W > H * 1.2 ? 112 : 100; return { az: lat >= 0 ? 0 : 180, alt: clamp(Math.asin(clamp(0.72 * Math.sin(fov / 2 * D2R) * H / Math.max(1, W), 0, 0.99)) * R2D, 6, 40), fov }; }
   _homeCam(s, lat, b, W, H) {
     const fov = W > H * 1.2 ? 104 : 94, M = T.horizonMatrix(s.prec, s.theta, lat);
-    // Pick a sweeping azimuth where the Milky Way, Orion, or bright planets/Moon rise well above the horizon
+    const alt = clamp(Math.asin(clamp(0.42 * Math.sin(fov / 2 * D2R) * H / Math.max(1, W), 0, 0.99)) * R2D, 12, 18);
+    // During sunrise, daytime, or sunset, face the real Sun's direction (with a slight golden framing offset)
+    if (b && b.sun.alt > -8) {
+      const sunAz = wrap360(b.sun.az);
+      const lift = b.sun.alt > 22 ? clamp(alt + (b.sun.alt - 22) * 0.25, 14, 26) : alt;
+      return { az: sunAz, alt: lift, fov };
+    }
+    // At night, pick a sweeping azimuth where the Milky Way, Orion, or bright planets/Moon rise well above the horizon
     const anchors = [
       [266.4, -29.0, 2.4], [290, -10, 1.4], [306, 40, 1.8], [83.8, -5.4, 2.1], [65, 22, 1.2],
       [165, -58, 1.6], [190, -61, 1.5], [10, 41.3, 1.1], [350, 58, 1.1], [105, -22, 1.1],
@@ -301,7 +349,6 @@ export class Rewind {
       }
       if (sc > bestScore) { bestScore = sc; bestAz = az; }
     }
-    const alt = clamp(Math.asin(clamp(0.42 * Math.sin(fov / 2 * D2R) * H / Math.max(1, W), 0, 0.99)) * R2D, 12, 18);
     return { az: bestAz, alt, fov };
   }
   async enterHome(place, when, { instant = false, keepCam = false } = {}) {
@@ -316,7 +363,7 @@ export class Rewind {
     const W = this.input.clientWidth || window.innerWidth, H = this.input.clientHeight || window.innerHeight;
     Object.assign(this, {
       home: true, liveNow: !!when.liveNow, skipSpin: false, place: { ...place }, when: cleanWhen, opts: { home: true },
-      jd0: jd1, jd1, s0: s1, s1, fromView, starsErr, aim: null,
+      jd0: jd1, jd1, s0: s1, s1, fromView, starsErr, aim: null, _ascent: null, _lastApplied: null,
     });
     this.b0 = this.b1 = this._bodies(s1);
     if (!keepCam) this.cam = this._homeCam(s1, place.lat, this.b1, W, H);
@@ -343,6 +390,14 @@ export class Rewind {
     const toFov = clamp(this.cam.fov * factor, 25, 140);
     if (reduceMotion()) { this.cam.fov = toFov; this.aim = null; }
     else this.aim = { from: { ...this.cam }, to: { az: this.cam.az, alt: this.cam.alt, fov: toFov }, t: 0 };
+  }
+  /** Drive the smooth camera ascent above the atmosphere (p in [0, 1]) from the landed Earth horizon into the local overhead sky. */
+  setAscent(p, { toAlt = 68, toFov = 85 } = {}) {
+    if (!this.active || this.mode !== 'landed') return;
+    const clamped = clamp(p, 0, 1);
+    if (clamped <= 0) { this._ascent = null; return; }
+    if (!this._ascent) this._ascent = { from: { ...this.cam }, toAlt, toFov, p: clamped };
+    else { this._ascent.p = clamped; this._ascent.toAlt = toAlt; this._ascent.toFov = toFov; }
   }
   centreRaDec() {
     if (!this.active || !this.lastView) return null;
@@ -376,7 +431,7 @@ export class Rewind {
   leave() { if (!this.active || this.mode === 'leave') return; if (reduceMotion() || !this.lastView) return this.exitNow(); this.leaveFrom = this.lastView; this._phase('leave'); this.onChange(); }
   exitNow() {
     if (!this.active) return;
-    this.mode = 'off'; this.home = false; this.skipSpin = false; this.sphere.setRotation(0); this.closeCard(); this._restoreCredit();
+    this.mode = 'off'; this.home = false; this.skipSpin = false; this._ascent = null; this._lastApplied = null; this.sphere.setRotation(0); this.closeCard(); this._restoreCredit();
     this.input.hidden = this.hud.box.hidden = true; this.hud.box.classList.remove('on', 'landed');
     this.groundA = this.overlayA = 0; this._clearTrails(); this.cursor = null; this.onChange();
   }
@@ -493,12 +548,26 @@ export class Rewind {
       this.overlayA = Math.max(this.overlayA, sp); this.trailA = 1 - sp; this.speed = 0; this.bodies = this.b1; this.bodyA = sp; this.washL = this.b1.light; this.washA = 1;
       if (p >= 1) { this.mode = 'landed'; this.trailA = 0; this._clearTrails(); }
     } else if (this.mode === 'landed') {
-      if (this.aim) {   // turning to a found target: the shorter way round in azimuth, zoom on a log scale
-        const a = this.aim, e = ease3(clamp((a.t += dt) / AIM_S, 0, 1));
-        this.cam = { az: wrap360(a.from.az + wrap180(a.to.az - a.from.az) * e), alt: lerp(a.from.alt, a.to.alt, e), fov: lerpLog(a.from.fov, a.to.fov, e) };
-        if (a.t >= AIM_S) this.aim = null;
+      if (this._ascent) {
+        const a = this._ascent, p = clamp(a.p, 0, 1), e = smooth(p);
+        this.cam = { az: a.from.az, alt: lerp(a.from.alt, a.toAlt, e), fov: lerpLog(a.from.fov, a.toFov, e) };
+        this.groundA = 1 - smooth(clamp(p / 0.48, 0, 1));
+        this.washA = 1 - smooth(clamp((p - 0.10) / 0.68, 0, 1));
+        this.overlayA = 1 - smooth(clamp((p - 0.18) / 0.64, 0, 1));
+        this.bodyA = 1 - smooth(clamp((p - 0.22) / 0.60, 0, 1));
+        this.bodies = this.b1; this.washL = this.b1.light;
+        const M0 = T.horizonMatrix(st.prec, st.theta, this.place.lat);
+        const hv = this._horizonView(M0, this.cam);
+        const rotUnwind = smooth(clamp((p - 0.40) / 0.60, 0, 1));
+        view = { c: hv.c, rot: hv.rot * (1 - rotUnwind), fov: hv.fov };
+      } else {
+        if (this.aim) {   // turning to a found target: the shorter way round in azimuth, zoom on a log scale
+          const a = this.aim, e = ease3(clamp((a.t += dt) / AIM_S, 0, 1));
+          this.cam = { az: wrap360(a.from.az + wrap180(a.to.az - a.from.az) * e), alt: lerp(a.from.alt, a.to.alt, e), fov: lerpLog(a.from.fov, a.to.fov, e) };
+          if (a.t >= AIM_S) this.aim = null;
+        }
+        this.bodies = this.b1; this.bodyA = this.washA = 1; this.washL = this.b1.light;
       }
-      this.bodies = this.b1; this.bodyA = this.washA = 1; this.washL = this.b1.light;
     }
     else if (this.mode === 'leave') {
       const p = clamp(this.t / LEAVE_S, 0, 1), e = smooth(p), fr = this.leaveFrom;

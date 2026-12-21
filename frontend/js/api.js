@@ -17,6 +17,7 @@ export const resolve = (q, s) => getJSON('/api/resolve', { q }, s), getFrames = 
 export const getCatalog = (cat, ra, dec, radius, s) => getJSON('/api/catalog', { cat, ra, dec, radius }, s), getSpectrum = (p, s) => getJSON('/api/spectrum', p, s);
 export const health = () => getJSON('/api/health'), getScene3D = (p, s) => getJSON('/api/scene3d', p, s), getCoverage = (s) => getJSON('/api/coverage', {}, s);
 export const getSystem = (id, s) => getJSON(`/api/system/${encodeURIComponent(id)}`, {}, s), getObjects = (p, s) => getJSON('/api/objects', p, s);
+export const getWeather = (lat, lon, s) => getJSON('/api/weather', { lat, lon }, s), getLocation = (s) => getJSON('/api/location', {}, s);
 
 const copyPlane = (Ctor, buf, off, n) => { const a = new Ctor(n); new Uint8Array(a.buffer).set(buf.subarray(off, off + n * 4)); return a; };
 export async function streamFrames(params, { signal, onStart, onFrame, onEnd, onProgress, onModel }) {
